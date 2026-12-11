@@ -150,7 +150,7 @@ gpui-mobile, `gpui-pre`, `gpui-pre-platform` and `gpui-pre-wgpu` together.
 cargo fmt --all
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-# Matrix encryption tests need a homeserver with open registration, such as a
+# Matrix tests against a server need one with open registration, such as a
 # local Synapse with enable_registration_without_verification:
 CONFLUX_TEST_HOMESERVER=http://localhost:8008 cargo test -p conflux-matrix --test e2ee -- --ignored
 # Take screenshots into target/screenshots (renders offscreen with demo data; needs Vulkan):
