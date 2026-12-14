@@ -13,7 +13,8 @@ and Android. Written in Rust with [GPUI](https://www.gpui.rs/),
 ## Features
 
 - Several accounts at once, from either network, with one conversation list
-  per account.
+  per account. Open the account menu to choose a local avatar color
+  or switch between roomy and compact messages on desktop.
 - Pictures of people, rooms and your own account where they have one, and
   initials where they do not. In Matrix group chats, other people's
   messages show their sender's picture.
