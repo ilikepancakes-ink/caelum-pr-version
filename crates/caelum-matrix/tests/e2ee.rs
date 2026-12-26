@@ -789,6 +789,72 @@ async fn reactions_replies_typing_and_read_receipts() {
     anemo.stop().await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs CAELUM_TEST_HOMESERVER"]
+async fn what_was_read_is_known_on_all_devices() {
+    use matrix_sdk::ruma::events::fully_read::FullyReadEventContent;
+    let hs = homeserver();
+    let (user, friend) = (unique("user"), unique("friend"));
+    for name in [&user, &friend] {
+        register(&hs, name).await;
+    }
+    let friend = OtherDevice::sign_in(&hs, &friend).await.client;
+    let other = OtherDevice::sign_in(&hs, &user).await.client;
+    let mut request = create_room::v3::Request::new();
+    request.invite = vec![other.user_id().unwrap().to_owned()];
+    let room = friend.create_room(request).await.unwrap();
+    let id = ConversationId(room.room_id().to_string());
+    let there = other.join_room_by_id(room.room_id()).await.unwrap();
+    let mut sent = Vec::new();
+    for body in ["one", "two", "three"] {
+        let content = RoomMessageEventContent::text_plain(body);
+        sent.push(room.send(content).await.unwrap().response.event_id);
+    }
+    there
+        .send_single_receipt(
+            ReceiptType::FullyRead,
+            ReceiptThread::Unthreaded,
+            sent[1].clone(),
+        )
+        .await
+        .unwrap();
+
+    let anemo = Anemo::sign_in(&hs, &user);
+    expect_listed(&anemo, "the room", &id, Some(&|c| c.invite.is_none())).await;
+    anemo
+        .handle
+        .send(ConversationCommand::OpenConversation(id.clone()));
+    let read = anemo
+        .expect("how far it was read", |e| match e {
+            BackendEvent::Timeline(TimelineEvent::ReadUpTo {
+                conversation,
+                event_id,
+            }) if *conversation == id => Some(event_id.clone()),
+            _ => None,
+        })
+        .await;
+    assert_eq!(read.as_deref(), Some(sent[1].as_str()));
+
+    // Reading on goes to the other device.
+    expect_timeline(&anemo, "the newest", &id, |messages| {
+        messages.iter().find(|m| m.body == "three").map(|_| ())
+    })
+    .await;
+    anemo.handle.send(ConversationCommand::MarkRead(id.clone()));
+    tokio::time::timeout(STEP, async {
+        loop {
+            let marker = there.account_data_static::<FullyReadEventContent>().await;
+            let marker = marker.unwrap().map(|raw| raw.deserialize().unwrap());
+            if marker.is_some_and(|marker| marker.content.event_id == sent[2]) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    })
+    .await
+    .expect("the marker moves");
+}
+
 /// Waits for the open thread's timeline, as `expect_timeline` does.
 async fn expect_thread<T>(
     anemo: &Anemo,

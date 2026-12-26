@@ -535,6 +535,11 @@ impl CaelumApp {
                     }
                 }
             }
+            ChatEvent::ReadUpTo(account, conversation, event_id) => {
+                if self.chat.read(cx).is_open(account, conversation) {
+                    self.messages.read_up_to(event_id.clone());
+                }
+            }
             ChatEvent::PreviewChanged(account, conversation, message_id) => {
                 if self.chat.read(cx).is_open(account, conversation) {
                     // The row changes height once the image is in.

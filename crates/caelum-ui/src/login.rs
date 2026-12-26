@@ -202,6 +202,7 @@ impl LoginView {
                         }
                     }
                     ChatEvent::TimelineChanged(..)
+                    | ChatEvent::ReadUpTo(..)
                     | ChatEvent::PreviewChanged(..)
                     | ChatEvent::LinkPreviewChanged(..)
                     | ChatEvent::RoomLinked(..)

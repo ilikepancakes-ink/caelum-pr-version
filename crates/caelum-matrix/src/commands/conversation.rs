@@ -7,7 +7,7 @@ use anyhow::{Context as _, Result};
 use caelum_core::{ConversationCommand, ConversationId, TimelineEvent};
 
 use crate::error::SdkResult as _;
-use crate::{Session, mark_notified_read, mention, notify, request_history, search};
+use crate::{Session, mark_notified_read, mention, notify, read_all, request_history, search};
 
 impl Session {
     pub(super) async fn conversation_command(
@@ -243,8 +243,8 @@ impl Session {
         let receipt = self.receipt_type();
         let room = self.room(&id).ok();
         caelum_core::rt::spawn(async move {
-            if let Err(e) = timeline.mark_as_read(receipt).await {
-                log::warn!("mark as read: {e}");
+            if let Err(e) = read_all(&timeline, receipt).await {
+                log::warn!("mark as read: {e:#}");
             }
             // With nothing new to send a receipt for, the mark the
             // user put on the room still goes.

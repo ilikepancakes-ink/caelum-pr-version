@@ -1688,6 +1688,11 @@ impl Session {
                 .await
                 .into_anyhow()?,
         );
+        // Before the UI marks it read.
+        self.ctx.events.send(TimelineEvent::ReadUpTo {
+            conversation: id.clone(),
+            event_id: timeline.fully_read_event_id().map(|id| id.to_string()),
+        });
         let (items, mut stream) = timeline.subscribe().await;
         let (_typing_guard, mut typing) = room.subscribe_to_typing_notifications();
         // Members whose identity changed, for a warning in the chat.
@@ -2502,7 +2507,17 @@ async fn mark_notified_read(timeline: &Timeline, receipt: ReceiptType) -> Result
             .await
             .into_anyhow()?;
     }
+    read_all(timeline, receipt).await
+}
+
+/// Marks all of a timeline read, and the room up to there where it is the
+/// room's: other clients draw their line above what is new from that.
+async fn read_all(timeline: &Timeline, receipt: ReceiptType) -> Result<()> {
     timeline.mark_as_read(receipt).await.into_anyhow()?;
+    if !timeline.is_threaded() {
+        let marker = timeline.mark_as_read(ReceiptType::FullyRead).await;
+        marker.into_anyhow().context("the marker of what is read")?;
+    }
     Ok(())
 }
 

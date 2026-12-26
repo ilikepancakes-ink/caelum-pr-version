@@ -146,6 +146,10 @@ impl ChatState {
                 self.request_previews(&id, &conversation);
                 cx.emit(ChatEvent::TimelineChanged(id, conversation));
             }
+            TimelineEvent::ReadUpTo {
+                conversation,
+                event_id,
+            } => cx.emit(ChatEvent::ReadUpTo(id, conversation, event_id)),
             TimelineEvent::Receipt {
                 conversation,
                 message_id,

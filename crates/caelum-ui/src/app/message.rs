@@ -73,7 +73,7 @@ impl CaelumApp {
             return div().into_any_element();
         };
         let previous = ix.checked_sub(1).and_then(|i| self.messages.shown.get(i));
-        let marker = self.messages.unread_marker.as_ref() == Some(&message.id);
+        let marker = self.messages.starts_unread(message);
         let mut place = Place::of(message, previous, marker);
         // The first of a run of messages in a thread says so.
         let in_thread = message.in_thread.is_some()

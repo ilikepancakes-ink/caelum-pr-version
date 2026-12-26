@@ -19,17 +19,50 @@ pub(super) struct MessageList {
     /// Changes in runs that the user opened.
     open_changes: HashSet<String>,
     /// The first message that was unread when the conversation opened,
-    /// which a "New messages" line stands above.
-    pub unread_marker: Option<String>,
-    /// How many messages were unread when the conversation opened, until
-    /// its messages load and the marker can be placed.
-    unread_pending: Option<u64>,
+    /// which a "New messages" line stands above: its event ID, or its own.
+    unread_marker: Option<String>,
+    /// Where to look for it, until it has loaded.
+    unread_pending: Option<Unread>,
     /// The user scrolled up from the newest messages.
     pub away_from_end: bool,
     /// Messages from others that arrived while scrolled up.
     pub missed: usize,
     /// Messages that arrived while the conversation was open, and when.
     pub arrived: HashMap<String, Instant>,
+}
+
+/// What is known of how far the user had read a conversation as it opened.
+struct Unread {
+    /// How many messages were unread.
+    count: u64,
+    /// The last event the user read, on any device.
+    read: Option<String>,
+    /// The backend has yet to say what the user read, and to send the
+    /// messages: those there are may be from before it closed.
+    waits: bool,
+}
+
+impl Unread {
+    /// The first unread message, once it is among `messages`.
+    fn first<'a>(&self, messages: &'a [Message]) -> Option<&'a Message> {
+        if self.waits {
+            return None;
+        }
+        let read = self.read.as_deref();
+        let read = read.and_then(|id| messages.iter().rposition(|m| is(m, id)));
+        if let Some(read) = read {
+            return first_unread(&messages[read + 1..], u64::MAX);
+        }
+        let news = |m: &&Message| !m.own && m.kind != MessageKind::Change;
+        let loaded = messages.iter().any(|m| m.own)
+            || messages.iter().filter(news).count() as u64 >= self.count;
+        first_unread(messages, self.count).filter(|_| loaded)
+    }
+}
+
+/// Whether `id` is the message's event ID or its own.
+fn is(message: &Message, id: &str) -> bool {
+    message.id == id || message.event_id.as_deref() == Some(id)
 }
 
 impl MessageList {
@@ -50,16 +83,37 @@ impl MessageList {
     pub fn clear(&mut self) {
         self.shown.clear();
         self.open_changes.clear();
+        self.unread_pending = None;
         self.list.reset(0);
     }
 
     /// Empties the list for a conversation with this many unread messages.
-    pub fn start(&mut self, unread: u64) {
+    /// If `told`, the backend says by [`Self::read_up_to`] what was read.
+    pub fn start(&mut self, unread: u64, told: bool) {
         self.clear();
         self.unread_marker = None;
-        self.unread_pending = (unread > 0).then_some(unread);
+        self.unread_pending = Some(Unread {
+            count: unread,
+            read: None,
+            waits: told,
+        });
         self.away_from_end = false;
         self.missed = 0;
+    }
+
+    /// The conversation that just opened was read up to this event, on any
+    /// of the user's devices. Its messages follow.
+    pub fn read_up_to(&mut self, event_id: Option<String>) {
+        if let Some(unread) = self.unread_pending.as_mut().filter(|unread| unread.waits) {
+            unread.read = event_id;
+            unread.waits = false;
+        }
+    }
+
+    /// Whether the "New messages" line stands above this message.
+    pub fn starts_unread(&self, message: &Message) -> bool {
+        let marker = self.unread_marker.as_deref();
+        marker.is_some_and(|marker| is(message, marker))
     }
 
     /// The shown message with this id.
@@ -70,6 +124,11 @@ impl MessageList {
     /// Brings the list in line with `messages` by splicing only the range
     /// that changed, so the scroll position survives history loads.
     pub fn sync(&mut self, messages: Vec<Message>, now: Instant) {
+        let first = self
+            .unread_pending
+            .as_ref()
+            .and_then(|u| u.first(&messages));
+        let marker = first.map(|m| m.event_id.as_ref().unwrap_or(&m.id).clone());
         let messages = super::changes::fold(messages, &self.open_changes);
         let (start, end_old, end_new) = changed_range(&self.shown, &messages);
         if start != end_old || start != end_new {
@@ -89,17 +148,11 @@ impl MessageList {
             }
         }
         self.shown = messages;
-        self.place_unread_marker();
-    }
-
-    /// Puts the "New messages" line above the first of the messages that
-    /// were unread when the conversation opened, once they have loaded.
-    fn place_unread_marker(&mut self) {
-        if self.shown.is_empty() {
-            return;
-        }
-        if let Some(unread) = self.unread_pending.take() {
-            self.unread_marker = first_unread(&self.shown, unread).map(|m| m.id.clone());
+        if let Some(marker) = marker {
+            self.unread_pending = None;
+            // The line takes room in a row that may be there already.
+            self.remeasure(|m| is(m, &marker));
+            self.unread_marker = Some(marker);
         }
     }
 
@@ -182,6 +235,62 @@ mod tests {
         assert_eq!(first(2), Some("b"));
         assert_eq!(first(9), Some("b"));
         assert!(first_unread(&messages[..2], 1).is_none());
+    }
+
+    #[test]
+    fn unread_starts_after_what_was_read_on_any_device() {
+        let sent = |id: &str| {
+            let mut message = m(id);
+            message.event_id = Some(format!("${id}"));
+            message
+        };
+        let messages = [sent("a"), sent("b"), sent("c"), sent("d")];
+        let first = |count, read: Option<&str>, messages: &[Message]| {
+            let read = read.map(str::to_owned);
+            let unread = Unread {
+                count,
+                read,
+                waits: false,
+            };
+            unread.first(messages).map(|m| m.id.clone())
+        };
+        // What was read decides, whatever the count.
+        assert_eq!(first(1, Some("$b"), &messages).as_deref(), Some("c"));
+        assert_eq!(first(0, Some("$b"), &messages).as_deref(), Some("c"));
+        assert_eq!(first(3, Some("$d"), &messages), None);
+        // It may not have loaded, nor all that is unread.
+        assert_eq!(first(2, Some("$x"), &messages).as_deref(), Some("c"));
+        assert_eq!(first(9, Some("$x"), &messages), None);
+        assert_eq!(first(0, None, &messages), None);
+        // Something of the user's own shows that they were there.
+        let mut own = sent("own");
+        own.own = true;
+        let answered = [sent("a"), own, sent("b")];
+        assert_eq!(first(9, None, &answered).as_deref(), Some("b"));
+    }
+
+    #[test]
+    fn the_unread_line_waits_for_the_messages_as_they_are_now() {
+        let list = ListState::new(0, gpui::ListAlignment::Bottom, gpui::px(100.));
+        let mut messages = MessageList::new(list);
+        let sent = |n: usize, id: &str| {
+            let mut message = m(&format!("{n}:{id}"));
+            message.event_id = Some(format!("${id}"));
+            message
+        };
+        messages.start(1, true);
+        // Left from when the conversation was open before.
+        messages.sync(vec![sent(1, "a"), sent(1, "b")], Instant::now());
+        assert!(messages.unread_marker.is_none());
+        messages.read_up_to(Some("$b".into()));
+        let news = vec![sent(2, "a"), sent(2, "b"), sent(2, "c")];
+        messages.sync(news.clone(), Instant::now());
+        assert!(messages.starts_unread(&news[2]));
+        assert!(!messages.starts_unread(&news[1]));
+        // Where it stands does not change while the conversation is open.
+        messages.read_up_to(Some("$c".into()));
+        messages.sync(news.clone(), Instant::now());
+        assert!(messages.starts_unread(&news[2]));
     }
 
     #[test]

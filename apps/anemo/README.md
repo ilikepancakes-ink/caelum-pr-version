@@ -28,7 +28,8 @@ spec features and MSCs one by one.
 - Signing in again when the server ends a session: as the same device, with its
   messages and keys, where the server kept it.
 - Simplified Sliding Sync (MSC4186) room list.
-- Timelines with scroll-back.
+- Timelines with scroll-back. The **New messages** line stands where you
+  stopped reading on any of your devices.
 - Who joined and left, and what changed about a room, among its messages.
   Several such changes in a row fold into one line.
 - Start direct chats by user ID, join rooms by alias or ID, and accept or

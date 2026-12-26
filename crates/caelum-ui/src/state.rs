@@ -458,6 +458,8 @@ const NOTICE_SHOWN: std::time::Duration = std::time::Duration::from_secs(5);
 pub enum ChatEvent {
     /// The timeline of this conversation changed.
     TimelineChanged(AccountId, ConversationId),
+    /// How far the user had read this conversation as it opened.
+    ReadUpTo(AccountId, ConversationId, Option<String>),
     /// The preview of a message's image loaded or failed.
     PreviewChanged(AccountId, ConversationId, String),
     /// What a link in the conversation shows changed.

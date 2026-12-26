@@ -50,7 +50,8 @@ impl CaelumApp {
             .active()
             .and_then(|a| a.conversations.get(&id))
             .map_or(0, |c| c.unread);
-        self.messages.start(unread);
+        let told = chat.capabilities().fresh_timelines;
+        self.messages.start(unread, told);
         self.chat
             .update(cx, |chat, cx| chat.open_conversation(id, cx));
         self.sync_timeline(cx);

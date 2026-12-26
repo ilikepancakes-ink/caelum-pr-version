@@ -173,6 +173,14 @@ pub enum TimelineEvent {
         message_id: String,
         state: MessageState,
     },
+    /// How far the user had read a conversation, on any device, as it opened:
+    /// the last event they read. Its messages follow. Only where backends
+    /// send those anew
+    /// ([`Capabilities::fresh_timelines`](crate::Capabilities::fresh_timelines)).
+    ReadUpTo {
+        conversation: ConversationId,
+        event_id: Option<String>,
+    },
     /// Who is typing in a conversation now, by display name; empty when
     /// nobody is.
     Typing {
