@@ -192,7 +192,8 @@ pub enum ConversationCommand {
         on: bool,
     },
     /// Leave a group conversation, and stop joining it on other devices
-    /// (XMPP bookmarks).
+    /// (XMPP bookmarks). The server need not keep it for the user (where
+    /// [`Capabilities::forgets_left_rooms`](crate::Capabilities::forgets_left_rooms)).
     LeaveConversation(ConversationId),
     /// Join a conversation the user was invited to, or decline.
     AnswerInvite {

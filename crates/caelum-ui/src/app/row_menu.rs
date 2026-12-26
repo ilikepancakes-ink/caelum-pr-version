@@ -246,10 +246,15 @@ impl CaelumApp {
 
     /// What leaving a group chat means, as a question.
     pub(super) fn leave_question(&self, name: &str, cx: &gpui::App) -> String {
-        let everywhere = match self.chat.read(cx).capabilities().leaves_everywhere {
+        let can = self.chat.read(cx).capabilities();
+        let everywhere = match can.leaves_everywhere {
             true => " Your other devices leave it too.",
             false => "",
         };
-        format!("Leave {name}? You will stop getting its messages.{everywhere}")
+        let forgotten = match can.forgets_left_rooms {
+            true => " Its earlier ones go too, on all your devices.",
+            false => "",
+        };
+        format!("Leave {name}? You will stop getting its messages.{everywhere}{forgotten}")
     }
 }

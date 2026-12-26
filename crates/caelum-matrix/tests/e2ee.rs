@@ -2777,6 +2777,51 @@ async fn invitations_and_direct_chats() {
     bob_anemo.stop().await;
 }
 
+/// The server forgets a room the user leaves, and the one it was upgraded
+/// from, so nobody can read them for the user any more.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs CAELUM_TEST_HOMESERVER"]
+async fn a_left_room_is_forgotten() {
+    use matrix_sdk::ruma::api::Direction;
+    use matrix_sdk::ruma::api::client::message::get_message_events;
+    use matrix_sdk::ruma::api::client::room::upgrade_room;
+    use matrix_sdk::ruma::{OwnedRoomId, RoomVersionId};
+    let hs = homeserver();
+    let alice = unique("alice");
+    register(&hs, &alice).await;
+    let other = OtherDevice::sign_in(&hs, &alice).await.client;
+    let mut create = create_room::v3::Request::new();
+    create.name = Some("Book club".into());
+    create.room_version = Some(RoomVersionId::V10);
+    let old = other.create_room(create).await.unwrap();
+    let old = old.room_id().to_owned();
+    let upgrade = upgrade_room::v3::Request::new(old.clone(), RoomVersionId::V11);
+    let new = other.send(upgrade).await.unwrap().replacement_room;
+    let readable = async |room: &OwnedRoomId| {
+        let ask = get_message_events::v3::Request::new(room.clone(), Direction::Backward);
+        other.send(ask).await.is_ok()
+    };
+
+    let anemo = Anemo::sign_in(&hs, &alice);
+    let listed = ConversationId(new.to_string());
+    let named = |c: &caelum_core::Conversation| c.name == "Book club";
+    expect_listed(&anemo, "the room", &listed, Some(&named)).await;
+    assert!(readable(&old).await && readable(&new).await);
+    anemo
+        .handle
+        .send(ConversationCommand::LeaveConversation(listed.clone()));
+    expect_listed(&anemo, "the left room gone", &listed, None).await;
+    for room in [&old, &new] {
+        let mut left = 20;
+        while readable(room).await {
+            assert!(left > 0, "{room} is still there");
+            left -= 1;
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    }
+    anemo.stop().await;
+}
+
 /// Who may invite the user, once that is as `wanted`.
 async fn expect_invite_rules(anemo: &Anemo, what: &str, wanted: InviteRules) {
     anemo

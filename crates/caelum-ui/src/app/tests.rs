@@ -3848,6 +3848,8 @@ fn a_rows_menu_acts_on_it_without_opening_it(cx: &mut TestAppContext) {
     open(&mut cx, &b);
     press(&mut cx, "row-leave");
     assert!(conversation_commands(&rx).is_empty(), "it asks first");
+    let asks = app.read_with(&cx, |app, cx| app.leave_question("B", cx));
+    assert!(asks.contains("Its earlier ones go too"), "{asks}");
     press(&mut cx, "row-leave-confirm");
     assert!(matches!(
         &conversation_commands(&rx)[..],

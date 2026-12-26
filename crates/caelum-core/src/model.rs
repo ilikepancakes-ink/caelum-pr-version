@@ -78,6 +78,7 @@ impl Protocol {
                 loads_history: true,
                 group_calls: true,
                 legacy_calls: true,
+                forgets_left_rooms: true,
                 password_reset: true,
                 finds_dates: true,
                 device_exclusion: true,
@@ -117,6 +118,7 @@ impl Protocol {
                 loads_history: false,
                 group_calls: false,
                 legacy_calls: false,
+                forgets_left_rooms: false,
                 password_reset: false,
                 finds_dates: false,
                 device_exclusion: false,
@@ -202,6 +204,9 @@ pub struct Capabilities {
     /// Two can also call each other by an older kind of call, for clients that
     /// have no other: `m.call.invite`.
     pub legacy_calls: bool,
+    /// Rooms the user leaves are forgotten: their earlier messages can't be read
+    /// any more, on any device.
+    pub forgets_left_rooms: bool,
     /// The server can send an email with which people who forgot their
     /// password set a new one.
     pub password_reset: bool,
@@ -249,6 +254,7 @@ impl Capabilities {
         loads_history: false,
         group_calls: false,
         legacy_calls: false,
+        forgets_left_rooms: false,
         password_reset: false,
         finds_dates: false,
         device_exclusion: false,

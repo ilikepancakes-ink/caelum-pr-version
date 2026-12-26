@@ -92,7 +92,7 @@ for the event types and endpoints below.
 | Invitations by email (`/invite` with a third-party ID) | 📅 | | Identity servers are not used. |
 | Rooms of bridged networks (`/thirdparty`) | 📅 | | |
 | Guest accounts, and reading a room without joining it | 📅 | | |
-| Forgetting rooms (`/forget`) | 📅 | | Only declined invitations are forgotten. |
+| Forgetting rooms (`/forget`) | ✅ | 0.1.0 | Rooms the user leaves are forgotten, with those they were upgraded from, as are declined invitations. The question before leaving says so. Rooms the user was removed from, or left with another client, are not. |
 
 ## MSCs
 

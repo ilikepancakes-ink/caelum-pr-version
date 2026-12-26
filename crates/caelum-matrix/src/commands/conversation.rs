@@ -3,11 +3,25 @@
 
 //! Opening, reading and filing conversations.
 
+use std::collections::HashSet;
+
 use anyhow::{Context as _, Result};
 use caelum_core::{ConversationCommand, ConversationId, TimelineEvent};
+use matrix_sdk::{Room, RoomState};
 
 use crate::error::SdkResult as _;
 use crate::{Session, mark_notified_read, mention, notify, read_all, request_history, search};
+
+/// The room and those it was upgraded from, as far as they are known here.
+fn with_predecessors(room: &Room) -> impl Iterator<Item = Room> + use<> {
+    let mut seen = HashSet::new();
+    std::iter::successors(Some(room.clone()), |room| {
+        let before = room.predecessor_room()?;
+        room.client().get_room(&before.room_id)
+    })
+    // Nothing keeps rooms from naming each other.
+    .take_while(move |room| seen.insert(room.room_id().to_owned()))
+}
 
 impl Session {
     pub(super) async fn conversation_command(
@@ -138,6 +152,10 @@ impl Session {
 
     async fn leave_conversation(&mut self, id: ConversationId) -> Result<()> {
         let room = self.room(&id)?;
+        // The rooms it was upgraded from are left with it.
+        let joined = with_predecessors(&room)
+            .filter(|room| room.state() == RoomState::Joined)
+            .collect::<Vec<_>>();
         // A rejected leave must keep the current subscriptions alive.
         room.leave()
             .await
@@ -150,6 +168,15 @@ impl Session {
         if let Some(open) = self.timelines.remove(&id) {
             open.abort();
             self.update_subscriptions().await;
+        }
+        // Nothing here shows rooms the user left, so neither the server nor
+        // this device needs to keep them. The user is out either way.
+        for room in joined {
+            if room.state() == RoomState::Left
+                && let Err(e) = room.forget().await
+            {
+                log::warn!("forgetting {}: {e}", room.room_id());
+            }
         }
         Ok(())
     }

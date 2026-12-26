@@ -119,7 +119,7 @@ spec features and MSCs one by one.
   linked to the account, changing your password, and closing the account.
 - Organize rooms: favourites, which have a section of their own, low priority
   and your own groups, with chips over the list to show only some, and **Mark
-  as unread**.
+  as unread**. The server forgets the rooms you leave.
 - Pinned messages, over the timeline and in a room's info.
 - **Browse public rooms**, under the pencil over the list, on your server or
   another one, and find people in the user directory as you type an address.
