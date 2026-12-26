@@ -93,6 +93,11 @@ impl ChatState {
                     cx.emit(ChatEvent::SignInCode(code));
                 }
             }
+            BackendEvent::OpenLinkInEmail(address) => {
+                if account.is_signing_in() {
+                    cx.emit(ChatEvent::OpenLinkInEmail(address));
+                }
+            }
             BackendEvent::SignInQr(step) => {
                 if account.signing_in {
                     cx.emit(ChatEvent::SignInQr(step));
@@ -730,6 +735,7 @@ impl ChatState {
             AccountEvent::PrivateReceipts(private) => account.private_receipts = private,
             AccountEvent::LoadsHistory(on) => account.loads_history = on,
             AccountEvent::VerifiedOnly(on) => account.verified_only = on,
+            AccountEvent::Standing(standing) => account.standing = standing,
             AccountEvent::InviteRules(rules) => account.invite_rules = Some(rules),
             AccountEvent::MediaPreviews(chosen) => account.media_previews = Some(chosen),
             AccountEvent::AccountPage(page) => account.account_page = Some(page),

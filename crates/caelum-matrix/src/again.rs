@@ -13,7 +13,7 @@ use matrix_sdk::ruma::api::error::UnknownTokenErrorData;
 use matrix_sdk::send_queue::LocalEchoContent;
 
 use crate::error::SdkResult as _;
-use crate::{Cancelled, forget, keep_session, open, sign_in, store_passphrase, stored};
+use crate::{Cancelled, error, forget, keep_session, open, sign_in, store_passphrase, stored};
 
 /// What is left of a session whose token the server no longer takes.
 pub(crate) fn end(rejected: &UnknownTokenErrorData) -> SessionEnd {
@@ -33,7 +33,8 @@ pub(crate) async fn wait(ctx: &BackendContext) -> Option<Client> {
                 Err(e) if e.is::<Cancelled>() => log::info!("signing in again: {e}"),
                 Err(e) => {
                     log::warn!("signing in again: {e:#}");
-                    ctx.events.send(BackendEvent::LoginFailed(format!("{e:#}")));
+                    ctx.events
+                        .send(BackendEvent::LoginFailed(error::explain(&e)));
                 }
             },
             Ok(BackendCommand::Logout) => {

@@ -24,9 +24,9 @@ use caelum_core::{
     ConversationCommand, ConversationId, DeviceTrust, Doubt, EncryptionCommand, EncryptionEvent,
     IdentityChange, IdentityTrust, ImagePack, InviteRules, LoginRequest, MediaCommand, MediaEvent,
     MediaPreviews, Message, MessageCommand, MessageKind, MessageState, Notification, NotifyAbout,
-    NotifyDefaults, NotifyLevel, PackChange, Protocol, PushEndpoint, Reaction, RecoveryStatus,
-    ResetAuth, RoomCommand, RoomEvent, SessionEnd, ShowPictures, StartMode, ThreadCommand,
-    TimelineEvent, VerificationPeer, VerificationStage,
+    NotifyDefaults, NotifyLevel, PackChange, PasswordReset, Protocol, PushEndpoint, Reaction,
+    RecoveryStatus, ResetAuth, RoomCommand, RoomEvent, SessionEnd, ShowPictures, Standing,
+    StartMode, ThreadCommand, TimelineEvent, VerificationPeer, VerificationStage,
 };
 use common::{STEP, login, read_qr};
 use futures_util::StreamExt as _;
@@ -78,6 +78,38 @@ async fn register(hs: &str, user: &str) {
     request.auth = Some(AuthData::Dummy(Dummy::new()));
     request.inhibit_login = true;
     client.matrix_auth().register(request).await.unwrap();
+}
+
+/// The administrator of the test server.
+struct Admin {
+    url: String,
+    token: String,
+}
+
+impl Admin {
+    async fn sign_in(hs: &str) -> Self {
+        let user = std::env::var("CAELUM_TEST_ADMIN")
+            .expect("set CAELUM_TEST_ADMIN to an administrator with the tests' password");
+        let client = Client::builder().homeserver_url(hs).build().await.unwrap();
+        let login = client.matrix_auth().login_username(&user, PASSWORD);
+        login.send().await.unwrap();
+        Self {
+            url: format!("{hs}/_synapse/admin"),
+            token: client.access_token().unwrap(),
+        }
+    }
+
+    /// Changes `user` through an endpoint of Synapse's admin API.
+    async fn put(&self, endpoint: &str, user: &str, change: serde_json::Value) {
+        let answer = matrix_sdk::reqwest::Client::new()
+            .put(format!("{}/{endpoint}/{user}", self.url))
+            .bearer_auth(&self.token)
+            .body(change.to_string())
+            .send()
+            .await
+            .unwrap();
+        assert!(answer.status().is_success(), "{answer:?}");
+    }
 }
 
 /// The user's other client: signed in, syncing, and forwarding the
@@ -242,6 +274,15 @@ impl Anemo {
         });
         let account = AccountId::generate(Protocol::Matrix);
         let backend = common::Anemo::start(dir.path(), account, mode, can_scan_qr);
+        Self { backend, dir }
+    }
+
+    /// Fills the whole form in, the password too.
+    fn sign_in_with(request: LoginRequest) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let account = AccountId::generate(Protocol::Matrix);
+        let mode = StartMode::Login(request);
+        let backend = common::Anemo::start(dir.path(), account, mode, false);
         Self { backend, dir }
     }
 
@@ -3312,6 +3353,17 @@ async fn mail_to(listener: &tokio::net::TcpListener, to: &str) -> String {
     }
 }
 
+/// Where the server's mail goes, once no other test takes it.
+async fn mail_server() -> tokio::net::TcpListener {
+    for _ in 0..60 {
+        if let Ok(listener) = tokio::net::TcpListener::bind("127.0.0.1:8025").await {
+            return listener;
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    panic!("port 8025 is taken")
+}
+
 /// The link in a mail of Synapse's, whose parts are in Base64.
 fn link_in(mail: &str) -> String {
     use base64::Engine as _;
@@ -3322,7 +3374,9 @@ fn link_in(mail: &str) -> String {
             String::from_utf8(bytes.ok()?).ok()
         })
         .find_map(|text| {
-            let from = text.find("/_matrix/client/")?;
+            let from = ["/_matrix/client/", "/_synapse/client/"]
+                .iter()
+                .find_map(|path| text.find(path))?;
             let link = text[from..].split(['"', ' ', '\n']).next()?;
             Some(link.replace("&amp;", "&"))
         })
@@ -3337,9 +3391,7 @@ async fn an_email_address_is_linked_and_removed() {
     let alice = unique("alice");
     register(&hs, &alice).await;
     let anemo = Anemo::sign_in(&hs, &alice);
-    let mail = tokio::net::TcpListener::bind("127.0.0.1:8025")
-        .await
-        .unwrap();
+    let mail = mail_server().await;
     let address = LinkedAddress {
         kind: AddressKind::Email,
         address: format!("{alice}@example.org"),
@@ -3400,6 +3452,189 @@ async fn an_email_address_is_linked_and_removed() {
     assert_eq!(listed("the address").await, std::slice::from_ref(&address));
     anemo.handle.send(AccountCommand::RemoveAddress(address));
     assert_eq!(listed("no address any more").await, []);
+    anemo.stop().await;
+}
+
+/// Someone who forgot their password sets a new one with the link in an
+/// email, and is signed in with it by their email address.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs CAELUM_TEST_HOMESERVER, which sends mail to 127.0.0.1:8025, and CAELUM_TEST_ADMIN"]
+async fn a_forgotten_password_is_reset_by_email() {
+    let hs = homeserver();
+    let alice = unique("alice");
+    register(&hs, &alice).await;
+    let admin = Admin::sign_in(&hs).await;
+    let address = format!("{alice}@example.org");
+    let linked = serde_json::json!({
+        "threepids": [{"medium": "email", "address": address}],
+    });
+    admin
+        .put("v2/users", &format!("@{alice}:localhost"), linked)
+        .await;
+    let other = OtherDevice::sign_in(&hs, &alice).await;
+    let still_in = async || other.client.whoami().await.is_ok();
+    let reset = |password: &str, email: &str, sign_out_others| LoginRequest {
+        password: password.into(),
+        reset: Some(PasswordReset {
+            email: email.into(),
+            sign_out_others,
+        }),
+        ..login(&hs, email)
+    };
+    let ended = async |anemo: &Anemo| {
+        anemo
+            .expect("signed in or not", |e| match e {
+                BackendEvent::LoggedIn { user_id } => Some(Ok(user_id.clone())),
+                BackendEvent::LoginFailed(reason) => Some(Err(reason.clone())),
+                _ => None,
+            })
+            .await
+    };
+
+    let mail = mail_server().await;
+    let http = matrix_sdk::reqwest::Client::new();
+    for (password, sign_out_others) in [("a new password", false), ("a newer password", true)] {
+        let anemo = Anemo::sign_in_with(reset(password, &address, sign_out_others));
+        let body = tokio::time::timeout(STEP, mail_to(&mail, &address))
+            .await
+            .expect("the mail");
+        let told = anemo.expect("told to open the link", |e| match e {
+            BackendEvent::OpenLinkInEmail(to) => Some(to.clone()),
+            _ => None,
+        });
+        assert_eq!(told.await, address);
+        // The page behind the link asks whether they meant it.
+        let link = link_in(&body);
+        let (page, asked) = link.split_once('?').unwrap();
+        let confirmed = http
+            .post(format!("{hs}{page}"))
+            .header("Content-Type", "application/x-www-form-urlencoded")
+            .body(asked.to_owned())
+            .send()
+            .await
+            .unwrap();
+        assert!(confirmed.status().is_success(), "{confirmed:?}");
+        assert_eq!(ended(&anemo).await.unwrap(), format!("@{alice}:localhost"));
+        assert_eq!(still_in().await, !sign_out_others);
+        anemo.stop().await;
+    }
+    let old = Anemo::sign_in(&hs, &address);
+    ended(&old).await.unwrap_err();
+}
+
+/// All sessions end at once, the one that asked for it too.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs CAELUM_TEST_HOMESERVER"]
+async fn signing_out_everywhere_ends_all_sessions() {
+    let hs = homeserver();
+    let alice = unique("alice");
+    register(&hs, &alice).await;
+    let other = OtherDevice::sign_in(&hs, &alice).await;
+    let anemo = Anemo::sign_in(&hs, &alice);
+    anemo.handle.send(AccountCommand::SignOutEverywhere);
+    anemo
+        .expect("signed out", |e| {
+            matches!(e, BackendEvent::LoggedOut).then_some(())
+        })
+        .await;
+    assert!(other.client.whoami().await.is_err());
+}
+
+/// A suspended account reads on and a locked one waits. Both are told so,
+/// and that it is over.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs CAELUM_TEST_HOMESERVER and CAELUM_TEST_ADMIN"]
+async fn an_account_hears_that_it_was_suspended_or_locked() {
+    let hs = homeserver();
+    let alice = unique("alice");
+    register(&hs, &alice).await;
+    let admin = Admin::sign_in(&hs).await;
+    let id = format!("@{alice}:localhost");
+    let anemo = Anemo::sign_in(&hs, &alice);
+    let standing = async |what: &str| {
+        anemo
+            .expect(what, |e| match e {
+                BackendEvent::Account(AccountEvent::Standing(standing)) => Some(*standing),
+                _ => None,
+            })
+            .await
+    };
+    anemo.handle.send(RoomCommand::CreateRoom {
+        name: "Notes".into(),
+        private: true,
+        invite: Vec::new(),
+        space: None,
+    });
+    let room = anemo
+        .expect("the room", |e| match e {
+            BackendEvent::Room(RoomEvent::ConversationReady(id)) => Some(id.clone()),
+            _ => None,
+        })
+        .await;
+    anemo
+        .handle
+        .send(ConversationCommand::OpenConversation(room.clone()));
+    let say = |body: &str| {
+        anemo.handle.send(MessageCommand::SendText {
+            conversation: room.clone(),
+            body: body.into(),
+            reply_to: None,
+            mentions: Vec::new(),
+            thread: None,
+        })
+    };
+    say("before");
+    sent(&anemo, &room, "before").await;
+
+    let suspend = async |suspend: bool| {
+        let body = serde_json::json!({ "suspend": suspend });
+        admin.put("v1/suspend", &id, body).await
+    };
+    suspend(true).await;
+    say("not now");
+    assert_eq!(standing("suspended").await, Standing::Suspended);
+    let why = expect_timeline(&anemo, "why it was not sent", &room, |messages| {
+        let message = messages.iter().find(|m| m.body == "not now")?;
+        (message.state == MessageState::Failed)
+            .then(|| (message.id.clone(), message.failure.clone()))
+    });
+    let (failed, why) = why.await;
+    let why = why.expect("a reason");
+    assert!(why.contains("suspended"), "{why}");
+    suspend(false).await;
+    anemo.handle.send(MessageCommand::ResendMessage {
+        conversation: room.clone(),
+        message_id: failed,
+    });
+    assert_eq!(standing("no longer suspended").await, Standing::Good);
+
+    let lock = async |locked: bool| {
+        let body = serde_json::json!({ "locked": locked });
+        admin.put("v2/users", &id, body).await
+    };
+    lock(true).await;
+    assert_eq!(standing("locked").await, Standing::Locked);
+    let stopped = Anemo::sign_in(&hs, &alice);
+    let refused = stopped
+        .expect("no second sign-in", |e| match e {
+            BackendEvent::LoginFailed(reason) => Some(reason.clone()),
+            _ => None,
+        })
+        .await;
+    assert!(refused.contains("locked"), "{refused}");
+    lock(false).await;
+    // It asks about once a minute.
+    let mut over = None;
+    for _ in 0..3 {
+        let waited = tokio::time::timeout(Duration::from_secs(40), standing("unlocked"));
+        if let Ok(standing) = waited.await {
+            over = Some(standing);
+            break;
+        }
+    }
+    assert_eq!(over, Some(Standing::Good));
+    say("back");
+    sent(&anemo, &room, "back").await;
     anemo.stop().await;
 }
 

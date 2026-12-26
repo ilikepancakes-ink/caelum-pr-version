@@ -5,7 +5,7 @@ Apache-2.0). The workspace uses this copy through `[patch.crates-io]`.
 Every change is in `patches/matrix-sdk-ui.patch`, which `scripts/vendor.py` checks and
 applies.
 
-Three changes to the code, marked "Caelum patch" in the source:
+Four changes to the code, marked "Caelum patch" in the source:
 
 - The timeline reads polls by their names in the Matrix specification
   (`m.poll.start`, `m.poll.response`, `m.poll.end`), which upstream leaves out,
@@ -17,8 +17,11 @@ Three changes to the code, marked "Caelum patch" in the source:
   second in a timeline of a few thousand items.
 - `SpaceService`'s filters include the joined spaces below the first two
   levels, which upstream leaves out, so that these can be opened too.
+- `SyncService` stops with an error where the server says that the account is
+  locked (`M_USER_LOCKED`), rather than go offline: as the server can be
+  reached, it would come back at once and ask again, without end.
 
 The tests in `tests/` are left out, and with them their entry in `Cargo.toml`.
 
 Drop this patch once a matrix-sdk-ui release reads stable polls, keeps the
-time zone and lists spaces at every level.
+time zone, lists spaces at every level and stops syncing locked accounts.

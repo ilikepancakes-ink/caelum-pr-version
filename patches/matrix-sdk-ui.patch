@@ -110,6 +110,31 @@ index eac1ba9..730aa7f 100644
          assert_eq!(filters[0].space_room.room_id, "!1:a.b");
          assert_eq!(filters[0].level, 0);
          assert_eq!(filters[0].descendants.len(), 1); //
+diff --git a/src/sync_service.rs b/src/sync_service.rs
+index 7f5e04a..723531e 100644
+--- a/src/sync_service.rs
++++ b/src/sync_service.rs
+@@ -768,7 +768,7 @@ impl TerminationReport {
+     }
+ 
+     /// Check whether the termination is due to an unknown access token without
+-    /// a soft logout.
++    /// a soft logout, or a locked account.
+     fn has_unknown_token(&self) -> bool {
+         let (Some(Error::RoomList(room_list_service::Error::SlidingSync(error)))
+         | Some(Error::EncryptionSync(encryption_sync_service::Error::SlidingSync(error)))) =
+@@ -781,6 +781,11 @@ impl TerminationReport {
+             error.client_api_error_kind(),
+             Some(ruma::api::error::ErrorKind::UnknownToken(data))
+                 if !data.soft_logout
++        ) || matches!(
++            // Caelum patch: the server is reachable for a locked account too,
++            // so the offline mode would ask it again and again without a pause.
++            error.client_api_error_kind(),
++            Some(ruma::api::error::ErrorKind::UserLocked)
+         )
+     }
+ }
 diff --git a/src/timeline/controller/metadata.rs b/src/timeline/controller/metadata.rs
 index 174def3..09b0125 100644
 --- a/src/timeline/controller/metadata.rs

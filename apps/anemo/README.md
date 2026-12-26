@@ -12,8 +12,11 @@ and what does not work yet.
 [docs/MATRIX-COMPATIBILITY.md](../../docs/MATRIX-COMPATIBILITY.md) lists the
 spec features and MSCs one by one.
 
-- Password login, or signing in with the browser on servers that use OAuth 2.0
-  (the Matrix Authentication Service, MSC3861).
+- Password login, with your user ID, email address or phone number, or signing in
+  with the browser on servers that use OAuth 2.0 (the Matrix Authentication
+  Service, MSC3861).
+- **Forgot your password?** sets a new one with the help of an email, on servers
+  that send one.
 - Signing in with a code (the OAuth 2.0 device authorization grant): choose
   **Use a browser on another device**, open the page Anemo shows on any phone
   or computer, enter the code and approve the sign-in there. For devices whose
@@ -26,7 +29,8 @@ spec features and MSCs one by one.
   and recovery** from the key button. Type the two digits one device shows on
   the other, and approve the sign-in in the browser.
 - Signing in again when the server ends a session: as the same device, with its
-  messages and keys, where the server kept it.
+  messages and keys, where the server kept it. Anemo says when the server's
+  administrators suspended or locked your account.
 - Simplified Sliding Sync (MSC4186) room list.
 - Timelines with scroll-back. The **New messages** line stands where you
   stopped reading on any of your devices.
@@ -110,9 +114,9 @@ spec features and MSCs one by one.
 - Create an account from the sign-in form, and sign in through a server's
   legacy single sign-on page.
 - **Settings** for the account: your name, picture, availability and status
-  message, private read receipts, your sessions (rename or sign out), the
-  people you ignore, the email addresses and phone numbers linked to the
-  account, changing your password, and closing the account.
+  message, private read receipts, your sessions (rename them, sign one out, or
+  all at once), the people you ignore, the email addresses and phone numbers
+  linked to the account, changing your password, and closing the account.
 - Organize rooms: favourites, which have a section of their own, low priority
   and your own groups, with chips over the list to show only some, and **Mark
   as unread**.

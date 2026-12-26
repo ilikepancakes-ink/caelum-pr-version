@@ -570,6 +570,7 @@ impl CaelumApp {
             ChatEvent::LoginFailed(_)
             | ChatEvent::ContinueInBrowser(_)
             | ChatEvent::SignInCode(_)
+            | ChatEvent::OpenLinkInEmail(_)
             | ChatEvent::SignInQr(_) => {}
             ChatEvent::Notify(..) | ChatEvent::DismissNotification(..) => {
                 self.hooks.clone().follow_notifications(event, cx)

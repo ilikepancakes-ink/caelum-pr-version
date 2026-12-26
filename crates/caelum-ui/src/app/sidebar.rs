@@ -10,7 +10,9 @@ use std::rc::Rc;
 
 use crate::theme::space;
 use crate::zoom::px;
-use caelum_core::{AccountId, Conversation, ConversationId, ConversationKind, NotifyLevel, Space};
+use caelum_core::{
+    AccountId, Conversation, ConversationId, ConversationKind, NotifyLevel, Space, Standing,
+};
 use gpui::{
     AnyElement, Context, Focusable as _, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, Pixels, StatefulInteractiveElement as _, Styled as _, Window, div,
@@ -535,6 +537,7 @@ impl CaelumApp {
         // again; the other can be waved away.
         let question = self
             .render_session_ended(account, palette, cx)
+            .or_else(|| render_standing(account, palette))
             .or_else(|| self.render_background_question(palette, cx))
             .or_else(|| {
                 crate::security::SecurityPanel::banner(&self.security, account, palette, cx)
@@ -1649,6 +1652,27 @@ fn rail_rule(palette: &Palette) -> AnyElement {
         .rounded(px(1.))
         .bg(palette.border)
         .into_any_element()
+}
+
+/// Says that the server lets the account do less than others.
+fn render_standing(account: &Account, palette: &Palette) -> Option<AnyElement> {
+    let text = match account.standing {
+        Standing::Good => return None,
+        Standing::Suspended => {
+            "Your server suspended this account. You can read, but not write or join rooms, until \
+             its administrators lift that."
+        }
+        Standing::Locked => {
+            "Your server locked this account. Nothing comes in or goes out until its \
+             administrators unlock it."
+        }
+    };
+    let question = sidebar_question(Icon::Lock, text, Vec::new(), palette);
+    Some(
+        question
+            .debug_selector(|| "standing".into())
+            .into_any_element(),
+    )
 }
 
 /// What the sidebar says when it lists nothing.

@@ -41,6 +41,7 @@ mod push;
 mod qr_login;
 mod recovery;
 mod register;
+mod reset;
 mod retention;
 mod search;
 mod space_order;
@@ -67,8 +68,8 @@ use caelum_core::{
 };
 use caelum_core::{
     BackendCommand, BackendContext, BackendEvent, Conversation, ConversationId, EncryptionStatus,
-    EventSink, IdentityTrust, LoginRequest, NotifyLevel, Protocol, Reader, SessionEnd, StartMode,
-    Storage, StoredAccount, VerificationPeer, VerificationStage, secret_keys,
+    EventSink, IdentityTrust, LoginRequest, NotifyLevel, Protocol, Reader, SessionEnd, Standing,
+    StartMode, Storage, StoredAccount, VerificationPeer, VerificationStage, secret_keys,
 };
 use eyeball_im::Vector;
 use futures_util::StreamExt as _;
@@ -85,6 +86,7 @@ use matrix_sdk::encryption::{BackupDownloadStrategy, EncryptionSettings};
 use matrix_sdk::event_handler::EventHandlerHandle;
 use matrix_sdk::media::MediaRequestParameters;
 use matrix_sdk::ruma::api::client::receipt::create_receipt::v3::ReceiptType;
+use matrix_sdk::ruma::api::client::session::logout_all;
 use matrix_sdk::ruma::events::key::verification::request::ToDeviceKeyVerificationRequestEvent;
 use matrix_sdk::ruma::events::room::message::{
     MessageType, OriginalSyncRoomMessageEvent, RoomMessageEventContentWithoutRelation,
@@ -92,6 +94,7 @@ use matrix_sdk::ruma::events::room::message::{
 use matrix_sdk::ruma::events::{AnySyncMessageLikeEvent, AnySyncTimelineEvent};
 use matrix_sdk::ruma::serde::Raw;
 use matrix_sdk::ruma::{DeviceId, OwnedEventId, OwnedRoomId, OwnedUserId, RoomId, UInt, UserId};
+use matrix_sdk::send_queue::RoomSendQueueUpdate;
 use matrix_sdk::utils::UrlOrQuery;
 #[cfg(not(target_family = "wasm"))]
 use matrix_sdk::utils::local_server::{
@@ -208,7 +211,7 @@ pub async fn run(mut ctx: BackendContext) {
         Ok(client) => client,
         Err(e) => {
             log::error!("matrix login failed: {e:#}");
-            events.send(BackendEvent::LoginFailed(format!("{e:#}")));
+            events.send(BackendEvent::LoginFailed(error::explain(&e)));
             if !matches!(ctx.mode, StartMode::Restore) {
                 return;
             }
@@ -353,9 +356,13 @@ async fn sign_in(
     } else if request.register {
         register::register(client, request).await
     } else {
+        if let Some(asked) = &request.reset {
+            reset::set_password(client, ctx, asked, &request.password).await?;
+            ctx.events.send(BackendEvent::Status("Signing in…".into()));
+        }
         let mut login = client
             .matrix_auth()
-            .login_username(&request.user, &request.password)
+            .login_identifier(reset::identifier(&request.user), &request.password)
             .initial_device_display_name(DEVICE_NAME);
         if let Some(device) = device {
             login = login.device_id(device.as_str());
@@ -630,7 +637,7 @@ fn request_server(request: &LoginRequest) -> Result<String> {
         return Ok(server.to_owned());
     }
     let user_id = <&UserId>::try_from(request.user.trim())
-        .map_err(|_| anyhow!("enter a homeserver, or a full user ID like @you:example.org"))?;
+        .map_err(|_| anyhow!("enter your homeserver, or a full user ID like @you:example.org"))?;
     Ok(user_id.server_name().to_string())
 }
 
@@ -847,6 +854,18 @@ struct Session {
 
 /// A person's availability, or `None` where the server does not share it.
 pub(crate) type PresenceFound = (OwnedUserId, Option<(caelum_core::Presence, Option<String>)>);
+
+/// How often a locked account asks whether it still is.
+const LOCKED_CHECK: Duration = Duration::from_secs(60);
+
+/// Tells the UI if the server is `found` not to let the account do all it did
+/// before.
+fn found_standing(standing: &mut Standing, found: Standing, events: &EventSink) {
+    if found != Standing::Good && *standing != found {
+        *standing = found;
+        events.send(AccountEvent::Standing(found));
+    }
+}
 
 /// How often the availability of direct chat peers is fetched again, while
 /// the app is in front.
@@ -1207,6 +1226,10 @@ impl Session {
         let mut presence_due = false;
         let mut send_errors = self.client.send_queue().subscribe_errors();
         let mut send_again = SendAgain::default();
+        // What the server lets the account do, as far as it told.
+        let mut standing = Standing::Good;
+        let mut sending = self.client.send_queue().subscribe();
+        let mut locked_check = caelum_core::rt::time::interval(LOCKED_CHECK);
         loop {
             tokio::select! {
                 Ok(failed) = send_errors.recv() => {
@@ -1217,6 +1240,26 @@ impl Session {
                     }
                 }
                 () = send_again.due() => self.client.send_queue().set_enabled(true).await,
+                Ok(update) = sending.recv() => {
+                    match update.update {
+                        RoomSendQueueUpdate::SendError { error, .. } => {
+                            found_standing(&mut standing, error::standing(&error), &events);
+                        }
+                        // It is no longer suspended.
+                        RoomSendQueueUpdate::SentEvent { .. } if standing == Standing::Suspended => {
+                            standing = Standing::Good;
+                            events.send(AccountEvent::Standing(standing));
+                        }
+                        _ => {}
+                    }
+                }
+                _ = locked_check.tick(), if standing == Standing::Locked => {
+                    if self.client.whoami().await.is_ok() {
+                        standing = Standing::Good;
+                        events.send(AccountEvent::Standing(standing));
+                        self.sync.start().await;
+                    }
+                }
                 update = updates.recv() => {
                     match update {
                         Ok(update) => {
@@ -1354,6 +1397,11 @@ impl Session {
                             // the server.
                             self.client.send_queue().set_enabled(true).await;
                         }
+                        Some(sync_service::State::Error(e)) if error::standing(&e) == Standing::Locked => {
+                            events.send(BackendEvent::Disconnected("the account is locked".into()));
+                            found_standing(&mut standing, Standing::Locked, &events);
+                            locked_check.reset();
+                        }
                         Some(sync_service::State::Error(e)) => {
                             events.send(BackendEvent::Disconnected(e.to_string()));
                             caelum_core::rt::time::sleep(std::time::Duration::from_secs(5)).await;
@@ -1432,6 +1480,17 @@ impl Session {
                                 return Ok(Ending::Stopped);
                             }
                         }
+                        BackendCommand::Account(AccountCommand::SignOutEverywhere) => {
+                            match self.client.send(logout_all::v3::Request::new()).await {
+                                Ok(_) => {
+                                    self.logout().await;
+                                    return Ok(Ending::Stopped);
+                                }
+                                Err(e) => {
+                                    events.error(format!("Could not sign out everywhere: {e}"));
+                                }
+                            }
+                        }
                         BackendCommand::Shutdown => break,
                         BackendCommand::SetInForeground(foreground) => {
                             in_background = !foreground;
@@ -1441,7 +1500,8 @@ impl Session {
                         }
                         other => {
                             if let Err(e) = self.handle(other).await {
-                                events.error(format!("{e:#}"));
+                                found_standing(&mut standing, error::standing(&e), &events);
+                                events.error(error::explain(&e));
                             }
                         }
                     }
@@ -2692,6 +2752,7 @@ mod tests {
             qr: false,
             register: false,
             token: None,
+            reset: None,
         }
     }
 

@@ -461,7 +461,9 @@ scripts/test-live.sh            # or some of: matrix oauth xmpp omemo livekit
 # By hand, Matrix tests against a server need one with open registration, such as a
 # local Synapse with enable_registration_without_verification (and, for the
 # push test's gateway on this machine, ip_range_whitelist: ["127.0.0.0/8"],
-# and for following threads experimental_features: {msc4306_enabled: true}):
+# and for following threads experimental_features: {msc4306_enabled: true}).
+# Some need its administrator's name in CAELUM_TEST_ADMIN, with the password
+# anemo-test-password, and mail sent to 127.0.0.1:8025:
 CAELUM_TEST_HOMESERVER=http://localhost:8008 cargo test -p caelum-matrix --test e2ee -- --ignored
 # OMEMO interop tests against python-omemo (legacy OMEMO and OMEMO 2), from a
 # Python with `pip install 'oldmemo[xml]' 'twomemo[xml]'`

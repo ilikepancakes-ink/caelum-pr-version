@@ -17,7 +17,9 @@ impl Session {
             | AccountCommand::RemoveContact(_)) => {
                 caelum_core::unsupported(Protocol::Matrix, &command)
             }
-            AccountCommand::DeleteAccount { .. } => unreachable!(),
+            AccountCommand::DeleteAccount { .. } | AccountCommand::SignOutEverywhere => {
+                unreachable!()
+            }
             AccountCommand::SetDisplayName(name) => self.set_display_name(&name).await?,
             AccountCommand::SetOwnAvatar(path) => self.set_own_avatar(path).await?,
             AccountCommand::ChangePassword { current, new } => {

@@ -38,6 +38,7 @@ impl Session {
             command @ (AccountCommand::ListDevices
             | AccountCommand::RenameDevice { .. }
             | AccountCommand::SignOutDevices { .. }
+            | AccountCommand::SignOutEverywhere
             | AccountCommand::SetPrivateReceipts(_)
             | AccountCommand::SetLoadsHistory(_)
             | AccountCommand::SetVerifiedOnly(_)

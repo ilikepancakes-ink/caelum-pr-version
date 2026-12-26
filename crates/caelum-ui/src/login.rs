@@ -8,7 +8,9 @@ use std::sync::Arc;
 use crate::about::AboutPanel;
 use crate::layout::reach;
 use crate::zoom::px;
-use caelum_core::{AccountId, LoginRequest, Protocol, SessionEnd, SignInCode, SignInQr};
+use caelum_core::{
+    AccountId, LoginRequest, PasswordReset, Protocol, SessionEnd, SignInCode, SignInQr,
+};
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, FontWeight, Image, ImageFormat,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
@@ -22,8 +24,8 @@ use crate::motion::HoverFadeExt as _;
 use crate::state::{ChatEvent, ChatState};
 use crate::theme::{Palette, Type as _};
 use crate::widgets::{
-    ButtonKind, button, icon_button_in, icon_label_button, selectable, target_size, text_field,
-    text_field_with,
+    ButtonKind, button, icon_button_in, icon_label_button, radio_list, radio_row, selectable,
+    target_size, text_field, text_field_with,
 };
 use crate::{PlatformHooks, app_name};
 
@@ -71,6 +73,17 @@ enum Way {
     Qr,
 }
 
+/// What the form is for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Form {
+    SignIn,
+    /// Creating an account.
+    Register,
+    /// Setting a new password with the help of an email, and signing in with
+    /// it.
+    Reset,
+}
+
 /// An account here whose session the server ended.
 struct Again {
     account: AccountId,
@@ -103,8 +116,11 @@ pub struct LoginView {
     password: Entity<InputState>,
     /// A registration token, for servers that ask one to create accounts.
     token: Entity<InputState>,
-    /// The form creates a Matrix account rather than signing in.
-    register: bool,
+    form: Form,
+    /// The address the email for a new password goes to.
+    email: Entity<InputState>,
+    /// Whether a new password signs the account's other devices out.
+    sign_out_others: bool,
     /// The form signs in to this account again.
     again: Option<Again>,
     pub pending: bool,
@@ -118,6 +134,9 @@ pub struct LoginView {
     browser_url: Option<String>,
     /// The code to enter on another device, while the backend waits for it.
     code: Option<SignInCode>,
+    /// The address that got an email with a link, while the backend waits for
+    /// the user to open it.
+    emailed: Option<String>,
     hooks: PlatformHooks,
     error: Option<String>,
     /// Whether the server field shows when it is not needed.
@@ -154,10 +173,12 @@ impl LoginView {
             cx.new(|cx| InputState::new(window, cx).placeholder("Only if your server asks"));
 
         let digits = cx.new(|cx| InputState::new(window, cx).placeholder("00"));
+        let email = cx.new(|cx| InputState::new(window, cx).placeholder("you@example.org"));
 
         hooks.bind_input(&digits, crate::ime::Field::Secret, window, cx);
         hooks.bind_input(&user, crate::ime::Field::Address, window, cx);
         hooks.bind_input(&server, crate::ime::Field::Address, window, cx);
+        hooks.bind_input(&email, crate::ime::Field::Address, window, cx);
         hooks.bind_input(&password, crate::ime::Field::Secret, window, cx);
         hooks.bind_input(&token, crate::ime::Field::Secret, window, cx);
 
@@ -166,19 +187,13 @@ impl LoginView {
                 cx.subscribe(&chat, |this, _, event: &ChatEvent, cx| match event {
                     ChatEvent::LoginFailed(reason) => {
                         this.pending = false;
-                        this.qr_login = false;
-                        this.qr_step = None;
-                        this.browser_url = None;
-                        this.code = None;
+                        this.leave_steps();
                         this.error = Some(reason.clone());
                         cx.notify();
                     }
                     ChatEvent::LoginSucceeded(_) => {
                         this.pending = false;
-                        this.qr_login = false;
-                        this.qr_step = None;
-                        this.browser_url = None;
-                        this.code = None;
+                        this.leave_steps();
                         this.error = None;
                         cx.notify();
                     }
@@ -192,6 +207,12 @@ impl LoginView {
                     ChatEvent::SignInCode(code) => {
                         if this.pending {
                             this.code = Some(code.clone());
+                            cx.notify();
+                        }
+                    }
+                    ChatEvent::OpenLinkInEmail(address) => {
+                        if this.pending {
+                            this.emailed = Some(address.clone());
                             cx.notify();
                         }
                     }
@@ -227,7 +248,7 @@ impl LoginView {
                 _ => {}
             }),
         );
-        for input in [&user, &server, &password, &token] {
+        for input in [&user, &server, &password, &token, &email] {
             subscriptions.push(cx.subscribe_in(
                 input,
                 window,
@@ -249,7 +270,9 @@ impl LoginView {
             server,
             password,
             token,
-            register: false,
+            form: Form::SignIn,
+            email,
+            sign_out_others: false,
             again: None,
             pending: false,
             qr_login: false,
@@ -257,6 +280,7 @@ impl LoginView {
             digits,
             browser_url: None,
             code: None,
+            emailed: None,
             hooks,
             error: None,
             show_server: false,
@@ -271,19 +295,33 @@ impl LoginView {
         }
     }
 
-    /// Clears the form for adding another account.
-    pub fn reset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        for input in [&self.user, &self.password, &self.token, &self.digits] {
-            input.update(cx, |s, cx| s.set_value("", window, cx));
-        }
-        self.register = false;
-        self.again = None;
-        self.error = None;
-        self.pending = false;
+    /// Leaves the steps that follow the form: whatever the backend waited
+    /// for, it no longer does.
+    fn leave_steps(&mut self) {
         self.qr_login = false;
         self.qr_step = None;
         self.browser_url = None;
         self.code = None;
+        self.emailed = None;
+    }
+
+    /// Clears the form for adding another account.
+    pub fn reset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for input in [
+            &self.user,
+            &self.password,
+            &self.token,
+            &self.digits,
+            &self.email,
+        ] {
+            input.update(cx, |s, cx| s.set_value("", window, cx));
+        }
+        self.form = Form::SignIn;
+        self.sign_out_others = false;
+        self.again = None;
+        self.error = None;
+        self.pending = false;
+        self.leave_steps();
         self.cancelled = false;
         self.password_shown = false;
         self.password
@@ -306,16 +344,46 @@ impl LoginView {
         self.password.update(cx, |s, cx| s.focus(window, cx));
     }
 
+    /// Asks what it takes to set a new password. What was typed to sign in
+    /// says who and where already, as far as it can.
+    fn forgot_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.form = Form::Reset;
+        self.error = None;
+        if self.again.is_none() {
+            let user = self.user.read(cx).value().trim().to_owned();
+            if let Some((_, server)) = user.strip_prefix('@').and_then(|id| id.split_once(':')) {
+                if self.server.read(cx).value().trim().is_empty() {
+                    let server = server.to_owned();
+                    self.server
+                        .update(cx, |s, cx| s.set_value(server, window, cx));
+                }
+            } else if user.contains('@') && !user.starts_with('@') {
+                self.email.update(cx, |s, cx| s.set_value(user, window, cx));
+            }
+        }
+        // It was the wrong one.
+        self.password
+            .update(cx, |s, cx| s.set_value("", window, cx));
+        self.email.update(cx, |s, cx| s.focus(window, cx));
+        cx.notify();
+    }
+
+    /// Whether a new password can sign the other devices out. That would
+    /// remove this one with its keys too, when it goes on after signing in
+    /// again.
+    fn can_sign_out_others(&self) -> bool {
+        self.again
+            .as_ref()
+            .is_none_or(|again| again.end == SessionEnd::DeviceRemoved)
+    }
+
     /// Stops a sign-in in progress and returns to the form.
     pub fn cancel_pending(&mut self, cx: &mut Context<Self>) {
         if self.pending {
             self.chat.update(cx, |chat, cx| chat.cancel_sign_in(cx));
         }
         self.pending = false;
-        self.qr_login = false;
-        self.qr_step = None;
-        self.browser_url = None;
-        self.code = None;
+        self.leave_steps();
         cx.notify();
     }
 
@@ -382,8 +450,12 @@ impl LoginView {
         if self.pending {
             return;
         }
+        let resetting = self.form == Form::Reset;
+        let register = self.form == Form::Register;
+        let email = self.email.read(cx).value().trim().to_string();
         let user = match &self.again {
             Some(again) => again.user_id.clone(),
+            None if resetting => email.clone(),
             None => self.user.read(cx).value().trim().to_string(),
         };
         // Its own server is known.
@@ -400,17 +472,24 @@ impl LoginView {
             cx.notify();
             return;
         }
-        if !browser && (user.is_empty() || password.is_empty()) {
-            let error = match (self.register, &self.again) {
-                (true, _) => "Choose a user name and a password.",
-                (false, None) => "Enter your user name and password.",
-                (false, Some(_)) => "Enter your password.",
+        let nobody = user.is_empty() || (resetting && email.is_empty());
+        if !browser && (nobody || password.is_empty()) {
+            let error = match (self.form, &self.again) {
+                (Form::Reset, _) => "Enter your email address and a new password.",
+                (Form::Register, _) => "Choose a user name and a password.",
+                (Form::SignIn, None) => "Enter your user name and password.",
+                (Form::SignIn, Some(_)) => "Enter your password.",
             };
             self.error = Some(error.into());
             cx.notify();
             return;
         }
-        if self.register
+        if resetting && self.again.is_none() && server.is_empty() {
+            self.error = Some("Enter the homeserver your account is on.".into());
+            cx.notify();
+            return;
+        }
+        if register
             && self.protocol.capabilities().bare_user_names
             && !browser
             && server.is_empty()
@@ -430,11 +509,15 @@ impl LoginView {
             browser: way == Way::Browser,
             code: way == Way::Code,
             qr: way == Way::Qr,
-            register: self.register,
-            token: (self.register
+            register,
+            token: (register
                 && self.protocol.capabilities().registration_tokens
                 && !token.is_empty())
             .then_some(token),
+            reset: resetting.then(|| PasswordReset {
+                email,
+                sign_out_others: self.sign_out_others && self.can_sign_out_others(),
+            }),
         };
         self.pending = true;
         self.qr_login = way == Way::Qr;
@@ -563,6 +646,9 @@ impl Render for LoginView {
         if let Some(code) = self.code.clone() {
             return self.render_code_wait(code, &palette, cx);
         }
+        if let Some(address) = self.emailed.clone() {
+            return self.render_email_wait(&address, &palette, cx);
+        }
         let protocol = self.protocol;
         let user_text = self.user.read(cx).value().trim().to_owned();
         let server_text = self.server.read(cx).value().trim().to_owned();
@@ -572,18 +658,20 @@ impl Render for LoginView {
             && !user_text.is_empty()
             && !user_text.contains(':');
         let again = self.again.is_some();
-        let show_server = !again && (bare_name || self.show_server || !server_text.is_empty());
+        let register = self.form == Form::Register;
+        let resetting = self.form == Form::Reset;
+        let show_server =
+            !again && (bare_name || resetting || self.show_server || !server_text.is_empty());
         let (server_label, server_hint) = match protocol {
             Protocol::Matrix => (
                 "Homeserver",
-                (!bare_name).then_some("Only needed when your ID doesn't find it."),
+                (!bare_name && !resetting).then_some("Only needed when your ID doesn't find it."),
             ),
             Protocol::Xmpp => ("Connect to host", Some(XMPP_HOST_HINT)),
         };
-        let register = self.register;
         let user_label = match protocol {
             Protocol::Matrix if register => "User name",
-            Protocol::Matrix => "User ID",
+            Protocol::Matrix => "User ID, email address or phone number",
             Protocol::Xmpp => "Address (JID)",
         };
         let masked = !self.password_shown;
@@ -626,7 +714,9 @@ impl Render for LoginView {
                 .tap_height(LINK)
                 .child(label)
         };
-        let other_ways = protocol.capabilities().browser_sign_in;
+        let can_show_server = !show_server && !again;
+        let can_forget = protocol.capabilities().password_reset && self.form == Form::SignIn;
+        let other_ways = protocol.capabilities().browser_sign_in && !resetting;
         let divider = |palette: &Palette| {
             div()
                 .flex()
@@ -677,6 +767,7 @@ impl Render for LoginView {
                                     .child(img(self.logo.clone()).size(px(48.)).mb_3())
                                     .child(div().t_heading().text_color(palette.foreground).child(
                                         match (register, protocol) {
+                                            _ if resetting => "Reset your password".to_owned(),
                                             _ if again => "Sign in again".to_owned(),
                                             (true, Protocol::Matrix) => {
                                                 "Create a Matrix account".to_owned()
@@ -690,6 +781,11 @@ impl Render for LoginView {
                                     .child(
                                         div().t_small().text_color(palette.muted_foreground).child(
                                             match (register, protocol) {
+                                                _ if resetting => {
+                                                    "The server sends an email with a link to the \
+                                                     address of your account. Once you open the \
+                                                     link, your new password works."
+                                                }
                                                 _ if let Some(again) = &self.again => again.text(),
                                                 (true, Protocol::Matrix) => {
                                                     "Choose a user name and a password on a \
@@ -707,21 +803,33 @@ impl Render for LoginView {
                                         ),
                                     ),
                             )
-                            .child(match &self.again {
-                                Some(again) => selectable("login-again", again.user_id.clone())
-                                    .t_small()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(palette.foreground)
-                                    .into_any_element(),
-                                None => text_field(
+                            .when_some(self.again.as_ref(), |d, again| {
+                                d.child(
+                                    selectable("login-again", again.user_id.clone())
+                                        .t_small()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(palette.foreground),
+                                )
+                            })
+                            .when(!again && !resetting, |d| {
+                                d.child(text_field(
                                     "login-user",
                                     user_label,
                                     &self.user,
                                     &palette,
                                     window,
                                     cx,
-                                )
-                                .into_any_element(),
+                                ))
+                            })
+                            .when(resetting, |d| {
+                                d.child(text_field(
+                                    "login-email",
+                                    "Email address",
+                                    &self.email,
+                                    &palette,
+                                    window,
+                                    cx,
+                                ))
                             })
                             .when(show_server, |d| {
                                 d.child(
@@ -749,7 +857,11 @@ impl Render for LoginView {
                             })
                             .child(text_field_with(
                                 "login-password",
-                                "Password",
+                                if resetting {
+                                    "New password"
+                                } else {
+                                    "Password"
+                                },
                                 &self.password,
                                 Some(eye),
                                 false,
@@ -770,25 +882,53 @@ impl Render for LoginView {
                                     ))
                                 },
                             )
-                            .when(!show_server && !again, |d| {
+                            .when(resetting && self.can_sign_out_others(), |d| {
+                                d.child(self.render_other_devices(&palette, cx))
+                            })
+                            .when(can_forget || can_show_server, |d| {
                                 d.child(
-                                    link(
-                                        "login-show-server",
-                                        match protocol {
-                                            Protocol::Matrix => "Use another homeserver",
-                                            Protocol::Xmpp => "Connect to a specific host",
-                                        },
-                                    )
-                                    // Evenly between the field and the
-                                    // buttons.
-                                    .my(px(-8.) - reach(LINK))
-                                    .on_click(cx.listener(
-                                        |this, _, window, cx| {
-                                            this.show_server = true;
-                                            this.server.update(cx, |s, cx| s.focus(window, cx));
-                                            cx.notify();
-                                        },
-                                    )),
+                                    div()
+                                        .flex()
+                                        .flex_wrap()
+                                        .justify_between()
+                                        .gap_x_3()
+                                        // Evenly between the field and the
+                                        // buttons.
+                                        .my(px(-8.) - reach(LINK))
+                                        .when(can_forget, |d| {
+                                            d.child(
+                                                link("login-forgot", "Forgot your password?")
+                                                    .on_click(cx.listener(
+                                                        |this, _, window, cx| {
+                                                            this.forgot_password(window, cx)
+                                                        },
+                                                    )),
+                                            )
+                                        })
+                                        .when(can_show_server, |d| {
+                                            d.child(
+                                                link(
+                                                    "login-show-server",
+                                                    match protocol {
+                                                        Protocol::Matrix => {
+                                                            "Use another homeserver"
+                                                        }
+                                                        Protocol::Xmpp => {
+                                                            "Connect to a specific host"
+                                                        }
+                                                    },
+                                                )
+                                                // Its words end where the fields do.
+                                                // layout: the padding of a link, narrower than a chip's
+                                                .mr(px(-4.))
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    this.show_server = true;
+                                                    this.server
+                                                        .update(cx, |s, cx| s.focus(window, cx));
+                                                    cx.notify();
+                                                })),
+                                            )
+                                        }),
                                 )
                             })
                             .when_some(self.error.clone(), |d, error| {
@@ -828,11 +968,13 @@ impl Render for LoginView {
                                     .child(
                                         button(
                                             "login-submit",
-                                            match (self.pending, register) {
-                                                (true, true) => "Creating…",
-                                                (true, false) => "Signing in…",
-                                                (false, true) => "Create account",
-                                                (false, false) => "Sign in",
+                                            match (self.form, self.pending) {
+                                                (Form::SignIn, false) => "Sign in",
+                                                (Form::SignIn, true) => "Signing in…",
+                                                (Form::Register, false) => "Create account",
+                                                (Form::Register, true) => "Creating…",
+                                                (Form::Reset, false) => "Send the email",
+                                                (Form::Reset, true) => "Sending…",
                                             },
                                             ButtonKind::Primary,
                                             &palette,
@@ -934,21 +1076,24 @@ impl Render for LoginView {
                                         },
                                     )
                             })
-                            .when(!again, |d| {
+                            .when(!again || resetting, |d| {
                                 d.child(
                                     link(
                                         "login-register",
-                                        if register {
-                                            "I already have an account"
-                                        } else {
-                                            "Create an account"
+                                        match self.form {
+                                            Form::SignIn => "Create an account",
+                                            Form::Register => "I already have an account",
+                                            Form::Reset => "Back to signing in",
                                         },
                                     )
                                     // As far from the card's edge as its top.
                                     .mb(px(-8.) - reach(LINK))
                                     .on_click(cx.listener(
                                         |this, _, _, cx| {
-                                            this.register = !this.register;
+                                            this.form = match this.form {
+                                                Form::SignIn => Form::Register,
+                                                Form::Register | Form::Reset => Form::SignIn,
+                                            };
                                             this.error = None;
                                             cx.notify();
                                         },
@@ -969,6 +1114,100 @@ impl Render for LoginView {
 }
 
 impl LoginView {
+    /// What a new password does to the account's other devices.
+    fn render_other_devices(&self, palette: &Palette, cx: &mut Context<Self>) -> gpui::Div {
+        let choices = [
+            (
+                false,
+                "Keep my other devices signed in",
+                "If you only forgot the password.",
+            ),
+            (
+                true,
+                "Sign out all other devices",
+                "If someone else may know the old one. Earlier encrypted messages can then only \
+                 be read with your recovery key.",
+            ),
+        ];
+        let mut list = radio_list();
+        for (value, label, meaning) in choices {
+            let on = self.sign_out_others == value;
+            let id = SharedString::from(format!("login-sign-out-others-{value}"));
+            list = list.child(
+                radio_row(id, label, meaning, on, palette).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.sign_out_others = value;
+                        cx.notify();
+                    },
+                )),
+            );
+        }
+        list
+    }
+
+    /// While the user looks for the email of the server, and opens the link
+    /// in it.
+    fn render_email_wait(
+        &self,
+        address: &str,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        div()
+            .id("login-email-wait")
+            .size_full()
+            .overflow_y_scroll()
+            .bg(palette.background)
+            .child(
+                div()
+                    .min_h_full()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .p_4()
+                    .child(
+                        div()
+                            .w_full()
+                            .max_w(px(400.))
+                            .flex()
+                            .flex_col()
+                            .gap_4()
+                            .p_6()
+                            .rounded(px(16.))
+                            .border_1()
+                            .border_color(palette.border)
+                            .bg(palette.surface)
+                            .text_color(palette.foreground)
+                            .child(div().t_heading().child("Check your email"))
+                            .child(div().t_small().child(format!(
+                                "If your account has the address {address}, your server sent an \
+                                 email there. Open the link in it and confirm, on any device. {} \
+                                 then signs you in with your new password.",
+                                app_name()
+                            )))
+                            .child(div().t_small().text_color(palette.muted_foreground).child(
+                                "No email? Look among your spam, or try another address \
+                                         of yours.",
+                            ))
+                            .child(
+                                div().flex().child(
+                                    button(
+                                        "login-email-cancel",
+                                        "Cancel",
+                                        ButtonKind::Outline,
+                                        palette,
+                                        cx.listener(|this, _, _, cx| this.cancel_pending(cx)),
+                                    )
+                                    .h(target_size(40.))
+                                    .flex_1(),
+                                ),
+                            ),
+                    ),
+            )
+            .into_any_element()
+    }
+
     /// While the user signs in on the homeserver's page in the browser.
     fn render_browser_wait(
         &self,
@@ -1156,5 +1395,161 @@ impl LoginView {
                     ),
             )
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use caelum_core::{BackendCommand, BackendEvent, Storage};
+    use gpui::{TestAppContext, VisualTestContext};
+
+    use super::*;
+
+    /// The form alone in a window.
+    fn form(
+        cx: &mut TestAppContext,
+    ) -> (
+        VisualTestContext,
+        Entity<LoginView>,
+        Entity<ChatState>,
+        tempfile::TempDir,
+    ) {
+        cx.update(gpui_base::init);
+        let dir = tempfile::tempdir().unwrap();
+        let storage = Storage::new(dir.path(), false).unwrap();
+        let chat = cx.new(|cx| ChatState::new(storage, cx));
+        let mut view = None;
+        let window = cx.add_window(|window, cx| {
+            let about = cx.new(|_| AboutPanel::new(Default::default()));
+            let login =
+                cx.new(|cx| LoginView::new(chat.clone(), about, Default::default(), window, cx));
+            view = Some(login.clone());
+            gpui_base::Root::new(login, window, cx)
+        });
+        let cx = VisualTestContext::from_window(window.into(), cx);
+        (cx, view.unwrap(), chat, dir)
+    }
+
+    fn draw(cx: &mut VisualTestContext) {
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            let _ = window.draw(cx);
+        });
+    }
+
+    fn press(button: &'static str, cx: &mut VisualTestContext) {
+        let at = cx.debug_bounds(button).expect(button).center();
+        cx.simulate_click(at, gpui::Modifiers::default());
+        draw(cx);
+    }
+
+    fn type_into(
+        view: &Entity<LoginView>,
+        field: fn(&LoginView) -> &Entity<InputState>,
+        text: &str,
+        cx: &mut VisualTestContext,
+    ) {
+        view.update_in(cx, |view, window, cx| {
+            field(view).update(cx, |input, cx| input.set_value(text.to_owned(), window, cx))
+        });
+        draw(cx);
+    }
+
+    fn error(view: &Entity<LoginView>, cx: &VisualTestContext) -> Option<String> {
+        view.read_with(cx, |view, _| view.error.clone())
+    }
+
+    #[gpui::test]
+    fn a_forgotten_password_is_reset_with_an_email(cx: &mut TestAppContext) {
+        let (mut cx, view, chat, _dir) = form(cx);
+        draw(&mut cx);
+        type_into(&view, |v| &v.user, "@ana:example.org", &mut cx);
+        type_into(&view, |v| &v.password, "not it", &mut cx);
+        press("login-forgot", &mut cx);
+        // Where the account is was typed already, and the password is new.
+        view.read_with(&cx, |view, cx| {
+            assert_eq!(view.server.read(cx).value(), "example.org");
+            assert_eq!(view.password.read(cx).value(), "");
+        });
+        assert!(cx.debug_bounds("login-browser").is_none());
+        press("login-submit", &mut cx);
+        let missing = "Enter your email address and a new password.";
+        assert_eq!(error(&view, &cx).as_deref(), Some(missing));
+        type_into(&view, |v| &v.email, "ana@mail.example", &mut cx);
+        type_into(&view, |v| &v.password, "a new one", &mut cx);
+        press("login-submit", &mut cx);
+        assert_eq!(error(&view, &cx), None);
+        let account = chat.read_with(&cx, |chat, _| {
+            assert_eq!(chat.accounts[0].user_id, "ana@mail.example");
+            chat.accounts[0].id.clone()
+        });
+
+        let sent = BackendEvent::OpenLinkInEmail("ana@mail.example".into());
+        chat.update(&mut cx, |chat, cx| {
+            chat.apply_test_event(account.clone(), sent, cx)
+        });
+        draw(&mut cx);
+        // The form is back, as it was filled in, once the user gives up.
+        press("login-email-cancel", &mut cx);
+        assert!(!view.read_with(&cx, |view, _| view.pending));
+        assert!(cx.debug_bounds("login-submit").is_some());
+        press("login-register", &mut cx);
+        assert!(cx.debug_bounds("login-browser").is_some());
+    }
+
+    #[gpui::test]
+    fn a_reset_needs_the_homeserver(cx: &mut TestAppContext) {
+        let (mut cx, view, chat, _dir) = form(cx);
+        draw(&mut cx);
+        type_into(&view, |v| &v.user, "ana@mail.example", &mut cx);
+        press("login-forgot", &mut cx);
+        type_into(&view, |v| &v.password, "a new one", &mut cx);
+        press("login-submit", &mut cx);
+        let missing = "Enter the homeserver your account is on.";
+        assert_eq!(error(&view, &cx).as_deref(), Some(missing));
+        assert!(chat.read_with(&cx, |chat, _| chat.accounts.is_empty()));
+        view.read_with(&cx, |view, cx| {
+            assert_eq!(view.email.read(cx).value(), "ana@mail.example")
+        });
+    }
+
+    #[gpui::test]
+    fn an_ended_session_goes_on_with_a_new_password(cx: &mut TestAppContext) {
+        let (mut cx, view, chat, _dir) = form(cx);
+        for (end, signs_out) in [
+            (SessionEnd::DeviceKept, false),
+            (SessionEnd::DeviceRemoved, true),
+        ] {
+            let (account, rx) = chat.update(&mut cx, |chat, cx| {
+                let user = "@ana:example.org";
+                let ended = vec![BackendEvent::SessionEnded(end)];
+                chat.add_offline_account(Protocol::Matrix, user, ended, cx)
+            });
+            view.update_in(&mut cx, |view, window, cx| {
+                view.ask_again(&account, window, cx)
+            });
+            draw(&mut cx);
+            press("login-forgot", &mut cx);
+            // It would take the keys of the device that goes on.
+            let choice = cx.debug_bounds("login-sign-out-others-true");
+            assert_eq!(choice.is_some(), signs_out);
+            type_into(&view, |v| &v.email, "ana@mail.example", &mut cx);
+            type_into(&view, |v| &v.password, "a new one", &mut cx);
+            if signs_out {
+                continue;
+            }
+            press("login-submit", &mut cx);
+            let sent =
+                std::iter::from_fn(|| rx.try_recv().ok()).find_map(|command| match command {
+                    BackendCommand::SignInAgain(request) => Some(request),
+                    _ => None,
+                });
+            let sent = sent.expect("a request");
+            assert_eq!(sent.user, "@ana:example.org");
+            assert_eq!(sent.password, "a new one");
+            let reset = sent.reset.expect("a new password");
+            assert_eq!(reset.email, "ana@mail.example");
+            assert!(!reset.sign_out_others);
+        }
     }
 }

@@ -78,6 +78,7 @@ impl Protocol {
                 loads_history: true,
                 group_calls: true,
                 legacy_calls: true,
+                password_reset: true,
                 finds_dates: true,
                 device_exclusion: true,
             },
@@ -116,6 +117,7 @@ impl Protocol {
                 loads_history: false,
                 group_calls: false,
                 legacy_calls: false,
+                password_reset: false,
                 finds_dates: false,
                 device_exclusion: false,
             },
@@ -200,6 +202,9 @@ pub struct Capabilities {
     /// Two can also call each other by an older kind of call, for clients that
     /// have no other: `m.call.invite`.
     pub legacy_calls: bool,
+    /// The server can send an email with which people who forgot their
+    /// password set a new one.
+    pub password_reset: bool,
     /// A conversation can show its messages from a day on (`OpenPast`).
     pub finds_dates: bool,
     /// Devices their owner has not verified can be left out of encrypted
@@ -244,6 +249,7 @@ impl Capabilities {
         loads_history: false,
         group_calls: false,
         legacy_calls: false,
+        password_reset: false,
         finds_dates: false,
         device_exclusion: false,
     };
@@ -1652,7 +1658,8 @@ pub enum SignInQr {
 #[derive(Clone, Debug)]
 pub struct LoginRequest {
     pub protocol: Protocol,
-    /// Matrix: user name or full MXID. XMPP: bare JID.
+    /// Matrix: user name or full MXID, or the email address or phone number
+    /// linked to the account. XMPP: bare JID.
     pub user: String,
     /// Matrix: homeserver name or URL; empty means "derive from the MXID".
     /// XMPP: optional host override; empty means SRV lookup on the JID domain.
@@ -1673,6 +1680,18 @@ pub struct LoginRequest {
     /// Matrix: the registration token a server that asks for one gave the
     /// user.
     pub token: Option<String>,
+    /// Matrix: set `password` as the new one first, for a user who forgot
+    /// theirs.
+    pub reset: Option<PasswordReset>,
+}
+
+/// A new password for an account, which an email lets the user set.
+#[derive(Clone, Debug)]
+pub struct PasswordReset {
+    /// The email address linked to the account.
+    pub email: String,
+    /// Whether to sign the account out everywhere else.
+    pub sign_out_others: bool,
 }
 
 /// What is left of a session that the server ended.
@@ -1683,6 +1702,18 @@ pub enum SessionEnd {
     DeviceKept,
     /// Nothing: signing in again makes a new device.
     DeviceRemoved,
+}
+
+/// What its server lets an account do.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Standing {
+    /// All it does for others.
+    #[default]
+    Good,
+    /// Only to read: the server's administrators suspended it.
+    Suspended,
+    /// Nothing: they locked it.
+    Locked,
 }
 
 /// Returns the current time in milliseconds since the Unix epoch.

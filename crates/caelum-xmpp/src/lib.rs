@@ -3307,6 +3307,7 @@ mod tests {
             qr: false,
             register: false,
             token: None,
+            reset: None,
         });
         let (_handle, ctx) =
             account_channels(AccountId::generate(Protocol::Xmpp), mode, tx, storage);

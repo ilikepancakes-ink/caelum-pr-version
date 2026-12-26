@@ -197,6 +197,10 @@ turn_uris: ["turn:127.0.0.1:3478?transport=udp", "turn:127.0.0.1:3478?transport=
 turn_shared_secret: $TURN_SECRET
 YAML
   wait_for synapse curl -fsS http://localhost:8008/_matrix/client/versions
+  # Someone who can lock and suspend accounts, with the tests' password.
+  "${podman[@]}" exec caelum-live-synapse register_new_matrix_user \
+    -u admin -p "$PASSWORD" -a -c /data/homeserver.yaml http://localhost:8008 >/dev/null
+  export CAELUM_TEST_ADMIN=admin
   export CAELUM_TEST_HOMESERVER=http://localhost:8008
 }
 

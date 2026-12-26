@@ -4190,3 +4190,56 @@ fn invitations_are_blocked_from_the_settings(cx: &mut TestAppContext) {
     ));
     assert!(rx.try_recv().is_err());
 }
+
+#[gpui::test]
+fn all_sessions_end_once_the_user_confirmed_it(cx: &mut TestAppContext) {
+    use caelum_core::AccountCommand;
+    let (mut cx, app, _chat, rx, _dir, _id) = chat_fixture(cx);
+    let press = |button: &'static str, cx: &mut VisualTestContext| {
+        draw(cx);
+        let at = cx.debug_bounds(button).expect(button).center();
+        cx.simulate_click(at, gpui::Modifiers::default());
+        draw(cx);
+    };
+    let ends_all = || {
+        std::iter::from_fn(|| rx.try_recv().ok())
+            .filter(|command| {
+                matches!(
+                    command,
+                    BackendCommand::Account(AccountCommand::SignOutEverywhere)
+                )
+            })
+            .count()
+    };
+    app.update_in(&mut cx, |app, window, cx| {
+        app.demo_settings(Some("Sessions"), window, cx)
+    });
+    press("settings-sign-out-everywhere", &mut cx);
+    press("settings-sign-out-everywhere-cancel", &mut cx);
+    press("settings-sign-out-everywhere", &mut cx);
+    assert_eq!(ends_all(), 0);
+    press("settings-sign-out-everywhere-confirm", &mut cx);
+    assert_eq!(ends_all(), 1);
+    assert!(
+        cx.debug_bounds("settings-sign-out-everywhere-confirm")
+            .is_none()
+    );
+}
+
+#[gpui::test]
+fn the_list_says_what_the_server_lets_an_account_do(cx: &mut TestAppContext) {
+    use caelum_core::{AccountEvent, Standing};
+    let (mut cx, _app, chat, _rx, _dir, id) = chat_fixture(cx);
+    for (standing, says) in [
+        (Standing::Suspended, true),
+        (Standing::Locked, true),
+        (Standing::Good, false),
+    ] {
+        chat.update(&mut cx, |chat, cx| {
+            let event = BackendEvent::Account(AccountEvent::Standing(standing));
+            chat.apply_test_event(id.clone(), event, cx);
+        });
+        draw(&mut cx);
+        assert_eq!(cx.debug_bounds("standing").is_some(), says, "{standing:?}");
+    }
+}

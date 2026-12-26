@@ -26,7 +26,7 @@ for the event types and endpoints below.
 
 | Feature | Status | Since | Notes |
 | --- | --- | --- | --- |
-| Password login (`m.login.password`) | ✅ | 0.1.0 | Full MXID, or a localpart plus homeserver. Discovery through `.well-known`. |
+| Password login (`m.login.password`) | ✅ | 0.1.0 | Full MXID, or a localpart, an email address (`m.id.thirdparty`) or a phone number with its country's code plus homeserver. Discovery through `.well-known`. |
 | Refresh tokens (spec v1.3) | ✅ | 0.1.0 | Requested at login. Refreshed tokens are saved as they arrive. |
 | Logout | ✅ | 0.1.0 | Signs the device out on the server and deletes local data. |
 | End-to-end encryption (Olm/Megolm) | ✅ | 0.1.0 | Encrypts and decrypts through the SDK. A random passphrase encrypts the SQLite store on desktop and Android. The web app keeps both the SDK store and its passphrase in the site's IndexedDB, the latter encrypted if the user locks Anemo with a passphrase of their own. Once this device is verified, history sent before it existed comes from the key backup. The SDK sees to fallback keys (MSC2732), replacing broken sessions (MSC1719), saying why a key was withheld (MSC2399) and sending device keys along with room keys (MSC4147). |
@@ -87,8 +87,8 @@ for the event types and endpoints below.
 | Server notices (`m.server_notice`) | 📅 | | Shown as an unsupported message with its text. |
 | Soft logout | ✅ | 0.1.0 | When the server wants the user to sign in again, Anemo asks for the password, or the server's page, and goes on as the same device, with its keys and messages. What the server refused meanwhile is then sent. Where the server removed the device, signing in makes a new one, which takes the account's place with its drafts. |
 | Looking up a user's sessions as an administrator (`/admin/whois`) | 📅 | | |
-| Password reset by email, and signing in with an email address or phone number | 📅 | | |
-| Signing out everywhere at once (`/logout/all`) | 📅 | | |
+| Password reset by email (`/account/password/email/requestToken`) | ✅ | 0.1.0 | **Forgot your password?** on the sign-in form takes the account's email address, its homeserver and a new password. The server sends an email, and once the user opened the link in it, the new password is set and Anemo signs in with it. The other devices stay signed in unless the user asks to sign them out. It works for signing in again after a soft logout too. Passwords the server finds too weak, servers without it (such as those with OAuth, MSC3861) and, where the server tells, unknown addresses are reported in words. Resetting with a phone number is not supported. |
+| Signing out everywhere at once (`/logout/all`) | ✅ | 0.1.0 | **Settings → Sessions** ends all sessions after a warning, this one too. Not shown on OAuth servers (MSC3861), whose account page lists the sessions. |
 | Invitations by email (`/invite` with a third-party ID) | 📅 | | Identity servers are not used. |
 | Rooms of bridged networks (`/thirdparty`) | 📅 | | |
 | Guest accounts, and reading a room without joining it | 📅 | | |
@@ -156,8 +156,8 @@ for the event types and endpoints below.
 | [MSC4175](https://github.com/matrix-org/matrix-spec-proposals/pull/4175) | Time zone in the profile | 📅 | | |
 | [MSC2313](https://github.com/matrix-org/matrix-spec-proposals/pull/2313) / [MSC3784](https://github.com/matrix-org/matrix-spec-proposals/pull/3784) | Moderation policy lists | 📅 | | |
 | [MSC4284](https://github.com/matrix-org/matrix-spec-proposals/pull/4284) | Policy servers | 📅 | | |
-| [MSC3823](https://github.com/matrix-org/matrix-spec-proposals/pull/3823) | Suspended accounts | 📅 | | Not told apart from other errors. |
-| [MSC3939](https://github.com/matrix-org/matrix-spec-proposals/pull/3939) | Locked accounts | 📅 | | Not told apart from other errors. |
+| [MSC3823](https://github.com/matrix-org/matrix-spec-proposals/pull/3823) | Suspended accounts | ✅ | 0.1.0 | The conversation list says so once the server refuses something because of it, and until a message goes out again. What was refused says why. |
+| [MSC3939](https://github.com/matrix-org/matrix-spec-proposals/pull/3939) | Locked accounts | ✅ | 0.1.0 | The conversation list says so. The session and its messages stay, and Anemo asks every minute whether the account is unlocked. |
 | [MSC4323](https://github.com/matrix-org/matrix-spec-proposals/pull/4323) | Server administration | 📅 | | |
 | [MSC1929](https://github.com/matrix-org/matrix-spec-proposals/pull/1929) | Support contacts of a server | 📅 | | |
 | [MSC3030](https://github.com/matrix-org/matrix-spec-proposals/pull/3030) | Jump to a date | ✅ | 0.1.0 | **Go to a day** in a room's menu shows a calendar, and the room's messages from the day picked on, in place of the newest; more load in both directions. What has loaded already is only scrolled to. Until **Back to the newest**, the user can react there but not write. Needs a server that has the endpoint. Not for threads. |

@@ -18,7 +18,7 @@ use caelum_core::{
     EncryptionStatus, IdentityChange, ImagePack, InviteRules, KeyTrust, LinkedAddress,
     LoginRequest, MediaCommand, MediaPreviews, Member, Message, MessageCommand, MessageKind,
     MessageState, Notification, NotifyLevel, OwnPresence, PackChange, Protocol, PushEndpoint,
-    ResetAuth, RoomCommand, Runtime, SessionEnd, SignInCode, SignInQr, Space, SpaceChild,
+    ResetAuth, RoomCommand, Runtime, SessionEnd, SignInCode, SignInQr, Space, SpaceChild, Standing,
     StartMode, Storage, ThreadCommand, Timeline, Timelines, VerificationPeer, VerificationStage,
     account_channels,
 };
@@ -135,6 +135,8 @@ pub struct Account {
     pub signing_in: bool,
     /// The server ended the session: what is left of it.
     pub ended: Option<SessionEnd>,
+    /// What the server lets the account do.
+    pub standing: Standing,
     /// The user is signing in again as the device the account has here.
     signing_in_again: bool,
     /// The account whose place this one takes once it is signed in, as the
@@ -471,6 +473,9 @@ pub enum ChatEvent {
     ContinueInBrowser(String),
     /// Sign-in continues on another device, with this code.
     SignInCode(SignInCode),
+    /// The server sent an email to this address, and signing in goes on once
+    /// the user opened the link in it.
+    OpenLinkInEmail(String),
     /// Signing in with a QR code shown here moved on.
     SignInQr(SignInQr),
     /// Show a system notification for this conversation, replacing the one
@@ -985,6 +990,7 @@ impl ChatState {
             status: String::new(),
             signing_in,
             ended: None,
+            standing: Standing::Good,
             signing_in_again: false,
             replaces: None,
             conversations: ConversationList::default(),
@@ -3309,6 +3315,7 @@ impl ChatState {
             status: String::new(),
             signing_in: false,
             ended: None,
+            standing: Standing::Good,
             signing_in_again: false,
             replaces: None,
             conversations: ConversationList::default(),

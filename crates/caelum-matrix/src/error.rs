@@ -10,6 +10,7 @@
 //!
 //! And saying what errors mean to the user, who can do something about some.
 
+use caelum_core::Standing;
 use matrix_sdk::QueueWedgeError;
 
 /// Converts a result's error into an `anyhow::Error`, whatever threads it
@@ -75,6 +76,43 @@ impl std::error::Error for Local {
     }
 }
 
+/// What an error says about what the server lets the account do. It goes by
+/// the error's text, as that is all there is of an error that was kept with an
+/// unsent message, or that went through the browser's wrapper.
+pub fn standing(error: &impl std::fmt::Display) -> Standing {
+    // As a whole, with what led to it.
+    let text = format!("{error:#}");
+    match () {
+        // MSC3939.
+        () if text.contains("M_USER_LOCKED") => Standing::Locked,
+        // MSC3823.
+        () if text.contains("M_USER_SUSPENDED") => Standing::Suspended,
+        () => Standing::Good,
+    }
+}
+
+/// What the user is told of an error.
+pub fn explain(error: &anyhow::Error) -> String {
+    match refused(standing(error)) {
+        Some(text) => text.to_owned(),
+        None => format!("{error:#}"),
+    }
+}
+
+/// Why the server refuses an account of this standing.
+fn refused(standing: Standing) -> Option<&'static str> {
+    match standing {
+        Standing::Good => None,
+        Standing::Suspended => Some(
+            "Your server suspended this account. Its administrators can lift that; until then \
+             you can only read.",
+        ),
+        Standing::Locked => {
+            Some("Your server locked this account. Its administrators can unlock it.")
+        }
+    }
+}
+
 /// Why a message was not sent and what to do about it, where that is known.
 pub fn unsent(error: &matrix_sdk::Error) -> Option<String> {
     let text = match QueueWedgeError::from(error) {
@@ -95,9 +133,10 @@ pub fn unsent(error: &matrix_sdk::Error) -> Option<String> {
             "Someone here uses a device they have not verified.".to_owned()
         }
         QueueWedgeError::MissingMediaContent => "The file is no longer there.".to_owned(),
-        QueueWedgeError::ExpiredAccessToken
-        | QueueWedgeError::InvalidMimeType { .. }
-        | QueueWedgeError::GenericApiError { .. } => return None,
+        QueueWedgeError::GenericApiError { msg } => refused(standing(&msg))?.to_owned(),
+        QueueWedgeError::ExpiredAccessToken | QueueWedgeError::InvalidMimeType { .. } => {
+            return None;
+        }
     };
     Some(text)
 }
@@ -116,5 +155,20 @@ mod tests {
         // What an unknown error says is for the log.
         let msg = "M_UNKNOWN".to_owned();
         assert_eq!(unsent(QueueWedgeError::GenericApiError { msg }), None);
+        let msg = "[403 / M_USER_SUSPENDED] no".to_owned();
+        let text = unsent(QueueWedgeError::GenericApiError { msg }).unwrap();
+        assert!(text.contains("suspended"), "{text}");
+    }
+
+    #[test]
+    fn what_the_server_lets_an_account_do_shows_in_its_errors() {
+        let refused = anyhow::anyhow!("[401 / M_USER_LOCKED] This account has been locked");
+        assert_eq!(standing(&refused), Standing::Locked);
+        let refused = refused.context("setting your name");
+        assert_eq!(standing(&refused), Standing::Locked);
+        assert!(explain(&refused).contains("locked this account"));
+        let other = anyhow::anyhow!("[403 / M_FORBIDDEN] no").context("setting your name");
+        assert_eq!(standing(&other), Standing::Good);
+        assert_eq!(explain(&other), "setting your name: [403 / M_FORBIDDEN] no");
     }
 }

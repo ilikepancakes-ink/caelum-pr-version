@@ -768,7 +768,7 @@ impl TerminationReport {
     }
 
     /// Check whether the termination is due to an unknown access token without
-    /// a soft logout.
+    /// a soft logout, or a locked account.
     fn has_unknown_token(&self) -> bool {
         let (Some(Error::RoomList(room_list_service::Error::SlidingSync(error)))
         | Some(Error::EncryptionSync(encryption_sync_service::Error::SlidingSync(error)))) =
@@ -781,6 +781,11 @@ impl TerminationReport {
             error.client_api_error_kind(),
             Some(ruma::api::error::ErrorKind::UnknownToken(data))
                 if !data.soft_logout
+        ) || matches!(
+            // Caelum patch: the server is reachable for a locked account too,
+            // so the offline mode would ask it again and again without a pause.
+            error.client_api_error_kind(),
+            Some(ruma::api::error::ErrorKind::UserLocked)
         )
     }
 }

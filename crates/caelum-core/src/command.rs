@@ -789,6 +789,8 @@ pub enum AccountCommand {
         devices: Vec<String>,
         password: Option<String>,
     },
+    /// End all sessions of the account, this one too, which then logs out.
+    SignOutEverywhere,
     /// Change the account's password; answered by `PasswordChanged`, or
     /// by `OpenPage` for an account managed on its server's page.
     ChangePassword {

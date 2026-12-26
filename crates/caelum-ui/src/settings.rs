@@ -111,6 +111,8 @@ pub struct SettingsPanel {
     delete_password: Entity<InputState>,
     /// The user asked to close the account: confirm with the password.
     deleting: bool,
+    /// Asked whether to sign out everywhere.
+    ending_all: bool,
     /// What is wrong with the new password as typed.
     password_problem: Option<&'static str>,
     /// The passphrase that locks the accounts in the browser: the one
@@ -314,6 +316,7 @@ impl SettingsPanel {
             repeat_password,
             delete_password,
             deleting: false,
+            ending_all: false,
             password_problem: None,
             lock,
             lock_result: None,
@@ -358,6 +361,7 @@ impl SettingsPanel {
         self.presence = None;
         self.approval_opened = None;
         self.deleting = false;
+        self.ending_all = false;
         self.password_problem = None;
         self.lock_result = None;
         self.keys = None;
@@ -409,6 +413,7 @@ impl SettingsPanel {
     /// phone from a page to the list of them, else closed.
     pub fn back(&mut self, narrow: bool, cx: &mut Context<Self>) {
         if std::mem::take(&mut self.deleting)
+            || std::mem::take(&mut self.ending_all)
             || self.keys.take().is_some()
             || self.removing_address.take().is_some()
         {
@@ -2112,6 +2117,71 @@ impl SettingsPanel {
         list
     }
 
+    fn render_sign_out_everywhere(
+        &self,
+        account: &Account,
+        palette: &Palette,
+        cx: &Context<Self>,
+    ) -> gpui::Div {
+        let column = div().flex().flex_col().gap_3();
+        if !self.ending_all {
+            return column
+                .child(
+                    div()
+                        .t_small()
+                        .text_color(palette.muted_foreground)
+                        .child("End all sessions at once, the one on this device too."),
+                )
+                .child(div().flex().child(button(
+                    "settings-sign-out-everywhere",
+                    "Sign out everywhere…",
+                    ButtonKind::Danger,
+                    palette,
+                    cx.listener(|this, _, _, cx| {
+                        this.ending_all = true;
+                        cx.notify();
+                    }),
+                )));
+        }
+        column
+            .p_3()
+            .rounded(px(10.))
+            .bg(palette.destructive.opacity(0.1))
+            .child(
+                div()
+                    .t_small()
+                    .text_color(palette.foreground)
+                    .child(format!(
+                        "Sign {} out on all devices, this one too? To read earlier encrypted \
+                         messages after signing in again, you need your recovery key or a file \
+                         with your exported keys.",
+                        account.user_id
+                    )),
+            )
+            .child(answers(vec![
+                button(
+                    "settings-sign-out-everywhere-cancel",
+                    "Cancel",
+                    ButtonKind::Outline,
+                    palette,
+                    cx.listener(|this, _, _, cx| this.back(false, cx)),
+                )
+                .into_any_element(),
+                button(
+                    "settings-sign-out-everywhere-confirm",
+                    "Sign out everywhere",
+                    ButtonKind::Danger,
+                    palette,
+                    cx.listener(|this, _, _, cx| {
+                        this.ending_all = false;
+                        this.send(AccountCommand::SignOutEverywhere, cx);
+                        cx.notify();
+                    }),
+                )
+                .into_any_element(),
+            ]))
+    }
+
     fn render_device(
         &self,
         device: &Device,
@@ -2602,6 +2672,7 @@ impl SettingsPanel {
     /// Goes to a page, or on a phone back to the list of them.
     fn show(&mut self, page: Option<Page>, cx: &mut Context<Self>) {
         self.page = page;
+        self.ending_all = false;
         self.keep = Default::default();
         cx.notify();
     }
@@ -2712,10 +2783,17 @@ impl SettingsPanel {
                     self.render_ignored(account, palette, cx),
                 ));
             }
-            Page::Sessions => sections.push((
-                "Where you are signed in",
-                self.render_sessions(account, palette, window, cx),
-            )),
+            Page::Sessions => {
+                sections.push((
+                    "Where you are signed in",
+                    self.render_sessions(account, palette, window, cx),
+                ));
+                // The server's own page ends the sessions made on it.
+                if account.account_page.clone().flatten().is_none() {
+                    let content = self.render_sign_out_everywhere(account, palette, cx);
+                    sections.push(("Sign out everywhere", content));
+                }
+            }
             Page::Account => {
                 if matrix {
                     let content = self.render_addresses(account, palette, window, cx);

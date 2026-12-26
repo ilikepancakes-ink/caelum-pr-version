@@ -37,6 +37,9 @@ pub enum BackendEvent {
     /// Sign-in continues on this web page, which the UI opens in the
     /// browser. The backend waits until the browser returns.
     ContinueInBrowser(String),
+    /// The server sent an email to this address. The backend waits until the
+    /// user opens the link in it.
+    OpenLinkInEmail(String),
     /// Sign-in continues on another device, where the user enters this
     /// code. The backend waits until they approve or decline.
     SignInCode(SignInCode),
@@ -475,6 +478,8 @@ pub enum AccountEvent {
     /// Whether devices their owners have not verified are left out of
     /// encrypted conversations.
     VerifiedOnly(bool),
+    /// What the server lets the account do, once that is not all.
+    Standing(Standing),
     /// Who may invite the user. Never sent for accounts that take all
     /// invitations.
     InviteRules(InviteRules),
