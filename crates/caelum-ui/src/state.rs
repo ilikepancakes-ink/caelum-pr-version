@@ -1519,7 +1519,10 @@ impl ChatState {
         self.marked_read = account
             .timelines
             .get(&conversation)
-            .and_then(|t| t.messages().last())
+            .and_then(|t| {
+                let mut newest = t.messages().iter().rev();
+                newest.find(|m| m.kind != MessageKind::Change)
+            })
             .filter(|_| window_active)
             .map(|m| m.id.clone());
         self.active_conversation = Some(conversation.clone());
@@ -2591,7 +2594,12 @@ impl ChatState {
         let Some(account) = self.account(account) else {
             return;
         };
-        let Some(last) = self.active_timeline().and_then(|t| t.messages().last()) else {
+        // Changes to the room are nothing to read.
+        let written = |t: &'_ Timeline| {
+            let mut newest = t.messages().iter().rev();
+            newest.find(|m| m.kind != MessageKind::Change).cloned()
+        };
+        let Some(last) = self.active_timeline().and_then(written) else {
             return;
         };
         if last.own || self.marked_read.as_ref() == Some(&last.id) {

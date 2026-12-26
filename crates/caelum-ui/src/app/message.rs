@@ -118,7 +118,12 @@ impl CaelumApp {
                     )
                 },
             )
-            .child(self.render_message_row(ix, message, place.first, &palette, cx));
+            .child(match message.kind {
+                MessageKind::Change => self.render_change(ix, message, &palette, cx),
+                _ => self
+                    .render_message_row(ix, message, place.first, &palette, cx)
+                    .into_any_element(),
+            });
         let arriving = self.messages.arrived.get(&message.id).is_some_and(|at| {
             cx.background_executor()
                 .now()
@@ -144,7 +149,7 @@ impl CaelumApp {
 
     /// The widths of the column with the sender's picture, and of the space
     /// after it.
-    fn message_columns(&self) -> (f32, f32) {
+    pub(super) fn message_columns(&self) -> (f32, f32) {
         (if self.compact { 28. } else { 40. }, 12.)
     }
 
@@ -1302,8 +1307,11 @@ struct Place {
 impl Place {
     /// `marker` says that the "New messages" line stands above it.
     fn of(message: &Message, previous: Option<&Message>, marker: bool) -> Self {
+        let change = message.kind == MessageKind::Change;
         let continued = previous.is_some_and(|p| {
-            p.sender_id == message.sender_id
+            let changed = p.kind == MessageKind::Change;
+            changed == change
+                && (change || p.sender_id == message.sender_id)
                 && message.timestamp_ms - p.timestamp_ms < GROUP_WINDOW_MS
         });
         let new_day = previous.is_none_or(|p| day(p.timestamp_ms) != day(message.timestamp_ms));
@@ -1336,7 +1344,10 @@ fn stands_out_in_clear(message: &Message) -> bool {
         && !matches!(message.state, MessageState::Sending | MessageState::Failed)
         && !matches!(
             message.kind,
-            MessageKind::Redacted | MessageKind::Undecryptable | MessageKind::Call(_)
+            MessageKind::Redacted
+                | MessageKind::Undecryptable
+                | MessageKind::Call(_)
+                | MessageKind::Change
         )
 }
 

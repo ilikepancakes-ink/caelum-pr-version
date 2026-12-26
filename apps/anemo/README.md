@@ -27,6 +27,8 @@ spec features and MSCs one by one.
   the other, and approve the sign-in in the browser.
 - Simplified Sliding Sync (MSC4186) room list.
 - Timelines with scroll-back.
+- Who joined and left, and what changed about a room, among its messages.
+  Several such changes in a row fold into one line.
 - Start direct chats by user ID, join rooms by alias or ID, and accept or
   decline invitations. Before you join a room by its address, Anemo shows its
   name, topic, members and who can join. Joining a room that takes requests

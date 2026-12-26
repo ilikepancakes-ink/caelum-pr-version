@@ -3,9 +3,9 @@
 
 //! The messages of the timeline being shown, and the list they scroll in.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use caelum_core::Message;
+use caelum_core::{Message, MessageKind};
 use gpui::{FollowMode, ListState};
 use web_time::Instant;
 
@@ -13,8 +13,11 @@ use web_time::Instant;
 /// only touches the rows it is about.
 pub(super) struct MessageList {
     pub list: ListState,
-    /// The messages the list currently shows, to compute splices.
+    /// The messages the list currently shows, to compute splices. A run of
+    /// changes to the room is one of them (see `changes`).
     pub shown: Vec<Message>,
+    /// Changes in runs that the user opened.
+    open_changes: HashSet<String>,
     /// The first message that was unread when the conversation opened,
     /// which a "New messages" line stands above.
     pub unread_marker: Option<String>,
@@ -34,6 +37,7 @@ impl MessageList {
         Self {
             list,
             shown: Vec::new(),
+            open_changes: HashSet::new(),
             unread_marker: None,
             unread_pending: None,
             away_from_end: false,
@@ -45,6 +49,7 @@ impl MessageList {
     /// Empties the list, for another timeline to fill.
     pub fn clear(&mut self) {
         self.shown.clear();
+        self.open_changes.clear();
         self.list.reset(0);
     }
 
@@ -65,6 +70,7 @@ impl MessageList {
     /// Brings the list in line with `messages` by splicing only the range
     /// that changed, so the scroll position survives history loads.
     pub fn sync(&mut self, messages: Vec<Message>, now: Instant) {
+        let messages = super::changes::fold(messages, &self.open_changes);
         let (start, end_old, end_new) = changed_range(&self.shown, &messages);
         if start != end_old || start != end_new {
             self.list.splice(start..end_old, end_new - start);
@@ -78,7 +84,8 @@ impl MessageList {
             self.arrived
                 .extend(added.iter().map(|m| (m.id.clone(), now)));
             if self.away_from_end {
-                self.missed += added.iter().filter(|m| !m.own).count();
+                let news = |m: &&Message| !m.own && m.kind != MessageKind::Change;
+                self.missed += added.iter().filter(news).count();
             }
         }
         self.shown = messages;
@@ -93,6 +100,18 @@ impl MessageList {
         }
         if let Some(unread) = self.unread_pending.take() {
             self.unread_marker = first_unread(&self.shown, unread).map(|m| m.id.clone());
+        }
+    }
+
+    /// Shows the changes of a run one by one, or folds them again. Takes
+    /// effect at the next [`Self::sync`].
+    pub fn toggle_changes(&mut self, changes: Vec<String>) {
+        if changes.iter().any(|id| self.open_changes.contains(id)) {
+            for id in &changes {
+                self.open_changes.remove(id);
+            }
+        } else {
+            self.open_changes.extend(changes);
         }
     }
 
@@ -116,13 +135,15 @@ impl MessageList {
     }
 }
 
-/// The first of the newest `unread` messages. Something the user sent is
-/// a sign that they saw what came before it.
+/// The first of the newest `unread` messages, among which changes to the
+/// room do not count. Something the user sent is a sign that they saw what
+/// came before it.
 fn first_unread(messages: &[Message], unread: u64) -> Option<&Message> {
     messages
         .iter()
         .rev()
         .take_while(|m| !m.own)
+        .filter(|m| m.kind != MessageKind::Change)
         .take(unread.try_into().unwrap_or(usize::MAX))
         .last()
 }

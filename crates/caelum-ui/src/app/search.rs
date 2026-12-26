@@ -166,6 +166,7 @@ impl CaelumApp {
 
     /// As [`Self::go_to`], by the message's id.
     pub(super) fn go_to_message(&mut self, message: Seeking, cx: &mut Context<Self>) {
+        self.unfold_change(&message.id, cx);
         let ix = self.row_of(&message.id);
         self.open.seeking = None;
         if let Some(ix) = ix {
@@ -197,16 +198,17 @@ impl CaelumApp {
     /// Goes on towards the message sought, if any: to it once it has
     /// loaded, else loads more until the history ends or fails to load.
     pub(super) fn seek_message(&mut self, cx: &mut Context<Self>) {
-        let Some(Seeking { id, sent_ms }) = &self.open.seeking else {
+        let Some(Seeking { id, sent_ms }) = self.open.seeking.clone() else {
             return;
         };
+        self.unfold_change(&id, cx);
         // What shows until then may be from before the conversation closed,
         // and goes.
         let timeline = self.chat.read(cx).active_timeline();
         if timeline.is_some_and(|t| t.loading_older) {
             return;
         }
-        if let Some(ix) = self.row_of(id) {
+        if let Some(ix) = self.row_of(&id) {
             self.open.seeking = None;
             self.reveal_row(ix);
             cx.notify();
@@ -217,7 +219,7 @@ impl CaelumApp {
         let gone = chat.active_timeline().is_none_or(|t| {
             let oldest = t.messages().iter().map(|m| m.timestamp_ms).min();
             let passed = oldest
-                .zip(*sent_ms)
+                .zip(sent_ms)
                 .is_some_and(|(oldest, sent)| oldest < sent - CLOCKS_APART_MS);
             t.at_start || passed
         });

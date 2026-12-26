@@ -158,6 +158,7 @@ enum Detail {
 mod add;
 mod call;
 mod camera;
+mod changes;
 mod composer;
 mod content;
 mod conversation;

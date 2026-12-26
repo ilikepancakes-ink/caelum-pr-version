@@ -1071,6 +1071,51 @@ pub enum MessageKind {
     /// Someone called. The body says how that went, for all that shows a
     /// message's text.
     Call(CallRecord),
+    /// Something about the conversation changed, or who is in it: no message
+    /// by anybody (Matrix). The body says what in a sentence, and
+    /// [`Message::change`] what kind of change it is.
+    Change,
+}
+
+/// What changed in a conversation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RoomChange {
+    pub what: ChangeKind,
+    /// Whom it is about, for a change to who is in it.
+    pub member: Option<ChangedMember>,
+}
+
+/// Someone who joined, left or the like.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChangedMember {
+    pub id: String,
+    pub name: String,
+    /// It is the user.
+    pub own: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ChangeKind {
+    /// Someone made the room.
+    Created,
+    Joined,
+    Left,
+    Invited,
+    /// Did not take an invitation.
+    Declined,
+    /// Has no invitation anymore.
+    Uninvited,
+    Removed,
+    Banned,
+    Unbanned,
+    /// Asked to be let in.
+    Asked,
+    /// Asked, and will not be let in or asks no longer.
+    NotLetIn,
+    /// Took another name or picture.
+    Profile,
+    /// The room itself: its name, its rules and the like.
+    Room,
 }
 
 /// Why an encrypted message may not be from whom it says.
@@ -1106,6 +1151,8 @@ pub struct Message {
     pub doubt: Option<Doubt>,
     /// Why it was not sent, for one that failed, where the backend knows.
     pub failure: Option<String>,
+    /// For a [`MessageKind::Change`].
+    pub change: Option<RoomChange>,
     pub edited: bool,
     /// Reactions in the order they were first added.
     pub reactions: Vec<Reaction>,
@@ -1420,6 +1467,7 @@ impl Message {
             encrypted: false,
             doubt: None,
             failure: None,
+            change: None,
             edited: false,
             reactions: Vec::new(),
             reply_to: None,

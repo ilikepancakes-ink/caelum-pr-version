@@ -343,9 +343,9 @@ impl Own {
 /// another member's read receipt points at it or at a later event.
 ///
 /// Each other member's receipt shows at the message it points at, or at
-/// the last shown message before it (state events are not shown), except
-/// on the reader's own message, where it goes without saying. `members`
-/// names the readers; others are named as the timeline knows them.
+/// the last one before it (nobody has to read what changed in the room),
+/// except on the reader's own message, where it goes without saying.
+/// `members` names the readers; others are named as the timeline knows them.
 pub fn messages(
     items: &[Arc<TimelineItem>],
     own: &Own,
@@ -355,6 +355,8 @@ pub fn messages(
     converted.update(items, own);
     let mut messages: Vec<Message> = Vec::new();
     let mut read_up_to = None;
+    // The last message that is not a change to the room.
+    let mut last_written = None;
     // Readers by the profiles the timeline has for senders.
     let mut senders: HashMap<&UserId, Reader> = HashMap::new();
     for item in items {
@@ -374,12 +376,15 @@ pub fn messages(
             continue;
         };
         if let Some(message) = converted.get(item) {
+            if message.kind != MessageKind::Change {
+                last_written = Some(messages.len());
+            }
             messages.push(message.clone());
         }
-        let count = messages.len();
-        let Some(last) = messages.last_mut() else {
+        let Some(last_ix) = last_written else {
             continue;
         };
+        let last = &mut messages[last_ix];
         let mut receipts: Vec<_> = event
             .read_receipts()
             .iter()
@@ -388,7 +393,7 @@ pub fn messages(
         if receipts.is_empty() {
             continue;
         }
-        read_up_to = Some(count - 1);
+        read_up_to = Some(last_ix);
         // The latest reader first.
         receipts.sort_by_key(|(_, receipt)| std::cmp::Reverse(receipt.ts));
         for (user, _) in receipts {
@@ -437,17 +442,19 @@ pub fn unnamed_readers(
 }
 
 /// Converts a timeline item to a message, or `None` for items Anemo does
-/// not show (date dividers, read markers, state events).
+/// not show (date dividers, read markers, changes not worth a word).
 pub fn message(item: &TimelineItem, own: &Own) -> Option<Message> {
     let event = item.as_event()?;
-    let (kind, body, edited, attachment) = match call(event) {
-        Some(call) => (
+    let (change, body) = crate::changes::change(event, own).unzip();
+    let (kind, body, edited, attachment) = match (call(event), body) {
+        (Some(call), _) => (
             MessageKind::Call(call),
             call.text(event.is_own()),
             false,
             None,
         ),
-        None => content(event.content())?,
+        (None, Some(body)) => (MessageKind::Change, body, false, None),
+        (None, None) => content(event.content())?,
     };
     let poll = event
         .content()
@@ -478,6 +485,7 @@ pub fn message(item: &TimelineItem, own: &Own) -> Option<Message> {
         encrypted: event.encryption_info().is_some() || kind == MessageKind::Undecryptable,
         doubt: doubt(event, own),
         failure: failure(event),
+        change,
         edited,
         reactions: event
             .reactions()
@@ -673,7 +681,7 @@ pub fn missing_replies(items: &[Arc<TimelineItem>]) -> Vec<OwnedEventId> {
         .collect()
 }
 
-fn sender_name(sender: &UserId, profile: &TimelineDetails<Profile>) -> String {
+pub(crate) fn sender_name(sender: &UserId, profile: &TimelineDetails<Profile>) -> String {
     match profile {
         TimelineDetails::Ready(profile) => profile
             .display_name

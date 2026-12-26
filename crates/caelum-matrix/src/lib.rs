@@ -16,6 +16,7 @@ mod account;
 mod addresses;
 mod calls;
 mod code_login;
+mod changes;
 mod commands;
 mod convert;
 mod crypto;
@@ -2219,7 +2220,9 @@ async fn message_count(timeline: &Timeline) -> usize {
         .items()
         .await
         .iter()
-        .filter(|item| convert::message(item, &own).is_some())
+        .filter_map(|item| convert::message(item, &own))
+        // A page of people who come and go shows next to nothing.
+        .filter(|message| message.kind != caelum_core::MessageKind::Change)
         .count()
 }
 

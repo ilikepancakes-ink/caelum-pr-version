@@ -641,7 +641,10 @@ async fn a_room_without_messages_reaches_the_start_of_history() {
                 conversation,
                 messages,
             }) if *conversation == id => {
-                assert!(messages.is_empty(), "the room has no messages");
+                assert!(
+                    messages.iter().all(|m| m.kind == MessageKind::Change),
+                    "the room has no messages"
+                );
                 None
             }
             _ => None,
@@ -1549,7 +1552,7 @@ async fn places_are_shared() {
     .await
     .unwrap();
     let place = expect_timeline(&anemo, "the friend's place", &id, |messages| {
-        messages.iter().find(|m| !m.own)?.place()
+        messages.iter().filter(|m| !m.own).find_map(Message::place)
     })
     .await;
     assert_eq!(place.uri(), "geo:52.5163,13.3777;u=20");
@@ -7038,5 +7041,77 @@ async fn links_lead_to_rooms_and_to_messages_in_their_threads() {
     assert!(found.timestamp_ms > 0);
     assert_eq!(find(root.as_str()).await.unwrap().thread, None);
     find("$nothing-of-the-kind").await.unwrap_err();
+    anemo.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs CAELUM_TEST_HOMESERVER"]
+async fn changes_to_a_room_show_among_its_messages() {
+    use caelum_core::ChangeKind;
+    let hs = homeserver();
+    let me = unique("me");
+    let friend = unique("friend");
+    register(&hs, &me).await;
+    register(&hs, &friend).await;
+    let other = OtherDevice::sign_in(&hs, &friend).await;
+    let my_id = format!("@{me}:{}", other.client.user_id().unwrap().server_name());
+    let mut create = create_room::v3::Request::new();
+    create.invite = vec![my_id.as_str().try_into().unwrap()];
+    let room = other.client.create_room(create).await.unwrap();
+    let id = ConversationId(room.room_id().to_string());
+
+    let anemo = Anemo::sign_in(&hs, &me);
+    expect_listed(&anemo, "invited", &id, Some(&|c| c.invite.is_some())).await;
+    anemo.handle.send(ConversationCommand::AnswerInvite {
+        conversation: id.clone(),
+        accept: true,
+    });
+    expect_listed(&anemo, "joined", &id, Some(&|c| c.invite.is_none())).await;
+    room.set_name("Garden".into()).await.unwrap();
+    let hello = room
+        .send(RoomMessageEventContent::text_plain("hello"))
+        .await
+        .unwrap()
+        .response
+        .event_id;
+    // A receipt at the change after it counts for the message.
+    room.set_room_topic("Beds and borders").await.unwrap();
+    anemo
+        .handle
+        .send(ConversationCommand::OpenConversation(id.clone()));
+    anemo
+        .handle
+        .send(ConversationCommand::LoadOlder(id.clone()));
+    let messages = expect_timeline(&anemo, "the changes and the message", &id, |messages| {
+        let has = |body: &str| messages.iter().any(|m| m.body.ends_with(body));
+        (has("created this room") && has("“Beds and borders”")).then(|| messages.to_vec())
+    })
+    .await;
+    let changes: Vec<(ChangeKind, &str)> = messages
+        .iter()
+        .filter_map(|m| Some((m.change.as_ref()?.what, m.body.as_str())))
+        .collect();
+    let by = |did: &str| format!("{friend} {did}");
+    let expected = [
+        (ChangeKind::Created, by("created this room")),
+        (ChangeKind::Joined, by("joined")),
+        (ChangeKind::Invited, by("invited you")),
+        (ChangeKind::Joined, "You joined".to_owned()),
+        (ChangeKind::Room, by("named the room “Garden”")),
+        (
+            ChangeKind::Room,
+            by("changed the topic to “Beds and borders”"),
+        ),
+    ];
+    let expected: Vec<(ChangeKind, &str)> = expected
+        .iter()
+        .map(|(what, s)| (*what, s.as_str()))
+        .collect();
+    assert_eq!(changes, expected);
+    let at = messages
+        .iter()
+        .position(|m| m.event_id.as_deref() == Some(hello.as_str()))
+        .unwrap();
+    assert_eq!(at, messages.len() - 2, "in the order they came");
     anemo.stop().await;
 }

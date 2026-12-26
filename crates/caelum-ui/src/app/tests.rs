@@ -15,9 +15,9 @@ use caelum_core::MessageState;
 use caelum_core::{
     AccountId, Attachment, AttachmentKind, BackendCommand, BackendEvent, ChatLink, Conversation,
     ConversationCommand, ConversationId, ConversationKind, FoundMessage, JoinRule, Location,
-    MediaCommand, MediaEvent, Message, MessageCommand, PackChange, Protocol, RoomCommand,
-    RoomEvent, RoomPreview, SettingsField, SettingsForm, SettingsInput, SettingsOption, Space,
-    SpaceChild, Storage, ThreadCommand, TimelineEvent,
+    MediaCommand, MediaEvent, Message, MessageCommand, MessageKind, PackChange, Protocol,
+    RoomCommand, RoomEvent, RoomPreview, SettingsField, SettingsForm, SettingsInput,
+    SettingsOption, Space, SpaceChild, Storage, ThreadCommand, TimelineEvent,
 };
 use gpui::{AppContext as _, Focusable as _, TestAppContext, VisualTestContext};
 
@@ -1975,6 +1975,45 @@ fn a_link_to_a_message_opens_its_room_and_thread(cx: &mut TestAppContext) {
         assert_eq!(app.open.jumped.as_deref(), Some("$reply"));
         assert!(app.open.seeking.is_none());
     });
+}
+
+#[gpui::test]
+fn a_run_of_changes_opens_when_pressed(cx: &mut TestAppContext) {
+    let (mut cx, app, chat, _rx, _dir, id) = chat_fixture(cx);
+    let change = |id: &str| Message {
+        event_id: Some(format!("${id}")),
+        kind: MessageKind::Change,
+        ..Message::text(id, "@bo:example.org", format!("{id} happened"), 100)
+    };
+    chat.update(&mut cx, |chat, cx| {
+        let event = TimelineEvent::TimelineReset {
+            conversation: ConversationId("!a:example.org".into()),
+            messages: vec![change("one"), change("two")],
+        };
+        chat.apply_test_event(id.clone(), BackendEvent::Timeline(event), cx);
+    });
+    let shown = |cx: &mut VisualTestContext| -> Vec<String> {
+        draw(cx);
+        app.read_with(cx, |app, _| {
+            app.messages.shown.iter().map(|m| m.id.clone()).collect()
+        })
+    };
+    assert_eq!(shown(&mut cx), ["changes-one"]);
+    for expected in [&["changes-one", "one", "two"][..], &["changes-one"]] {
+        let line = cx.debug_bounds("change-changes-one").unwrap();
+        cx.simulate_click(line.center(), gpui::Modifiers::default());
+        assert_eq!(shown(&mut cx), expected);
+    }
+    // A link to one of them opens the run.
+    app.update(&mut cx, |app, cx| {
+        let to = super::open::Seeking {
+            id: "$two".into(),
+            sent_ms: None,
+        };
+        app.go_to_message(to, cx);
+        assert_eq!(app.open.jumped.as_deref(), Some("two"));
+    });
+    assert_eq!(shown(&mut cx), ["changes-one", "one", "two"]);
 }
 
 #[gpui::test]
