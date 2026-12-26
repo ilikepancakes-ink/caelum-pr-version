@@ -9,6 +9,7 @@ use crate::error::SdkResult as _;
 use anyhow::{Context as _, Result, anyhow, bail};
 use caelum_core::{BackendContext, BackendEvent, LoginRequest};
 use matrix_sdk::Client;
+use matrix_sdk::ruma::DeviceId;
 use matrix_sdk::ruma::api::client::account::register;
 use matrix_sdk::ruma::api::client::session::get_login_types::v3::LoginType;
 use matrix_sdk::ruma::api::client::uiaa::{AuthData, Dummy, RegistrationToken, Terms, UiaaInfo};
@@ -163,6 +164,7 @@ pub(crate) async fn sign_in_with_sso(
     ctx: &BackendContext,
     redirect_uri: &str,
     redirected: impl std::future::Future<Output = Option<String>>,
+    device: Option<&DeviceId>,
 ) -> Result<()> {
     let url = client
         .matrix_auth()
@@ -177,18 +179,19 @@ pub(crate) async fn sign_in_with_sso(
         query = redirected => query,
         () = crate::cancelled(ctx) => None,
     };
-    let query = query.ok_or_else(|| anyhow!("Sign-in cancelled."))?;
+    let query = query.ok_or(crate::Cancelled)?;
     let token = login_token(&query)
         .ok_or_else(|| anyhow!("The sign-in page did not hand over a sign-in."))?;
     ctx.events.send(BackendEvent::Status("Signing in…".into()));
-    client
+    let mut login = client
         .matrix_auth()
         .login_token(&token)
         .initial_device_display_name(DEVICE_NAME)
-        .request_refresh_token()
-        .await
-        .into_anyhow()
-        .context("finishing the sign-in")?;
+        .request_refresh_token();
+    if let Some(device) = device {
+        login = login.device_id(device.as_str());
+    }
+    login.await.into_anyhow().context("finishing the sign-in")?;
     Ok(())
 }
 

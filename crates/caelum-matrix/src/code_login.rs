@@ -11,10 +11,11 @@ use matrix_sdk::authentication::oauth::registration::{
     ApplicationType, ClientMetadata, Localized, OAuthGrantType,
 };
 use matrix_sdk::authentication::oauth::{ClientRegistrationData, DeviceCodeLoginError};
+use matrix_sdk::ruma::DeviceId;
 use matrix_sdk::ruma::serde::Raw;
 
 use crate::error::SdkResult as _;
-use crate::{CLIENT_URI, DEVICE_NAME, cancelled};
+use crate::{CLIENT_URI, Cancelled, DEVICE_NAME, cancelled, name_device};
 
 /// How Anemo registers with a sign-in service to sign in without coming back
 /// from the browser: with a code shown here, or by scanning one.
@@ -37,7 +38,11 @@ pub(crate) fn registration() -> Result<ClientRegistrationData> {
 
 /// Has the UI show a code and the page to enter it on, and waits until the
 /// user approves this device there, declines it, or cancels.
-pub(crate) async fn sign_in(client: &Client, ctx: &BackendContext) -> Result<()> {
+pub(crate) async fn sign_in(
+    client: &Client,
+    ctx: &BackendContext,
+    device: Option<&DeviceId>,
+) -> Result<()> {
     let oauth = client.oauth();
     if let Err(e) = oauth.server_metadata().await {
         log::info!("no OAuth 2.0 server: {e}");
@@ -47,7 +52,7 @@ pub(crate) async fn sign_in(client: &Client, ctx: &BackendContext) -> Result<()>
         );
     }
     let login = match oauth
-        .login_with_device_code(None, Some(registration()?), None)
+        .login_with_device_code(device.map(ToOwned::to_owned), Some(registration()?), None)
         .await
     {
         Err(DeviceCodeLoginError::NoDeviceAuthorizationEndpoint) => bail!(
@@ -69,7 +74,7 @@ pub(crate) async fn sign_in(client: &Client, ctx: &BackendContext) -> Result<()>
         .send(BackendEvent::Status("Waiting for the other device…".into()));
     let result = tokio::select! {
         result = login.finish() => result,
-        () = cancelled(ctx) => bail!("Sign-in cancelled."),
+        () = cancelled(ctx) => bail!(Cancelled),
     };
     match result {
         Err(DeviceCodeLoginError::AccessDenied) => bail!("Sign-in was declined."),
@@ -78,11 +83,7 @@ pub(crate) async fn sign_in(client: &Client, ctx: &BackendContext) -> Result<()>
         }
         other => other.into_anyhow().context("finishing the sign-in")?,
     }
-    if let Some(device) = client.device_id()
-        && let Err(e) = client.rename_device(device, DEVICE_NAME).await
-    {
-        log::warn!("naming this device: {e}");
-    }
+    name_device(client, device).await;
     Ok(())
 }
 

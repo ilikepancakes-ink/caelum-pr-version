@@ -472,6 +472,20 @@ impl CaelumApp {
         cx.notify();
     }
 
+    /// Asks for the password, or how else to sign in, of an account whose
+    /// session the server ended.
+    fn start_signing_in_again(
+        &mut self,
+        account: &AccountId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.adding_account = true;
+        self.login
+            .update(cx, |login, cx| login.ask_again(account, window, cx));
+        cx.notify();
+    }
+
     // ── panes ──────────────────────────────────────────────────────────────
 
     /// Opens `kind`'s menu beside the button drawn at `at`, or closes it.

@@ -40,25 +40,52 @@ impl ChatState {
                     account.signing_in = false;
                     self.close_conversation(cx);
                     self.active_account = Some(id.clone());
+                    let replaces = self.account_mut(&id).and_then(|a| a.replaces.take());
+                    if let Some(old) = replaces {
+                        self.replace_account(&old, &id);
+                    }
+                    cx.emit(ChatEvent::LoginSucceeded(id));
+                } else if account.ended.take().is_some() {
+                    account.signing_in_again = false;
+                    // The backend has started anew, with nothing open.
+                    let open = self
+                        .active_conversation
+                        .clone()
+                        .filter(|_| self.active_account.as_ref() == Some(&id));
+                    if let Some(open) = open {
+                        self.close_conversation(cx);
+                        self.open_conversation(open, cx);
+                    }
                     cx.emit(ChatEvent::LoginSucceeded(id));
                 }
+            }
+            BackendEvent::SessionEnded(end) => {
+                account.ended = Some(end);
+                account.status = String::new();
+                account.connection = Connection::Offline("signed out by the server".into());
             }
             BackendEvent::LoginFailed(reason) => {
                 if account.signing_in {
                     self.remove_account(&id, cx);
                     cx.emit(ChatEvent::LoginFailed(reason));
+                } else if account.ended.is_some() {
+                    account.status = String::new();
+                    // Unless the user gave up on it.
+                    if std::mem::take(&mut account.signing_in_again) {
+                        cx.emit(ChatEvent::LoginFailed(reason));
+                    }
                 } else {
                     account.connection = Connection::Offline(reason.clone());
                     self.error = Some(format!("{}: {reason}", account.user_id));
                 }
             }
             BackendEvent::ContinueInBrowser(url) => {
-                if account.signing_in {
+                if account.is_signing_in() {
                     cx.emit(ChatEvent::ContinueInBrowser(url));
                 }
             }
             BackendEvent::SignInCode(code) => {
-                if account.signing_in {
+                if account.is_signing_in() {
                     cx.emit(ChatEvent::SignInCode(code));
                 }
             }

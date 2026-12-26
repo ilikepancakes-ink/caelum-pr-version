@@ -1628,6 +1628,16 @@ pub struct LoginRequest {
     pub token: Option<String>,
 }
 
+/// What is left of a session that the server ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SessionEnd {
+    /// The device: signing in again goes on with its keys and messages
+    /// (Matrix's soft logout).
+    DeviceKept,
+    /// Nothing: signing in again makes a new device.
+    DeviceRemoved,
+}
+
 /// Returns the current time in milliseconds since the Unix epoch.
 pub fn now_ms() -> i64 {
     web_time::SystemTime::now()

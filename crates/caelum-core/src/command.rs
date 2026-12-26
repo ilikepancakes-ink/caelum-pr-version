@@ -42,6 +42,11 @@ pub enum BackendCommand {
     /// The digits the device that scanned this one's sign-in code shows,
     /// answering `SignInQr::EnterDigits`. Means nothing once signed in.
     SignInDigits(u8),
+    /// Sign in as the device the account has here, after the server ended
+    /// its session but kept the device (`SessionEnd::DeviceKept`).
+    SignInAgain(LoginRequest),
+    /// Stop signing in again. The account waits as it did before.
+    CancelSignIn,
 }
 
 crate::backend::groups!(BackendCommand {

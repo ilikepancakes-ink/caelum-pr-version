@@ -28,8 +28,12 @@ pub enum BackendEvent {
     Status(String),
     /// Logged in. `user_id` is the protocol-level id (MXID or bare JID).
     LoggedIn { user_id: String },
-    /// Login failed; the backend task has ended.
+    /// Login failed; the backend task has ended. Or signing in again did,
+    /// and the backend waits for another try.
     LoginFailed(String),
+    /// The server ended the session. The backend waits for
+    /// `BackendCommand::SignInAgain`, or for the user to log out.
+    SessionEnded(SessionEnd),
     /// Sign-in continues on this web page, which the UI opens in the
     /// browser. The backend waits until the browser returns.
     ContinueInBrowser(String),

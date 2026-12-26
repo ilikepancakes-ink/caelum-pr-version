@@ -483,6 +483,43 @@ pub fn notice(
         })
 }
 
+/// What the sidebar asks the user over its list: an icon, the words, and
+/// under them what can be done, as it is narrow.
+pub fn sidebar_question(
+    icon: Icon,
+    text: impl Into<SharedString>,
+    actions: Vec<AnyElement>,
+    palette: &Palette,
+) -> gpui::Div {
+    div()
+        .flex()
+        .items_start()
+        .gap_3()
+        .p_3()
+        .rounded(px(10.))
+        .bg(palette.brand_wash)
+        .child(icons::icon(icon, 18., palette.brand).flex_none())
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .items_start()
+                .gap_2()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .w_full()
+                        .t_small()
+                        .text_color(palette.foreground)
+                        .child(text.into()),
+                )
+                .when(!actions.is_empty(), |d| {
+                    d.child(div().flex().flex_wrap().gap_2().children(actions))
+                }),
+        )
+}
+
 /// What an empty pane says: a mark, a heading, a line of help and what to
 /// do next.
 pub fn empty_state(

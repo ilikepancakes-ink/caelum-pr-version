@@ -63,7 +63,9 @@ impl Session {
             // holds back what it polls itself.
             BackendCommand::SetInForeground(_) => {}
             // The sign-in they were for is over.
-            BackendCommand::SignInDigits(_) => {}
+            BackendCommand::SignInDigits(_)
+            | BackendCommand::SignInAgain(_)
+            | BackendCommand::CancelSignIn => {}
             BackendCommand::Logout | BackendCommand::Shutdown => unreachable!(),
         }
         Ok(())

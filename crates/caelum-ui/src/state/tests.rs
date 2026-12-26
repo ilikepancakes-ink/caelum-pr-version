@@ -2007,3 +2007,117 @@ fn the_chosen_theme_outlasts_the_systems_and_a_restart(cx: &mut TestAppContext) 
     chat.update(cx, |chat, cx| chat.set_theme(ThemeChoice::System, cx));
     assert!(dark(cx));
 }
+
+/// An account whose session ended, with a room open and a draft in it.
+fn ended_account(
+    chat: &mut ChatState,
+    end: caelum_core::SessionEnd,
+    cx: &mut Context<ChatState>,
+) -> (AccountId, async_channel::Receiver<BackendCommand>) {
+    let room =
+        caelum_core::Conversation::new("!a:example.org", "A", caelum_core::ConversationKind::Group);
+    let room_id = room.id.clone();
+    let (id, commands) = chat.add_offline_account(
+        Protocol::Matrix,
+        "@me:example.org",
+        vec![BackendEvent::Room(RoomEvent::ConversationsReset(vec![
+            room,
+        ]))],
+        cx,
+    );
+    chat.active_account = Some(id.clone());
+    chat.open_conversation(room_id.clone(), cx);
+    chat.set_draft((id.clone(), room_id, None), "still writing");
+    chat.apply(id.clone(), BackendEvent::SessionEnded(end), cx);
+    while commands.try_recv().is_ok() {}
+    (id, commands)
+}
+
+fn signing_in(password: &str) -> LoginRequest {
+    LoginRequest {
+        protocol: Protocol::Matrix,
+        user: "@me:example.org".into(),
+        server: String::new(),
+        password: password.into(),
+        browser: false,
+        code: false,
+        qr: false,
+        register: false,
+        token: None,
+    }
+}
+
+#[gpui::test]
+fn an_account_signs_in_again_as_the_same_device(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let storage = Storage::new(dir.path(), false).unwrap();
+    let chat = cx.new(|cx| ChatState::new(storage, cx));
+    let seen = Rc::new(RefCell::new(Vec::<String>::new()));
+    let record = seen.clone();
+    cx.update(|cx| {
+        cx.subscribe(&chat, move |_, event: &ChatEvent, _| match event {
+            ChatEvent::LoginFailed(reason) => record.borrow_mut().push(reason.clone()),
+            ChatEvent::LoginSucceeded(_) => record.borrow_mut().push("signed in".into()),
+            _ => {}
+        })
+        .detach();
+    });
+    let (id, commands) = chat.update(cx, |chat, cx| {
+        let (id, commands) = ended_account(chat, caelum_core::SessionEnd::DeviceKept, cx);
+        chat.sign_in_again(&id, signing_in("wrong"), cx);
+        assert!(matches!(
+            commands.try_recv(),
+            Ok(BackendCommand::SignInAgain(request)) if request.password == "wrong"
+        ));
+        chat.apply(id.clone(), BackendEvent::LoginFailed("no".into()), cx);
+        assert!(chat.account(&id).unwrap().ended.is_some());
+        // What fails after the user gave up is not theirs to hear of.
+        chat.sign_in_again(&id, signing_in("slow"), cx);
+        chat.cancel_sign_in(cx);
+        chat.apply(id.clone(), BackendEvent::LoginFailed("late".into()), cx);
+        chat.sign_in_again(&id, signing_in("right"), cx);
+        while commands.try_recv().is_ok() {}
+        (id, commands)
+    });
+    chat.update(cx, |chat, cx| {
+        let user_id = "@me:example.org".to_owned();
+        chat.apply(id.clone(), BackendEvent::LoggedIn { user_id }, cx);
+        let account = chat.account(&id).unwrap();
+        assert!(account.ended.is_none());
+        assert_eq!(account.connection, Connection::Online);
+        assert_eq!(chat.accounts.len(), 1);
+        // The room that was open is opened in the new session.
+        assert!(
+            std::iter::from_fn(|| commands.try_recv().ok()).any(|c| matches!(
+                c,
+                BackendCommand::Conversation(ConversationCommand::OpenConversation(_))
+            ))
+        );
+    });
+    assert_eq!(*seen.borrow(), ["no", "signed in"]);
+}
+
+#[gpui::test]
+fn a_new_device_takes_the_place_of_a_removed_one(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let storage = Storage::new(dir.path(), false).unwrap();
+    let chat = cx.new(|cx| ChatState::new(storage, cx));
+    chat.update(cx, |chat, cx| {
+        let (old, commands) = ended_account(chat, caelum_core::SessionEnd::DeviceRemoved, cx);
+        chat.sign_in_again(&old, signing_in("right"), cx);
+        // Nothing of the old one goes before the new one is signed in.
+        assert!(commands.try_recv().is_err());
+        assert_eq!(chat.accounts.len(), 2);
+        let new = chat.accounts[1].id.clone();
+        let user_id = "@me:example.org".to_owned();
+        chat.apply(new.clone(), BackendEvent::LoggedIn { user_id }, cx);
+        assert!(
+            std::iter::from_fn(|| commands.try_recv().ok())
+                .any(|c| matches!(c, BackendCommand::Logout))
+        );
+        chat.apply(old.clone(), BackendEvent::LoggedOut, cx);
+        assert_eq!(chat.active_account.as_ref(), Some(&new));
+        let draft = (new, ConversationId("!a:example.org".into()), None);
+        assert_eq!(chat.draft(&draft), Some("still writing"));
+    });
+}

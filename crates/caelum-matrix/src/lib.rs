@@ -14,9 +14,10 @@
 
 mod account;
 mod addresses;
+mod again;
 mod calls;
-mod code_login;
 mod changes;
+mod code_login;
 mod commands;
 mod convert;
 mod crypto;
@@ -64,8 +65,8 @@ use caelum_core::{
 };
 use caelum_core::{
     BackendCommand, BackendContext, BackendEvent, Conversation, ConversationId, EncryptionStatus,
-    EventSink, IdentityTrust, LoginRequest, NotifyLevel, Protocol, Reader, StartMode, Storage,
-    StoredAccount, VerificationPeer, VerificationStage, secret_keys,
+    EventSink, IdentityTrust, LoginRequest, NotifyLevel, Protocol, Reader, SessionEnd, StartMode,
+    Storage, StoredAccount, VerificationPeer, VerificationStage, secret_keys,
 };
 use eyeball_im::Vector;
 use futures_util::StreamExt as _;
@@ -88,13 +89,13 @@ use matrix_sdk::ruma::events::room::message::{
 };
 use matrix_sdk::ruma::events::{AnySyncMessageLikeEvent, AnySyncTimelineEvent};
 use matrix_sdk::ruma::serde::Raw;
-use matrix_sdk::ruma::{OwnedEventId, OwnedRoomId, OwnedUserId, RoomId, UInt, UserId};
+use matrix_sdk::ruma::{DeviceId, OwnedEventId, OwnedRoomId, OwnedUserId, RoomId, UInt, UserId};
 use matrix_sdk::utils::UrlOrQuery;
 #[cfg(not(target_family = "wasm"))]
 use matrix_sdk::utils::local_server::{
     LocalServerBuilder, LocalServerIpAddress, LocalServerResponse,
 };
-use matrix_sdk::{Client, Room, RoomState, ThreadingSupport};
+use matrix_sdk::{Client, Room, RoomState, SessionMeta, ThreadingSupport};
 use matrix_sdk_ui::room_list_service::RoomListLoadingState;
 use matrix_sdk_ui::room_list_service::filters::{
     new_filter_all, new_filter_any, new_filter_invite, new_filter_non_left, new_filter_not,
@@ -155,13 +156,41 @@ impl StoredSession {
             .or_else(|| client.matrix_auth().session().map(Self::Matrix))
     }
 
-    fn user_id(&self) -> &UserId {
+    fn meta(&self) -> &SessionMeta {
         match self {
-            Self::OAuth(s) => &s.user.meta.user_id,
-            Self::Matrix(s) => &s.meta.user_id,
+            Self::OAuth(s) => &s.user.meta,
+            Self::Matrix(s) => &s.meta,
         }
     }
+
+    fn user_id(&self) -> &UserId {
+        &self.meta().user_id
+    }
+
+    fn device_id(&self) -> &DeviceId {
+        &self.meta().device_id
+    }
 }
+
+/// How a session came to its end.
+enum Ending {
+    /// The app closes, or the user signed out.
+    Stopped,
+    /// The server ended it.
+    Ended(SessionEnd),
+}
+
+/// The user stopped the sign-in.
+#[derive(Debug)]
+struct Cancelled;
+
+impl std::fmt::Display for Cancelled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Sign-in cancelled.")
+    }
+}
+
+impl std::error::Error for Cancelled {}
 
 /// What runs the app's accounts.
 pub const BACKEND: caelum_core::Backend = caelum_core::Backend {
@@ -173,23 +202,44 @@ pub const BACKEND: caelum_core::Backend = caelum_core::Backend {
 /// Runs one Matrix account until it logs out, shuts down or the UI goes away.
 pub async fn run(mut ctx: BackendContext) {
     let events = ctx.events.clone();
-    let client = match connect(&ctx).await {
+    let mut client = match connect(&ctx).await {
         Ok(client) => client,
         Err(e) => {
             log::error!("matrix login failed: {e:#}");
             events.send(BackendEvent::LoginFailed(format!("{e:#}")));
-            return;
+            if !matches!(ctx.mode, StartMode::Restore) {
+                return;
+            }
+            // An account that can't start can still be signed out of.
+            match again::wait(&ctx).await {
+                Some(client) => client,
+                None => return,
+            }
         }
     };
     // Drop the sign-in credentials or QR payload once the client owns the session.
     ctx.mode = StartMode::Restore;
-    let result = match Session::new(client, ctx).await {
-        Ok(session) => session.run().await,
-        Err(e) => Err(e),
-    };
-    if let Err(e) = result {
-        log::error!("matrix backend stopped: {e:#}");
-        events.send(BackendEvent::Error(format!("Matrix: {e:#}")));
+    loop {
+        let ending = match Session::new(client, ctx.clone()).await {
+            Ok(session) => session.run().await,
+            Err(e) => Err(e),
+        };
+        match ending {
+            Ok(Ending::Stopped) => return,
+            Ok(Ending::Ended(end)) => {
+                log::warn!("the server ended the session: {end:?}");
+                events.send(BackendEvent::SessionEnded(end));
+                match again::wait(&ctx).await {
+                    Some(signed_in) => client = signed_in,
+                    None => return,
+                }
+            }
+            Err(e) => {
+                log::error!("matrix backend stopped: {e:#}");
+                events.send(BackendEvent::Error(format!("Matrix: {e:#}")));
+                return;
+            }
+        }
     }
 }
 
@@ -215,49 +265,20 @@ async fn connect(ctx: &BackendContext) -> Result<Client> {
     }
     let client = match &ctx.mode {
         StartMode::Login(request) => {
-            let client = build_client(&request_server(request)?, &store_dir, &passphrase).await?;
-            // A server with OAuth 2.0 makes accounts on its own page.
-            let oauth_signup = request.register
-                && !request.browser
-                && client.oauth().server_metadata().await.is_ok();
-            if request.qr {
-                qr_login::sign_in_showing(&client, ctx).await?;
-            } else if request.code {
-                code_login::sign_in(&client, ctx).await?;
-            } else if request.browser || oauth_signup {
-                sign_in_with_browser(&client, ctx, request).await?;
-            } else if request.register {
-                register::register(&client, request).await?;
-            } else {
-                client
-                    .matrix_auth()
-                    .login_username(&request.user, &request.password)
-                    .initial_device_display_name(DEVICE_NAME)
-                    .await
-                    .into_anyhow()
-                    .context("login rejected")?;
-            }
+            let client = open(ctx, &request_server(request)?, &passphrase).await?;
+            sign_in(&client, ctx, request, None).await?;
             client
         }
         StartMode::QrLogin(bytes) => tokio::select! {
             biased;
-            () = cancelled(ctx) => bail!("Sign-in cancelled."),
+            () = cancelled(ctx) => bail!(Cancelled),
             result = qr_login::sign_in(bytes, &store_dir, &passphrase, &ctx.events) => result?,
         },
         StartMode::Restore => {
             ctx.events
                 .send(BackendEvent::Status("Restoring session…".into()));
-            let account = storage
-                .load_accounts()
-                .into_iter()
-                .find(|a| a.id == ctx.account)
-                .ok_or_else(|| anyhow!("account not found"))?;
-            let session: StoredSession = serde_json::from_str(
-                &storage
-                    .secret(&ctx.account, secret_keys::MATRIX_SESSION)
-                    .ok_or_else(|| anyhow!("no stored session; sign in again"))?,
-            )?;
-            let client = build_client(&account.server, &store_dir, &passphrase).await?;
+            let (account, session) = stored(ctx)?;
+            let client = open(ctx, &account.server, &passphrase).await?;
             match session {
                 StoredSession::OAuth(session) => {
                     client.restore_session(session).await.into_anyhow()?
@@ -269,19 +290,77 @@ async fn connect(ctx: &BackendContext) -> Result<Client> {
             return Ok(client);
         }
     };
-    let session = StoredSession::of(&client).ok_or_else(|| anyhow!("no session after login"))?;
-    storage.set_secret(
+    keep_session(ctx, &client)?;
+    Ok(client)
+}
+
+/// A client for `server` on the account's stores.
+async fn open(ctx: &BackendContext, server: &str, passphrase: &str) -> Result<Client> {
+    let store_dir = ctx.storage.account_dir(&ctx.account)?.join("matrix");
+    build_client(server, &store_dir, passphrase).await
+}
+
+/// The account and its session, as they were last kept.
+fn stored(ctx: &BackendContext) -> Result<(StoredAccount, StoredSession)> {
+    let account = ctx
+        .storage
+        .load_accounts()
+        .into_iter()
+        .find(|a| a.id == ctx.account)
+        .ok_or_else(|| anyhow!("account not found"))?;
+    let session = ctx
+        .storage
+        .secret(&ctx.account, secret_keys::MATRIX_SESSION)
+        .ok_or_else(|| anyhow!("no stored session; sign in again"))?;
+    Ok((account, serde_json::from_str(&session)?))
+}
+
+/// Keeps the session of a client that just signed in for the next start.
+fn keep_session(ctx: &BackendContext, client: &Client) -> Result<()> {
+    let session = StoredSession::of(client).ok_or_else(|| anyhow!("no session after login"))?;
+    ctx.storage.set_secret(
         &ctx.account,
         secret_keys::MATRIX_SESSION,
         &serde_json::to_string(&session)?,
     )?;
-    storage.save_account(StoredAccount {
+    ctx.storage.save_account(StoredAccount {
         id: ctx.account.clone(),
         protocol: Protocol::Matrix,
         user_id: session.user_id().to_string(),
         server: client.homeserver().to_string(),
-    })?;
-    Ok(client)
+    })
+}
+
+/// Signs in as the request says, as `device` if the account has one here
+/// already, and else as a new one.
+async fn sign_in(
+    client: &Client,
+    ctx: &BackendContext,
+    request: &LoginRequest,
+    device: Option<&DeviceId>,
+) -> Result<()> {
+    // A server with OAuth 2.0 makes accounts on its own page.
+    let oauth_signup =
+        request.register && !request.browser && client.oauth().server_metadata().await.is_ok();
+    if request.qr {
+        qr_login::sign_in_showing(client, ctx).await
+    } else if request.code {
+        code_login::sign_in(client, ctx, device).await
+    } else if request.browser || oauth_signup {
+        sign_in_with_browser(client, ctx, request, device).await
+    } else if request.register {
+        register::register(client, request).await
+    } else {
+        let mut login = client
+            .matrix_auth()
+            .login_username(&request.user, &request.password)
+            .initial_device_display_name(DEVICE_NAME);
+        if let Some(device) = device {
+            login = login.device_id(device.as_str());
+        }
+        login.await.into_anyhow().context("login rejected")?;
+        Ok(())
+    }
 }
 
 /// Signs in on the homeserver's web page (OAuth 2.0, MSC3861): registers
@@ -294,12 +373,13 @@ async fn sign_in_with_browser(
     client: &Client,
     ctx: &BackendContext,
     request: &LoginRequest,
+    device: Option<&DeviceId>,
 ) -> Result<()> {
     let oauth = client.oauth();
     if let Err(e) = oauth.server_metadata().await {
         log::info!("no OAuth 2.0 server: {e}");
         if register::offers_sso(client).await {
-            return sign_in_with_sso(client, ctx).await;
+            return sign_in_with_sso(client, ctx, device).await;
         }
         anyhow::bail!(
             "{} does not offer signing in with the browser. Sign in with a password.",
@@ -344,7 +424,12 @@ async fn sign_in_with_browser(
     };
     let mut metadata = metadata;
     metadata.client_name = Some(Localized::new("Anemo".to_owned(), []));
-    let mut login = oauth.login(redirect_uri, None, Some(Raw::new(&metadata)?.into()), None);
+    let mut login = oauth.login(
+        redirect_uri,
+        device.map(ToOwned::to_owned),
+        Some(Raw::new(&metadata)?.into()),
+        None,
+    );
     if let Ok(user_id) = <&UserId>::try_from(request.user.trim()) {
         login = login.user_id_hint(user_id);
     }
@@ -378,7 +463,7 @@ async fn sign_in_with_browser(
     };
     let Some(query) = query else {
         oauth.abort_login(&auth.state).await;
-        anyhow::bail!("Sign-in cancelled.");
+        bail!(Cancelled);
     };
     ctx.events.send(BackendEvent::Status("Signing in…".into()));
     // The code can be exchanged only once. Android cuts the network of apps
@@ -391,7 +476,7 @@ async fn sign_in_with_browser(
             () = caelum_core::rt::time::sleep(delay) => {}
             () = cancelled(ctx) => {
                 oauth.abort_login(&auth.state).await;
-                anyhow::bail!("Sign-in cancelled.");
+                bail!(Cancelled);
             }
         }
         delay = (delay * 2).min(Duration::from_secs(5));
@@ -401,17 +486,28 @@ async fn sign_in_with_browser(
         .await
         .into_anyhow()
         .context("finishing the sign-in")?;
-    if let Some(device) = client.device_id()
+    name_device(client, device).await;
+    Ok(())
+}
+
+/// Names the device that just signed in, unless it is `known`: the user may
+/// have given it another name since.
+pub(crate) async fn name_device(client: &Client, known: Option<&DeviceId>) {
+    if known.is_none()
+        && let Some(device) = client.device_id()
         && let Err(e) = client.rename_device(device, DEVICE_NAME).await
     {
         log::warn!("naming this device: {e}");
     }
-    Ok(())
 }
 
 /// Signs in through the server's older single sign-on page, which sends
 /// the browser back to Anemo as the OAuth 2.0 sign-in does.
-async fn sign_in_with_sso(client: &Client, ctx: &BackendContext) -> Result<()> {
+async fn sign_in_with_sso(
+    client: &Client,
+    ctx: &BackendContext,
+    device: Option<&DeviceId>,
+) -> Result<()> {
     #[cfg(not(target_family = "wasm"))]
     {
         let (redirect_uri, redirected) = LocalServerBuilder::new()
@@ -421,7 +517,7 @@ async fn sign_in_with_sso(client: &Client, ctx: &BackendContext) -> Result<()> {
             .await
             .context("listening for the browser")?;
         let redirected = async move { redirected.await.map(|query| query.0) };
-        register::sign_in_with_sso(client, ctx, redirect_uri.as_str(), redirected).await?;
+        register::sign_in_with_sso(client, ctx, redirect_uri.as_str(), redirected, device).await?;
     }
     #[cfg(target_family = "wasm")]
     register::sign_in_with_sso(
@@ -429,6 +525,7 @@ async fn sign_in_with_sso(client: &Client, ctx: &BackendContext) -> Result<()> {
         ctx,
         web::redirect_uri()?.as_str(),
         web::redirected(),
+        device,
     )
     .await?;
     Ok(())
@@ -452,6 +549,24 @@ where
     S: futures_util::Stream + 'a,
 {
     futures_util::StreamExt::boxed_local(stream)
+}
+
+/// Removes what this device has of the account, which signed out.
+async fn forget(ctx: &BackendContext) {
+    #[cfg(target_family = "wasm")]
+    let stores = ctx.storage.account_dir(&ctx.account);
+    if let Err(e) = ctx.storage.remove_account(&ctx.account) {
+        log::error!("removing account data: {e:#}");
+    }
+    // The browser deletes the databases once the client lets go of them.
+    #[cfg(target_family = "wasm")]
+    if let Err(e) = match stores {
+        Ok(dir) => web::delete_stores(&dir.join("matrix").to_string_lossy()).await,
+        Err(e) => Err(e),
+    } {
+        log::error!("removing the account's stores: {e:#}");
+    }
+    ctx.events.send(BackendEvent::LoggedOut);
 }
 
 /// When rooms that could not send try again: later each time, unless a
@@ -490,12 +605,17 @@ impl SendAgain {
     }
 }
 
-/// Resolves once the UI asks the backend to stop or goes away.
+/// Resolves once the UI asks to stop the sign-in, or goes away.
 pub(crate) async fn cancelled(ctx: &BackendContext) {
     loop {
         match ctx.commands.recv().await {
-            Ok(BackendCommand::Shutdown | BackendCommand::Logout) | Err(_) => return,
-            Ok(other) => log::debug!("ignoring {other:?} while signing in"),
+            Ok(BackendCommand::CancelSignIn) | Err(_) => return,
+            Ok(BackendCommand::Shutdown | BackendCommand::Logout) => {
+                // Nothing the UI sends after this counts.
+                ctx.commands.close();
+                return;
+            }
+            Ok(other) => caelum_core::unsupported(Protocol::Matrix, &other),
         }
     }
 }
@@ -977,8 +1097,10 @@ impl Session {
         }
     }
 
-    async fn run(mut self) -> Result<()> {
+    async fn run(mut self) -> Result<Ending> {
         let events = self.ctx.events.clone();
+        // First: the server may have ended the session while the app was closed.
+        let mut session_changes = self.client.subscribe_to_session_changes();
         let user_id = self
             .client
             .user_id()
@@ -1002,7 +1124,6 @@ impl Session {
         // What was still to be sent when the app closed.
         self.client.send_queue().set_enabled(true).await;
         let mut sync_state = self.sync.state();
-        let mut session_changes = self.client.subscribe_to_session_changes();
         let encryption = self.client.encryption();
         let mut device_trust = encryption.verification_state();
         let mut recovery_state = pin!(encryption.recovery().state_stream());
@@ -1228,12 +1349,9 @@ impl Session {
                 change = session_changes.recv() => {
                     match change {
                         Ok(matrix_sdk::SessionChange::TokensRefreshed) => self.save_session(),
-                        Ok(matrix_sdk::SessionChange::UnknownToken(_)) => {
-                            events.send(BackendEvent::LoginFailed(
-                                "The server ended this session. Sign in again.".into(),
-                            ));
+                        Ok(matrix_sdk::SessionChange::UnknownToken(rejected)) => {
                             self.shutdown().await;
-                            return Ok(());
+                            return Ok(Ending::Ended(again::end(&rejected)));
                         }
                         Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => self.save_session(),
                         Err(tokio::sync::broadcast::error::RecvError::Closed) => {}
@@ -1285,13 +1403,13 @@ impl Session {
                     match command {
                         BackendCommand::Logout => {
                             self.logout().await;
-                            return Ok(());
+                            return Ok(Ending::Stopped);
                         }
                         // A closed account can only be signed out of.
                         BackendCommand::Account(AccountCommand::DeleteAccount { password }) => {
                             if self.deactivate(&password).await {
                                 self.logout().await;
-                                return Ok(());
+                                return Ok(Ending::Stopped);
                             }
                         }
                         BackendCommand::Shutdown => break,
@@ -1311,7 +1429,7 @@ impl Session {
             }
         }
         self.shutdown().await;
-        Ok(())
+        Ok(Ending::Stopped)
     }
 
     /// Makes `request` the current verification, replacing any earlier one.
@@ -1755,20 +1873,7 @@ impl Session {
         if let Err(e) = self.client.logout().await {
             log::warn!("server logout failed, removing local data anyway: {e}");
         }
-        #[cfg(target_family = "wasm")]
-        let stores = self.ctx.storage.account_dir(&self.ctx.account);
-        if let Err(e) = self.ctx.storage.remove_account(&self.ctx.account) {
-            log::error!("removing account data: {e:#}");
-        }
-        // The browser deletes the databases once the client lets go of them.
-        #[cfg(target_family = "wasm")]
-        if let Err(e) = match stores {
-            Ok(dir) => web::delete_stores(&dir.join("matrix").to_string_lossy()).await,
-            Err(e) => Err(e),
-        } {
-            log::error!("removing the account's stores: {e:#}");
-        }
-        self.ctx.events.send(BackendEvent::LoggedOut);
+        forget(&self.ctx).await;
     }
 
     async fn shutdown(mut self) {

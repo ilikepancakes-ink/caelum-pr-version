@@ -25,6 +25,8 @@ spec features and MSCs one by one.
   needs to be verified, with recovery set up, and offers both in **Encryption
   and recovery** from the key button. Type the two digits one device shows on
   the other, and approve the sign-in in the browser.
+- Signing in again when the server ends a session: as the same device, with its
+  messages and keys, where the server kept it.
 - Simplified Sliding Sync (MSC4186) room list.
 - Timelines with scroll-back.
 - Who joined and left, and what changed about a room, among its messages.

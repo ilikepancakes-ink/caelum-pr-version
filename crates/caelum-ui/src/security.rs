@@ -21,11 +21,12 @@ use gpui::{
 use gpui_base::input::{InputEvent, InputState};
 
 use crate::PlatformHooks;
-use crate::icons::{Icon, icon};
+use crate::icons::Icon;
 use crate::state::{Account, ChatState, RecoveryTask};
 use crate::theme::{Palette, Type as _};
 use crate::widgets::{
-    ButtonKind, button, icon_label_button, target_size, text_field, text_field_with,
+    ButtonKind, button, icon_label_button, sidebar_question, target_size, text_field,
+    text_field_with,
 };
 
 pub struct SecurityPanel {
@@ -261,62 +262,26 @@ impl SecurityPanel {
             ),
         };
         let panel = this.clone();
-        Some(
-            // The sidebar is narrow: the action goes under the words rather
-            // than squeezing them beside it.
-            div()
-                .flex()
-                .items_start()
-                .gap_3()
-                .p_3()
-                .rounded(px(10.))
-                .bg(palette.brand_wash)
-                .child(
-                    icon(
-                        match ask {
-                            Ask::SetUpRecovery => Icon::KeyRound,
-                            _ => Icon::ShieldCheck,
-                        },
-                        18.,
-                        palette.brand,
-                    )
-                    .flex_none(),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .items_start()
-                        .gap_2()
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .w_full()
-                                .t_small()
-                                .text_color(palette.foreground)
-                                .child(text),
-                        )
-                        .when(!action.is_empty(), |d| {
-                            d.child(
-                                button(
-                                    "security-banner",
-                                    action,
-                                    ButtonKind::Primary,
-                                    palette,
-                                    move |_, window, cx| {
-                                        panel.update(cx, |panel, cx| {
-                                            panel.act(ask, &id, window, cx)
-                                        });
-                                    },
-                                )
-                                .h(target_size(32.))
-                                .px_3(),
-                            )
-                        }),
-                )
-                .into_any_element(),
-        )
+        let action = (!action.is_empty()).then(|| {
+            button(
+                "security-banner",
+                action,
+                ButtonKind::Primary,
+                palette,
+                move |_, window, cx| {
+                    panel.update(cx, |panel, cx| panel.act(ask, &id, window, cx));
+                },
+            )
+            .h(target_size(32.))
+            .px_3()
+            .into_any_element()
+        });
+        let mark = match ask {
+            Ask::SetUpRecovery => Icon::KeyRound,
+            _ => Icon::ShieldCheck,
+        };
+        let actions = action.into_iter().collect();
+        Some(sidebar_question(mark, text, actions, palette).into_any_element())
     }
 
     fn act(&mut self, ask: Ask, account: &AccountId, window: &mut Window, cx: &mut Context<Self>) {

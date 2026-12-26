@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use crate::theme::space;
 use crate::zoom::px;
-use caelum_core::{Conversation, ConversationId, ConversationKind, NotifyLevel, Space};
+use caelum_core::{AccountId, Conversation, ConversationId, ConversationKind, NotifyLevel, Space};
 use gpui::{
     AnyElement, Context, Focusable as _, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, Pixels, StatefulInteractiveElement as _, Styled as _, Window, div,
@@ -21,12 +21,12 @@ use gpui_base::{InputBase, v_virtual_list};
 
 use super::{AddBox, CaelumApp, MenuKind, RAIL_WIDTH, SIDEBAR_WIDTH, account_avatar};
 use crate::icons::{Icon, icon};
-use crate::motion::HoverFadeExt as _;
+use crate::motion::{HoverFade, HoverFadeExt as _};
 use crate::state::{Account, Connection, ListFilter};
 use crate::theme::{Palette, Type as _};
 use crate::widgets::{
     Anchor, Button, avatar_or_image, badge, button_inset, icon_button_in, on_long_press,
-    selectable, with_status_dot, with_tooltip,
+    selectable, sidebar_question, target_size, with_status_dot, with_tooltip,
 };
 use crate::words::words;
 
@@ -531,12 +531,14 @@ impl CaelumApp {
             );
         }
         let entity = cx.entity();
-        // One question at a time, this one first: it can be waved away.
-        let background = self.render_background_question(palette, cx);
-        let security = match background {
-            Some(_) => None,
-            None => crate::security::SecurityPanel::banner(&self.security, account, palette, cx),
-        };
+        // One question at a time. Nothing else works until the user signs in
+        // again; the other can be waved away.
+        let question = self
+            .render_session_ended(account, palette, cx)
+            .or_else(|| self.render_background_question(palette, cx))
+            .or_else(|| {
+                crate::security::SecurityPanel::banner(&self.security, account, palette, cx)
+            });
         let field_ring = palette.ring;
         let filter_focused = self
             .fields
@@ -787,8 +789,7 @@ impl CaelumApp {
         // Nothing in it takes no room.
         let any_tools = search.is_some()
             || list_filter.is_some()
-            || security.is_some()
-            || background.is_some()
+            || question.is_some()
             || self.confirm_sign_out;
         let tools = div()
             .flex()
@@ -799,8 +800,7 @@ impl CaelumApp {
             .when(any_tools, |d| d.pt_2())
             .children(search)
             .children(list_filter)
-            .children(security)
-            .children(background)
+            .children(question)
             .when(self.confirm_sign_out, |d| {
                 d.child(self.render_sign_out_confirm(&user_id, palette, cx))
             });
@@ -847,54 +847,51 @@ impl CaelumApp {
             .px_3()
         };
         use crate::widgets::ButtonKind;
-        Some(
-            div()
-                .flex()
-                .items_start()
-                .gap_3()
-                .p_3()
-                .rounded(px(10.))
-                .bg(palette.brand_wash)
-                .child(icon(Icon::Bell, 18., palette.brand).flex_none())
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .items_start()
-                        .gap_2()
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .w_full()
-                                .t_small()
-                                .text_color(palette.foreground)
-                                .child(format!(
-                                    "Stay connected when you close {}? Otherwise you miss new \
-                                     messages until you open it again.",
-                                    crate::app_name()
-                                )),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_wrap()
-                                .gap_2()
-                                .child(answer(
-                                    "background-stay",
-                                    "Stay connected",
-                                    ButtonKind::Primary,
-                                    true,
-                                ))
-                                .child(answer(
-                                    "background-not",
-                                    "Not now",
-                                    ButtonKind::Outline,
-                                    false,
-                                )),
-                        ),
-                )
-                .into_any_element(),
+        let text = format!(
+            "Stay connected when you close {}? Otherwise you miss new messages until you open it \
+             again.",
+            crate::app_name()
+        );
+        let stay = answer(
+            "background-stay",
+            "Stay connected",
+            ButtonKind::Primary,
+            true,
+        );
+        let not = answer("background-not", "Not now", ButtonKind::Outline, false);
+        let answers = vec![stay.into_any_element(), not.into_any_element()];
+        Some(sidebar_question(Icon::Bell, text, answers, palette).into_any_element())
+    }
+
+    /// Asks to sign in again once the server ended the account's session.
+    fn render_session_ended(
+        &self,
+        account: &Account,
+        palette: &Palette,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        account.ended?;
+        let text = "Your server signed this device out. Sign in again to go on.";
+        let action = self.sign_in_again_button("ended-sign-in", account.id.clone(), palette, cx);
+        let actions = vec![action.h(target_size(32.)).px_3().into_any_element()];
+        Some(sidebar_question(Icon::UserRound, text, actions, palette).into_any_element())
+    }
+
+    pub(super) fn sign_in_again_button(
+        &self,
+        id: &'static str,
+        account: AccountId,
+        palette: &Palette,
+        cx: &Context<Self>,
+    ) -> HoverFade<gpui_base::Button> {
+        crate::widgets::button(
+            id,
+            "Sign in again",
+            crate::widgets::ButtonKind::Primary,
+            palette,
+            cx.listener(move |this, _, window, cx| {
+                this.start_signing_in_again(&account, window, cx)
+            }),
         )
     }
 

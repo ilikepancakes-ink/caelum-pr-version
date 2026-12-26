@@ -45,9 +45,9 @@ impl Session {
                 // Run for a push: what is not urgent may wait.
                 self.client.set_inactive(true);
             }
-            command @ BackendCommand::SignInDigits(_) => {
-                caelum_core::unsupported(Protocol::Xmpp, &command)
-            }
+            command @ (BackendCommand::SignInDigits(_)
+            | BackendCommand::SignInAgain(_)
+            | BackendCommand::CancelSignIn) => caelum_core::unsupported(Protocol::Xmpp, &command),
             BackendCommand::Logout | BackendCommand::Shutdown => unreachable!(),
         }
         Ok(())

@@ -18,8 +18,8 @@ use caelum_core::{
     EncryptionStatus, IdentityChange, ImagePack, KeyTrust, LinkedAddress, LoginRequest,
     MediaCommand, Member, Message, MessageCommand, MessageKind, MessageState, Notification,
     NotifyLevel, OwnPresence, PackChange, Protocol, PushEndpoint, ResetAuth, RoomCommand, Runtime,
-    SignInCode, SignInQr, Space, SpaceChild, StartMode, Storage, ThreadCommand, Timeline,
-    Timelines, VerificationPeer, VerificationStage, account_channels,
+    SessionEnd, SignInCode, SignInQr, Space, SpaceChild, StartMode, Storage, ThreadCommand,
+    Timeline, Timelines, VerificationPeer, VerificationStage, account_channels,
 };
 use gpui::{Context, EventEmitter, Task};
 
@@ -131,6 +131,13 @@ pub struct Account {
     pub status: String,
     /// `true` from login start until the first `LoggedIn`.
     pub signing_in: bool,
+    /// The server ended the session: what is left of it.
+    pub ended: Option<SessionEnd>,
+    /// The user is signing in again as the device the account has here.
+    signing_in_again: bool,
+    /// The account whose place this one takes once it is signed in, as the
+    /// server removed that one's device.
+    replaces: Option<AccountId>,
     /// How this device can sign in another one with a QR code (Matrix).
     pub grant_ways: caelum_core::GrantWays,
     pub conversations: ConversationList,
@@ -242,6 +249,11 @@ impl Account {
 
     pub fn send(&self, command: impl Into<BackendCommand>) {
         self.handle.send(command);
+    }
+
+    /// Whether the sign-in form waits for this account.
+    pub fn is_signing_in(&self) -> bool {
+        self.signing_in || self.signing_in_again
     }
 
     /// Whether the user is in the room of a preview: they may have joined
@@ -861,6 +873,55 @@ impl ChatState {
         cx.notify();
     }
 
+    /// Signs in to an account whose session the server ended: as the same
+    /// device if it kept that, and else as a new one, which takes the
+    /// account's place once it is signed in.
+    pub fn sign_in_again(
+        &mut self,
+        id: &AccountId,
+        mut request: LoginRequest,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(account) = self.account_mut(id) else {
+            return;
+        };
+        match account.ended {
+            Some(SessionEnd::DeviceKept) => {
+                account.signing_in_again = true;
+                account.send(BackendCommand::SignInAgain(request));
+            }
+            Some(SessionEnd::DeviceRemoved) => {
+                let accounts = self.storage.load_accounts();
+                if let Some(stored) = accounts.into_iter().find(|a| &a.id == id) {
+                    request.server = stored.server;
+                }
+                self.sign_in(request, cx);
+                if let Some(new) = self.accounts.last_mut() {
+                    new.replaces = Some(id.clone());
+                }
+            }
+            None => {}
+        }
+        cx.notify();
+    }
+
+    /// Puts `new` in the place of `old`, if both are of the same user.
+    fn replace_account(&mut self, old: &AccountId, new: &AccountId) {
+        let user = |id| self.account(id).map(|a| a.user_id.as_str());
+        if user(old) != user(new) {
+            return;
+        }
+        self.drafts.move_account(old, new);
+        if let Some(color) = self.display.account_colors.remove(old) {
+            self.display.account_colors.insert(new.clone(), color);
+            self.save_display();
+        }
+        // Its backend removes what it had here.
+        if let Some(old) = self.account(old) {
+            old.send(BackendCommand::Logout);
+        }
+    }
+
     /// Passes on the digits that the device which scanned the sign-in code
     /// shows.
     pub fn sign_in_digits(&mut self, digits: u8) {
@@ -883,6 +944,10 @@ impl ChatState {
             }
             self.remove_account(&id, cx);
         }
+        for account in self.accounts.iter_mut().filter(|a| a.signing_in_again) {
+            account.signing_in_again = false;
+            account.send(BackendCommand::CancelSignIn);
+        }
         cx.notify();
     }
 
@@ -903,6 +968,9 @@ impl ChatState {
             connection: Connection::Connecting,
             status: String::new(),
             signing_in,
+            ended: None,
+            signing_in_again: false,
+            replaces: None,
             conversations: ConversationList::default(),
             timelines: Timelines::default(),
             encryption: None,
@@ -3155,6 +3223,9 @@ impl ChatState {
             connection: Connection::Connecting,
             status: String::new(),
             signing_in: false,
+            ended: None,
+            signing_in_again: false,
+            replaces: None,
             conversations: ConversationList::default(),
             timelines: Timelines::default(),
             encryption: None,

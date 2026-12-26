@@ -85,7 +85,7 @@ for the event types and endpoints below.
 | Room changes in the timeline (state events) | ✅ | 0.1.0 | Who joined, left, was invited, removed or banned, new names and pictures of members, and changes to the room's name, topic, picture, encryption, permissions and the like show as small lines among the messages. Several in a row on one day fold into one line that sums them up, and opens when pressed. They do not count as unread. |
 | Fully read marker (`m.fully_read`) | 📅 | | Neither set nor read. |
 | Server notices (`m.server_notice`) | 📅 | | Shown as an unsupported message with its text. |
-| Soft logout | 📅 | | A token the server no longer takes ends the session. |
+| Soft logout | ✅ | 0.1.0 | When the server wants the user to sign in again, Anemo asks for the password, or the server's page, and goes on as the same device, with its keys and messages. What the server refused meanwhile is then sent. Where the server removed the device, signing in makes a new one, which takes the account's place with its drafts. |
 | Looking up a user's sessions as an administrator (`/admin/whois`) | 📅 | | |
 | Password reset by email, and signing in with an email address or phone number | 📅 | | |
 | Signing out everywhere at once (`/logout/all`) | 📅 | | |

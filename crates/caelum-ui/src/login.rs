@@ -8,7 +8,7 @@ use std::sync::Arc;
 use crate::about::AboutPanel;
 use crate::layout::reach;
 use crate::zoom::px;
-use caelum_core::{LoginRequest, Protocol, SignInCode, SignInQr};
+use caelum_core::{AccountId, LoginRequest, Protocol, SessionEnd, SignInCode, SignInQr};
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, FontWeight, Image, ImageFormat,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
@@ -71,6 +71,29 @@ enum Way {
     Qr,
 }
 
+/// An account here whose session the server ended.
+struct Again {
+    account: AccountId,
+    user_id: String,
+    end: SessionEnd,
+}
+
+impl Again {
+    fn text(&self) -> &'static str {
+        match self.end {
+            SessionEnd::DeviceKept => {
+                "Your server asks you to sign in again. Your messages and their keys are still \
+                 on this device."
+            }
+            SessionEnd::DeviceRemoved => {
+                "Your server removed this device, so signing in makes it a new one. To read \
+                 earlier encrypted messages, it needs your recovery key or another device of \
+                 yours. Messages that were still waiting to be sent are lost."
+            }
+        }
+    }
+}
+
 pub struct LoginView {
     chat: Entity<ChatState>,
     about: Entity<AboutPanel>,
@@ -82,6 +105,8 @@ pub struct LoginView {
     token: Entity<InputState>,
     /// The form creates a Matrix account rather than signing in.
     register: bool,
+    /// The form signs in to this account again.
+    again: Option<Again>,
     pub pending: bool,
     /// Signing in with a QR code, scanned here or shown.
     qr_login: bool,
@@ -224,6 +249,7 @@ impl LoginView {
             password,
             token,
             register: false,
+            again: None,
             pending: false,
             qr_login: false,
             qr_step: None,
@@ -250,6 +276,7 @@ impl LoginView {
             input.update(cx, |s, cx| s.set_value("", window, cx));
         }
         self.register = false;
+        self.again = None;
         self.error = None;
         self.pending = false;
         self.qr_login = false;
@@ -261,6 +288,21 @@ impl LoginView {
         self.password
             .update(cx, |input, cx| input.set_masked(true, window, cx));
         cx.notify();
+    }
+
+    /// Clears the form for signing in again to an account whose session the
+    /// server ended.
+    pub fn ask_again(&mut self, account: &AccountId, window: &mut Window, cx: &mut Context<Self>) {
+        self.reset(window, cx);
+        self.can_cancel = true;
+        self.again = self.chat.read(cx).account(account).and_then(|a| {
+            Some(Again {
+                account: a.id.clone(),
+                user_id: a.user_id.clone(),
+                end: a.ended?,
+            })
+        });
+        self.password.update(cx, |s, cx| s.focus(window, cx));
     }
 
     /// Stops a sign-in in progress and returns to the form.
@@ -339,8 +381,15 @@ impl LoginView {
         if self.pending {
             return;
         }
-        let user = self.user.read(cx).value().trim().to_string();
-        let server = self.server.read(cx).value().trim().to_string();
+        let user = match &self.again {
+            Some(again) => again.user_id.clone(),
+            None => self.user.read(cx).value().trim().to_string(),
+        };
+        // Its own server is known.
+        let server = match &self.again {
+            Some(_) => String::new(),
+            None => self.server.read(cx).value().trim().to_string(),
+        };
         let password = self.password.read(cx).value().to_string();
         // Away from the form, the server's page asks who the user is.
         let browser = way != Way::Password;
@@ -351,11 +400,12 @@ impl LoginView {
             return;
         }
         if !browser && (user.is_empty() || password.is_empty()) {
-            self.error = Some(if self.register {
-                "Choose a user name and a password.".into()
-            } else {
-                "Enter your user name and password.".into()
-            });
+            let error = match (self.register, &self.again) {
+                (true, _) => "Choose a user name and a password.",
+                (false, None) => "Enter your user name and password.",
+                (false, Some(_)) => "Enter your password.",
+            };
+            self.error = Some(error.into());
             cx.notify();
             return;
         }
@@ -388,7 +438,10 @@ impl LoginView {
         self.pending = true;
         self.qr_login = way == Way::Qr;
         self.error = None;
-        self.chat.update(cx, |chat, cx| chat.sign_in(request, cx));
+        self.chat.update(cx, |chat, cx| match &self.again {
+            Some(again) => chat.sign_in_again(&again.account, request, cx),
+            None => chat.sign_in(request, cx),
+        });
         cx.notify();
     }
 }
@@ -402,7 +455,7 @@ impl Render for LoginView {
                 .read(cx)
                 .accounts
                 .iter()
-                .find(|a| a.signing_in)
+                .find(|a| a.is_signing_in())
                 .map(|a| a.status.clone())
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| "Connecting to the other device…".into());
@@ -517,7 +570,8 @@ impl Render for LoginView {
         let bare_name = protocol.capabilities().bare_user_names
             && !user_text.is_empty()
             && !user_text.contains(':');
-        let show_server = bare_name || self.show_server || !server_text.is_empty();
+        let again = self.again.is_some();
+        let show_server = !again && (bare_name || self.show_server || !server_text.is_empty());
         let (server_label, server_hint) = match protocol {
             Protocol::Matrix => (
                 "Homeserver",
@@ -622,6 +676,7 @@ impl Render for LoginView {
                                     .child(img(self.logo.clone()).size(px(48.)).mb_3())
                                     .child(div().t_heading().text_color(palette.foreground).child(
                                         match (register, protocol) {
+                                            _ if again => "Sign in again".to_owned(),
                                             (true, Protocol::Matrix) => {
                                                 "Create a Matrix account".to_owned()
                                             }
@@ -634,6 +689,7 @@ impl Render for LoginView {
                                     .child(
                                         div().t_small().text_color(palette.muted_foreground).child(
                                             match (register, protocol) {
+                                                _ if let Some(again) = &self.again => again.text(),
                                                 (true, Protocol::Matrix) => {
                                                     "Choose a user name and a password on a \
                                                      homeserver that lets people sign up."
@@ -650,14 +706,22 @@ impl Render for LoginView {
                                         ),
                                     ),
                             )
-                            .child(text_field(
-                                "login-user",
-                                user_label,
-                                &self.user,
-                                &palette,
-                                window,
-                                cx,
-                            ))
+                            .child(match &self.again {
+                                Some(again) => selectable("login-again", again.user_id.clone())
+                                    .t_small()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(palette.foreground)
+                                    .into_any_element(),
+                                None => text_field(
+                                    "login-user",
+                                    user_label,
+                                    &self.user,
+                                    &palette,
+                                    window,
+                                    cx,
+                                )
+                                .into_any_element(),
+                            })
                             .when(show_server, |d| {
                                 d.child(
                                     div()
@@ -705,7 +769,7 @@ impl Render for LoginView {
                                     ))
                                 },
                             )
-                            .when(!show_server, |d| {
+                            .when(!show_server && !again, |d| {
                                 d.child(
                                     link(
                                         "login-show-server",
@@ -830,7 +894,7 @@ impl Render for LoginView {
                                             .disabled(self.pending),
                                         )
                                     })
-                                    .when(!register, |d| {
+                                    .when(!register && !again, |d| {
                                         d.child(
                                             icon_label_button(
                                                 "login-show-qr",
@@ -849,40 +913,47 @@ impl Render for LoginView {
                                             .disabled(self.pending),
                                         )
                                     })
-                                    .when(self.chat.read(cx).can_scan_qr() && !register, |d| {
-                                        d.child(
-                                            icon_label_button(
-                                                "login-qr",
-                                                Icon::QrCode,
-                                                "Scan a QR code",
-                                                ButtonKind::Outline,
-                                                &palette,
-                                                cx.listener(|this, _, _, cx| this.scan_login(cx)),
+                                    .when(
+                                        self.chat.read(cx).can_scan_qr() && !register && !again,
+                                        |d| {
+                                            d.child(
+                                                icon_label_button(
+                                                    "login-qr",
+                                                    Icon::QrCode,
+                                                    "Scan a QR code",
+                                                    ButtonKind::Outline,
+                                                    &palette,
+                                                    cx.listener(|this, _, _, cx| {
+                                                        this.scan_login(cx)
+                                                    }),
+                                                )
+                                                .h(target_size(40.))
+                                                .disabled(self.pending),
                                             )
-                                            .h(target_size(40.))
-                                            .disabled(self.pending),
-                                        )
-                                    })
+                                        },
+                                    )
                             })
-                            .child(
-                                link(
-                                    "login-register",
-                                    if register {
-                                        "I already have an account"
-                                    } else {
-                                        "Create an account"
-                                    },
+                            .when(!again, |d| {
+                                d.child(
+                                    link(
+                                        "login-register",
+                                        if register {
+                                            "I already have an account"
+                                        } else {
+                                            "Create an account"
+                                        },
+                                    )
+                                    // As far from the card's edge as its top.
+                                    .mb(px(-8.) - reach(LINK))
+                                    .on_click(cx.listener(
+                                        |this, _, _, cx| {
+                                            this.register = !this.register;
+                                            this.error = None;
+                                            cx.notify();
+                                        },
+                                    )),
                                 )
-                                // As far from the card's edge as its top.
-                                .mb(px(-8.) - reach(LINK))
-                                .on_click(cx.listener(
-                                    |this, _, _, cx| {
-                                        this.register = !this.register;
-                                        this.error = None;
-                                        cx.notify();
-                                    },
-                                )),
-                            ),
+                            }),
                     )
                     .child(
                         link("login-about", &format!("About {}", app_name()))

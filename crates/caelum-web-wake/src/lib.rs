@@ -192,6 +192,11 @@ async fn run(
                 log::warn!("in the service worker: {e}");
                 break;
             }
+            // Until the user signs in again, in the app.
+            Ok((_, BackendEvent::SessionEnded(_))) => {
+                log::warn!("in the service worker: the server ended the session");
+                break;
+            }
             Ok((_, BackendEvent::Error(e))) => log::warn!("in the service worker: {e}"),
             Ok(_) => {}
             Err(_) => break,

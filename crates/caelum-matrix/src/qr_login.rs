@@ -25,7 +25,7 @@ use matrix_sdk::{
 };
 use tokio::sync::mpsc;
 
-use crate::{DEVICE_NAME, build_client, code_login};
+use crate::{Cancelled, DEVICE_NAME, build_client, code_login};
 
 /// Offers to sign in another device with a QR code where the account's
 /// servers can: the account uses OAuth 2.0, its authorization server
@@ -168,7 +168,7 @@ pub async fn sign_in_showing(client: &Client, ctx: &BackendContext) -> Result<()
             }
             command = ctx.commands.recv() => match command {
                 Ok(BackendCommand::Shutdown | BackendCommand::Logout) | Err(_) => {
-                    bail!("Sign-in cancelled.")
+                    bail!(Cancelled)
                 }
                 Ok(BackendCommand::SignInDigits(code)) => {
                     if let Some(sender) = digits.take() {

@@ -25,7 +25,7 @@ use caelum_core::{
     IdentityChange, IdentityTrust, ImagePack, LoginRequest, MediaCommand, MediaEvent, Message,
     MessageCommand, MessageKind, MessageState, Notification, NotifyAbout, NotifyDefaults,
     NotifyLevel, PackChange, Protocol, PushEndpoint, Reaction, RecoveryStatus, ResetAuth,
-    RoomCommand, RoomEvent, StartMode, ThreadCommand, TimelineEvent, VerificationPeer,
+    RoomCommand, RoomEvent, SessionEnd, StartMode, ThreadCommand, TimelineEvent, VerificationPeer,
     VerificationStage,
 };
 use common::{STEP, login, read_qr};
@@ -4316,6 +4316,136 @@ async fn what_the_server_missed_is_sent_once_it_is_back() {
     away.store(false, std::sync::atomic::Ordering::Relaxed);
     state(MessageState::Sent).await;
     anemo.stop().await;
+}
+
+/// A server may only ask to sign in again, which goes on as the same device,
+/// or sign the device out, which leaves only to sign out here.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs CAELUM_TEST_HOMESERVER"]
+async fn signing_in_again_keeps_the_device_and_its_keys() {
+    use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
+    let hs = homeserver();
+    let alice = unique("alice");
+    let bob = unique("bob");
+    register(&hs, &alice).await;
+    register(&hs, &bob).await;
+    let friend = OtherDevice::sign_in(&hs, &bob).await;
+    // 1 while the server wants another sign-in, 2 once it removed the device.
+    let ended = std::sync::Arc::new(AtomicU8::new(0));
+    let now = ended.clone();
+    let front = in_front_of(&hs, move |_, path| {
+        let soft = r#"{"errcode":"M_UNKNOWN_TOKEN","error":"Expired","soft_logout":true}"#;
+        let hard = r#"{"errcode":"M_UNKNOWN_TOKEN","error":"Signed out","soft_logout":false}"#;
+        match now.load(Relaxed) {
+            1 if !path.contains("/login") => Some((401, soft)),
+            2 => Some((401, hard)),
+            _ => None,
+        }
+    })
+    .await;
+    let anemo = Anemo::sign_in(&front, &alice);
+    let bob_id = friend.client.user_id().unwrap().to_string();
+    anemo.handle.send(AccountCommand::AddContact(bob_id));
+    let room = anemo
+        .expect("the chat", |e| match e {
+            BackendEvent::Room(RoomEvent::ConversationReady(id)) => Some(id.clone()),
+            _ => None,
+        })
+        .await;
+    let room_id = matrix_sdk::ruma::OwnedRoomId::try_from(room.0.as_str()).unwrap();
+    friend.client.join_room_by_id(&room_id).await.unwrap();
+    let open = || {
+        anemo
+            .handle
+            .send(ConversationCommand::OpenConversation(room.clone()))
+    };
+    let say = |body: &str| {
+        anemo.handle.send(MessageCommand::SendText {
+            conversation: room.clone(),
+            body: body.into(),
+            reply_to: None,
+            mentions: Vec::new(),
+            thread: None,
+        })
+    };
+    let session_ends = async |end: SessionEnd| {
+        anemo
+            .expect("the session's end", |e| match e {
+                BackendEvent::SessionEnded(how) => Some(*how),
+                _ => None,
+            })
+            .await
+            == end
+    };
+    open();
+    say("before");
+    let before = sent(&anemo, &room, "before").await;
+    assert!(read_by_client(&friend.client, &room, &before).await);
+    let alice_id = matrix_sdk::ruma::OwnedUserId::try_from(format!(
+        "@{alice}:{}",
+        friend.client.user_id().unwrap().server_name()
+    ))
+    .unwrap();
+    let devices = async || {
+        let encryption = friend.client.encryption();
+        encryption.request_user_identity(&alice_id).await.unwrap();
+        let devices = encryption.get_user_devices(&alice_id).await.unwrap();
+        let mut keys: Vec<_> = devices
+            .devices()
+            .map(|d| (d.device_id().to_owned(), d.curve25519_key()))
+            .collect();
+        keys.sort_by(|a, b| a.0.cmp(&b.0));
+        keys
+    };
+    let device = devices().await;
+    assert_eq!(device.len(), 1);
+
+    ended.store(1, Relaxed);
+    say("meanwhile");
+    assert!(session_ends(SessionEnd::DeviceKept).await);
+    let again = |password: &str| {
+        let request = LoginRequest {
+            password: password.into(),
+            ..login(&front, &alice)
+        };
+        anemo.handle.send(BackendCommand::SignInAgain(request));
+    };
+    again("not the password");
+    anemo
+        .expect("a wrong password refused", |e| match e {
+            BackendEvent::LoginFailed(_) => Some(()),
+            _ => None,
+        })
+        .await;
+    ended.store(0, Relaxed);
+    again(PASSWORD);
+    anemo
+        .expect("signed in again", |e| match e {
+            BackendEvent::LoggedIn { user_id } => (*user_id == alice_id).then_some(()),
+            _ => None,
+        })
+        .await;
+    open();
+    // What the server refused goes out, from the same device.
+    let meanwhile = sent(&anemo, &room, "meanwhile").await;
+    assert!(read_by_client(&friend.client, &room, &meanwhile).await);
+    expect_timeline(&anemo, "the earlier message", &room, |messages| {
+        messages.iter().find(|m| m.body == "before").map(|_| ())
+    })
+    .await;
+    assert_eq!(devices().await, device);
+
+    ended.store(2, Relaxed);
+    say("never");
+    assert!(session_ends(SessionEnd::DeviceRemoved).await);
+    anemo.handle.send(BackendCommand::Logout);
+    anemo
+        .expect("signed out", |e| {
+            matches!(e, BackendEvent::LoggedOut).then_some(())
+        })
+        .await;
+    let storage = caelum_core::Storage::new(anemo.dir.path(), false).unwrap();
+    assert!(storage.load_accounts().is_empty());
 }
 
 /// Whether a plain client can read an encrypted message, once its key had

@@ -9,8 +9,8 @@ use std::time::Duration;
 use super::info::Info;
 use super::open::{Panel, SideTab};
 use caelum_core::{
-    ContactStatus, Conversation, ConversationDetails, ConversationKind, DeviceTrust, IdentityTrust,
-    Protocol, Voice,
+    AccountId, ContactStatus, Conversation, ConversationDetails, ConversationKind, DeviceTrust,
+    IdentityTrust, Protocol, Voice,
 };
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -400,6 +400,7 @@ impl CaelumApp {
             .encryption
             .is_some_and(|e| e.device == DeviceTrust::Verified);
         let typing = chat.active_timeline().and_then(|t| typing_line(&t.typing));
+        let ended = account.ended.map(|_| account.id.clone());
         let room = details
             .and_then(|d| d.room.as_ref())
             .filter(|_| !in_thread && !pending);
@@ -413,12 +414,15 @@ impl CaelumApp {
             .h_full()
             .bg(palette.background)
             // Files dragged here from the desktop are attached when dropped.
-            .when(!pending && voice == Voice::Granted, |d| {
-                d.drag_over::<gpui::ExternalPaths>(move |style, _, _, _| style.bg(drop_wash))
-                    .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| {
-                        this.attach_paths(paths.paths(), cx)
-                    }))
-            })
+            .when(
+                !pending && voice == Voice::Granted && ended.is_none(),
+                |d| {
+                    d.drag_over::<gpui::ExternalPaths>(move |style, _, _, _| style.bg(drop_wash))
+                        .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| {
+                            this.attach_paths(paths.paths(), cx)
+                        }))
+                },
+            )
             .child(self.render_header(conversation, details, palette, narrow, window, cx))
             .children(self.render_call_stage(cx))
             .children(self.render_ongoing_call(palette, cx))
@@ -430,10 +434,34 @@ impl CaelumApp {
             .child(self.panes.timeline())
             .children(typing.map(|typing| self.render_typing(typing, palette, cx)))
             .when(!pending, |d| match voice {
+                _ if let Some(account) = ended => {
+                    d.child(self.render_signed_out(account, palette, cx))
+                }
                 Voice::Granted => d.child(self.render_composer(palette, window, cx)),
                 _ => d.child(self.render_voiceless(voice, palette, cx)),
             })
             .into_any_element()
+    }
+
+    /// In place of the composer once the server ended the session.
+    fn render_signed_out(
+        &self,
+        account: AccountId,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let action = self.sign_in_again_button("write-sign-in", account, palette, cx);
+        notice(
+            Tone::Action,
+            Icon::UserRound,
+            "Your server signed this device out.",
+            vec![action.into_any_element()],
+            palette,
+        )
+        // At the pane's foot, its line is on the messages' side.
+        .border_b_0()
+        .border_t_1()
+        .into_any_element()
     }
 
     /// In place of the composer where the user may only read, how to ask for

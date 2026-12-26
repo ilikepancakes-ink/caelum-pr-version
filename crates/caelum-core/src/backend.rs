@@ -98,6 +98,7 @@ fn variant_name(value: &dyn std::fmt::Debug) -> String {
 }
 
 /// Everything a backend task receives when it starts.
+#[derive(Clone)]
 pub struct BackendContext {
     pub account: AccountId,
     pub mode: StartMode,

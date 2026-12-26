@@ -71,6 +71,23 @@ impl Drafts {
         }
     }
 
+    /// Hands the drafts of an account to the one that takes its place.
+    pub fn move_account(&mut self, from: &AccountId, to: &AccountId) {
+        let (moved, kept): (HashMap<_, _>, _) = std::mem::take(&mut self.drafts)
+            .into_iter()
+            .partition(|((account, _, _), _)| account == from);
+        self.drafts = kept;
+        let any = !moved.is_empty();
+        self.drafts.extend(
+            moved.into_iter().map(|((_, conversation, thread), text)| {
+                ((to.clone(), conversation, thread), text)
+            }),
+        );
+        if any {
+            self.save();
+        }
+    }
+
     /// Forgets the drafts of an account that signed out.
     pub fn remove_account(&mut self, account: &AccountId) {
         let before = self.drafts.len();

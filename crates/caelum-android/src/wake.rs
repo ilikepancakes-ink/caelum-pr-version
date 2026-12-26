@@ -464,6 +464,10 @@ fn run(
                                 due.insert(account, Instant::now() + wait);
                             }
                         }
+                        // Until the user signs in again, in the app.
+                        Ok((_, BackendEvent::SessionEnded(_))) => {
+                            log::warn!("in the background: the server ended the session");
+                        }
                         Ok((account, BackendEvent::LoggedIn { .. })) => {
                             waits.remove(&account);
                         }
