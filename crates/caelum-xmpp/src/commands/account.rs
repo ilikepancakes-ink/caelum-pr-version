@@ -41,6 +41,8 @@ impl Session {
             | AccountCommand::SetPrivateReceipts(_)
             | AccountCommand::SetLoadsHistory(_)
             | AccountCommand::SetVerifiedOnly(_)
+            | AccountCommand::RefuseInvites { .. }
+            | AccountCommand::SetMediaPreviews(_)
             | AccountCommand::SetNotifyDefault { .. }
             | AccountCommand::SetKeyword { .. }
             | AccountCommand::SetAlert { .. }

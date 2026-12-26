@@ -6,7 +6,7 @@
 use anyhow::Result;
 use caelum_core::{AccountCommand, Protocol};
 
-use crate::{Session, notify};
+use crate::{Session, notify, strangers};
 
 impl Session {
     pub(super) async fn account_command(&mut self, command: AccountCommand) -> Result<()> {
@@ -38,6 +38,12 @@ impl Session {
             AccountCommand::SetPrivateReceipts(private) => self.set_private_receipts(private)?,
             AccountCommand::SetLoadsHistory(on) => self.set_loads_history(on)?,
             AccountCommand::SetVerifiedOnly(on) => self.set_verified_only(on)?,
+            AccountCommand::RefuseInvites { from, refuse } => {
+                strangers::refuse_invites(&self.client, from.as_deref(), refuse).await?
+            }
+            AccountCommand::SetMediaPreviews(chosen) => {
+                strangers::set_previews(&self.client, chosen).await?
+            }
             AccountCommand::SetNotifyDefault { direct, level } => {
                 notify::set_default(&self.notify_settings, direct, level).await?;
                 self.send_notify_defaults().await;

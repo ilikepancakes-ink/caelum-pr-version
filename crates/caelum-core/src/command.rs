@@ -715,6 +715,15 @@ pub enum AccountCommand {
     /// [`Capabilities::device_exclusion`](crate::Capabilities::device_exclusion));
     /// answered by `VerifiedOnly`.
     SetVerifiedOnly(bool),
+    /// Refuse the invitations of a person or a server (`from`), or of
+    /// everyone, or take them again; answered by `InviteRules`.
+    RefuseInvites {
+        from: Option<String>,
+        refuse: bool,
+    },
+    /// Choose which pictures show before the user asks for them; answered by
+    /// `MediaPreviews`.
+    SetMediaPreviews(MediaPreviews),
     /// Set what notifies the user in conversations without a level of
     /// their own: those of two people if `direct`, else larger rooms. The
     /// level is every message or mentions only; answered by

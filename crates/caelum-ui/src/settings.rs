@@ -13,8 +13,9 @@ use crate::layout::{Edge as _, chip_row, form_row, row_gap};
 use crate::theme::space;
 use crate::zoom::px;
 use caelum_core::{
-    AccountCommand, AccountId, Alert, BackendCommand, Device, DeviceTrust, LinkedAddress,
-    NotifyAbout, NotifyDefaults, NotifyLevel, OwnPresence, Presence, Protocol, ResetAuth,
+    AccountCommand, AccountId, Alert, BackendCommand, Device, DeviceTrust, InviteRules,
+    LinkedAddress, MediaPreviews, NotifyAbout, NotifyDefaults, NotifyLevel, OwnPresence, Presence,
+    Protocol, ResetAuth, ShowPictures,
 };
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, EventEmitter, FontWeight, IntoElement,
@@ -125,6 +126,8 @@ pub struct SettingsPanel {
     key_problem: Option<&'static str>,
     /// A word to be notified of.
     keyword: Entity<InputState>,
+    /// A person or a server to take no invitations from.
+    refused: Entity<InputState>,
     /// An email address or phone number to link to the account, the code
     /// sent to it, and the password that confirms it.
     address: Entity<InputState>,
@@ -156,11 +159,12 @@ impl SettingsPanel {
         let key_passphrase = cx.new(|cx| InputState::new(window, cx).masked(true));
         let key_repeat = cx.new(|cx| InputState::new(window, cx).masked(true));
         let keyword = cx.new(|cx| InputState::new(window, cx).placeholder("A word or a name"));
+        let refused = cx.new(|cx| InputState::new(window, cx).placeholder("@someone:example.org"));
         let address =
             cx.new(|cx| InputState::new(window, cx).placeholder("you@example.org or +44 …"));
         let address_code = cx.new(|cx| InputState::new(window, cx));
         let address_password = cx.new(|cx| InputState::new(window, cx).masked(true));
-        for input in [&address, &address_code] {
+        for input in [&address, &address_code, &refused] {
             hooks.bind_input(input, crate::ime::Field::Address, window, cx);
         }
         for input in [&name, &status, &device_name, &keyword] {
@@ -227,6 +231,15 @@ impl SettingsPanel {
                 |this, _, event: &InputEvent, window, cx| {
                     if let InputEvent::PressEnter { .. } = event {
                         this.add_keyword(window, cx);
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &refused,
+                window,
+                |this, _, event: &InputEvent, window, cx| {
+                    if let InputEvent::PressEnter { .. } = event {
+                        this.refuse_invites(window, cx);
                     }
                 },
             ),
@@ -309,6 +322,7 @@ impl SettingsPanel {
             key_repeat,
             key_problem: None,
             keyword,
+            refused,
             address,
             address_code,
             address_password,
@@ -354,6 +368,7 @@ impl SettingsPanel {
             &self.repeat_password,
             &self.delete_password,
             &self.keyword,
+            &self.refused,
             &self.address,
             &self.address_code,
             &self.address_password,
@@ -445,6 +460,21 @@ impl SettingsPanel {
             .update(cx, |input, cx| input.set_value("", window, cx));
     }
 
+    /// Takes no invitations from the person or the server typed.
+    fn refuse_invites(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let from = self.refused.read(cx).value().trim().to_owned();
+        if from.is_empty() {
+            return;
+        }
+        let command = AccountCommand::RefuseInvites {
+            from: Some(from),
+            refuse: true,
+        };
+        self.send(command, cx);
+        self.refused
+            .update(cx, |input, cx| input.set_value("", window, cx));
+    }
+
     /// Has the server send a message to the address typed.
     fn add_address(&mut self, cx: &mut Context<Self>) {
         let typed = self.address.read(cx).value().to_string();
@@ -487,6 +517,14 @@ impl SettingsPanel {
         self.address
             .update(cx, |input, cx| input.set_value(address, window, cx));
         self.add_address(cx);
+    }
+
+    #[cfg(test)]
+    pub fn try_refused(&mut self, from: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let from = from.to_owned();
+        self.refused
+            .update(cx, |input, cx| input.set_value(from, window, cx));
+        self.refuse_invites(window, cx);
     }
 
     #[cfg(test)]
@@ -2392,6 +2430,175 @@ impl SettingsPanel {
         list
     }
 
+    /// Whose invitations the user takes.
+    fn render_invitations(
+        &self,
+        rules: &InviteRules,
+        palette: &Palette,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> gpui::Div {
+        let mut section = div().flex().flex_col().gap_3();
+        if let Some(refuses) = rules.refuse_all {
+            let mut list = crate::widgets::radio_list();
+            for (value, label, meaning) in [
+                (
+                    false,
+                    "People can invite you",
+                    "Except the ones you block below",
+                ),
+                (
+                    true,
+                    "Nobody can invite you",
+                    "Your server turns all invitations down",
+                ),
+            ] {
+                let on = refuses == value;
+                let id = gpui::ElementId::Name(format!("refuse-all-{value}").into());
+                list = list.child(
+                    crate::widgets::radio_row(id, label, meaning, on, palette).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            if !on {
+                                let command = AccountCommand::RefuseInvites {
+                                    from: None,
+                                    refuse: value,
+                                };
+                                this.send(command, cx);
+                            }
+                        }),
+                    ),
+                );
+            }
+            section = section.child(list);
+        }
+        let refused = rules.refused.iter().map(|from| {
+            let id = from.clone();
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .py_1()
+                .child(
+                    selectable(
+                        gpui::ElementId::Name(format!("refused-{from}").into()),
+                        from.clone(),
+                    )
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .t_small()
+                    .text_color(palette.foreground),
+                )
+                .child(button(
+                    gpui::ElementId::Name(format!("take-invites-{from}").into()),
+                    "Unblock",
+                    ButtonKind::Outline,
+                    palette,
+                    cx.listener(move |this, _, _, cx| {
+                        let command = AccountCommand::RefuseInvites {
+                            from: Some(id.clone()),
+                            refuse: false,
+                        };
+                        this.send(command, cx);
+                    }),
+                ))
+        });
+        section
+            .child(
+                div()
+                    .flex()
+                    .items_end()
+                    .gap_2()
+                    .child(div().flex_1().min_w_0().child(text_field(
+                        "refused",
+                        "Block invitations from a person or a server",
+                        &self.refused,
+                        palette,
+                        window,
+                        cx,
+                    )))
+                    .child(
+                        button(
+                            "refused-submit",
+                            "Block",
+                            ButtonKind::Secondary,
+                            palette,
+                            cx.listener(|this, _, window, cx| this.refuse_invites(window, cx)),
+                        )
+                        .min_w(px(crate::widgets::FIELD_ACTION_WIDTH)),
+                    ),
+            )
+            .when(!rules.refused.is_empty(), |d| {
+                d.child(div().flex().flex_col().gap_1().children(refused))
+            })
+    }
+
+    /// Which pictures show before the user asks for them.
+    fn render_pictures(
+        &self,
+        chosen: MediaPreviews,
+        palette: &Palette,
+        cx: &Context<Self>,
+    ) -> gpui::Div {
+        let mut list = crate::widgets::radio_list();
+        for (show, label, meaning) in [
+            (
+                ShowPictures::Always,
+                "Show them in all rooms",
+                "Pictures load as you read",
+            ),
+            (
+                ShowPictures::InPrivateRooms,
+                "Hide them in public rooms",
+                "In rooms anyone can join, a picture shows once you ask for it",
+            ),
+            (
+                ShowPictures::Never,
+                "Hide them everywhere",
+                "Each picture shows once you ask for it",
+            ),
+        ] {
+            let on = chosen.show == show;
+            let id = gpui::ElementId::Name(format!("show-pictures-{show:?}").into());
+            list = list.child(
+                crate::widgets::radio_row(id, label, meaning, on, palette).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        if !on {
+                            let chosen = MediaPreviews { show, ..chosen };
+                            this.send(AccountCommand::SetMediaPreviews(chosen), cx);
+                        }
+                    },
+                )),
+            );
+        }
+        div().flex().flex_col().gap_3().child(list).child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(
+                    div()
+                        .t_small()
+                        .text_color(palette.muted_foreground)
+                        .child("Pictures of the people and rooms you are invited by"),
+                )
+                .child(self.render_choice(
+                    "invite-pictures",
+                    &[(true, "Show"), (false, "Hide")],
+                    chosen.of_invites,
+                    palette,
+                    cx,
+                    move |this, of_invites, cx| {
+                        let chosen = MediaPreviews {
+                            of_invites,
+                            ..chosen
+                        };
+                        this.send(AccountCommand::SetMediaPreviews(chosen), cx);
+                    },
+                )),
+        )
+    }
+
     /// Goes to a page, or on a phone back to the list of them.
     fn show(&mut self, page: Option<Page>, cx: &mut Context<Self>) {
         self.page = page;
@@ -2487,6 +2694,14 @@ impl SettingsPanel {
                 }
                 if matrix {
                     sections.push(("Read receipts", self.render_privacy(account, palette, cx)));
+                }
+                if let Some(rules) = &account.invite_rules {
+                    let content = self.render_invitations(rules, palette, window, cx);
+                    sections.push(("Invitations", content));
+                }
+                if let Some(chosen) = account.media_previews {
+                    let content = self.render_pictures(chosen, palette, cx);
+                    sections.push(("Pictures and videos", content));
                 }
                 sections.push((
                     if matrix {

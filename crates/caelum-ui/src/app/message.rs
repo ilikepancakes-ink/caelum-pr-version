@@ -1033,6 +1033,36 @@ impl CaelumApp {
                         )
                         .into_any_element()
                 }
+                Some(Preview::Hidden) => {
+                    let id = message.id.clone();
+                    frame
+                        // At least what the button takes.
+                        .w(px(w.max(160.)))
+                        .h(px(h).max(px(48. + space::CHIP)))
+                        .p_2()
+                        .child(icon(Icon::Image, 22., palette.muted_foreground))
+                        .child(
+                            action_chip(
+                                format!("show-{}", message.id),
+                                if attachment.sticker {
+                                    "Show sticker"
+                                } else {
+                                    "Show picture"
+                                },
+                                None,
+                                palette,
+                            )
+                            .colors(palette.background, palette.fill_selected)
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    this.chat
+                                        .update(cx, |chat, _| chat.show_picture(id.clone()));
+                                    cx.stop_propagation();
+                                },
+                            )),
+                        )
+                        .into_any_element()
+                }
                 Some(Preview::Loading) | None => frame
                     .child(icon(Icon::Image, 22., palette.muted_foreground))
                     // A small picture's box has room for the icon alone.

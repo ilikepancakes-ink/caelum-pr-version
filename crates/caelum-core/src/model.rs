@@ -383,6 +383,9 @@ pub struct Conversation {
     /// The user asked to join this room and waits for a member to let
     /// them in (Matrix knock).
     pub knocked: bool,
+    /// Pictures others send here show once the user asks for them (Matrix,
+    /// as [`MediaPreviews`] says).
+    pub hides_pictures: bool,
 }
 
 /// What in a conversation notifies the user. Matrix keeps it in the
@@ -401,6 +404,44 @@ pub enum NotifyLevel {
     Mentions,
     /// Nothing.
     Off,
+}
+
+/// Whose invitations the user takes (Matrix).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct InviteRules {
+    /// Whether the server refuses all invitations, where it can.
+    pub refuse_all: Option<bool>,
+    /// The people and servers whose invitations do not show, by address. May
+    /// be patterns, with `*` and `?`.
+    pub refused: Vec<String>,
+}
+
+/// Where pictures show by themselves.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ShowPictures {
+    #[default]
+    Always,
+    /// Not in rooms that anyone can join.
+    InPrivateRooms,
+    Never,
+}
+
+/// Which pictures show before the user asks for them (Matrix).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MediaPreviews {
+    /// Pictures and videos in messages.
+    pub show: ShowPictures,
+    /// The pictures of rooms and people the user is invited by.
+    pub of_invites: bool,
+}
+
+impl Default for MediaPreviews {
+    fn default() -> Self {
+        Self {
+            show: ShowPictures::Always,
+            of_invites: true,
+        }
+    }
 }
 
 /// What notifies the user where a conversation has no level of its own, for
@@ -817,6 +858,7 @@ impl Conversation {
             marked_unread: false,
             status: None,
             knocked: false,
+            hides_pictures: false,
         }
     }
 

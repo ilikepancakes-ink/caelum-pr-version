@@ -92,6 +92,63 @@ impl CaelumApp {
                     ),
                 ],
             )
+        } else if let Some((inviter, server)) = self
+            .refusable(conversation, cx)
+            .filter(|_| self.open.refusing)
+        {
+            let refuse = |from: String| {
+                cx.listener(move |this: &mut Self, _, _, cx| {
+                    this.open.refusing = false;
+                    let from = from.clone();
+                    this.chat.update(cx, |chat, _| chat.refuse_invites(from));
+                })
+            };
+            let (whose, everyone) = match &server {
+                Some(server) => (
+                    format!("{inviter}, or from everyone on {server}"),
+                    Some(button(
+                        "invite-refuse-server",
+                        "The whole server",
+                        ButtonKind::Danger,
+                        palette,
+                        refuse(server.clone()),
+                    )),
+                ),
+                None => (inviter.clone(), None),
+            };
+            let mut actions = vec![
+                button(
+                    "invite-refuse-cancel",
+                    "Cancel",
+                    ButtonKind::Outline,
+                    palette,
+                    cx.listener(|this, _, _, cx| {
+                        this.open.refusing = false;
+                        cx.notify();
+                    }),
+                ),
+                button(
+                    "invite-refuse-person",
+                    if server.is_some() {
+                        "Only this person"
+                    } else {
+                        "Block invitations"
+                    },
+                    ButtonKind::Danger,
+                    palette,
+                    refuse(inviter),
+                ),
+            ];
+            actions.extend(everyone);
+            (
+                Tone::Warning,
+                Icon::Ban,
+                format!(
+                    "Decline, and see no more invitations from {whose}? You can take them again \
+                     in the settings, under Privacy."
+                ),
+                actions,
+            )
         } else if let Some(invite) = &conversation.invite {
             let answer = |accept: bool| {
                 cx.listener(move |this: &mut Self, _, _, cx| {
@@ -107,27 +164,36 @@ impl CaelumApp {
                 }
                 (None, false) => format!("You are invited to join {}.", conversation.name),
             };
-            (
-                Tone::Action,
-                Icon::Inbox,
-                text,
-                vec![
-                    button(
-                        "invite-decline",
-                        "Decline",
-                        ButtonKind::Outline,
-                        palette,
-                        answer(false),
-                    ),
-                    button(
-                        "invite-accept",
-                        if direct { "Accept" } else { "Join" },
-                        ButtonKind::Primary,
-                        palette,
-                        answer(true),
-                    ),
-                ],
-            )
+            let block = self.refusable(conversation, cx).map(|_| {
+                button(
+                    "invite-refuse",
+                    "Block…",
+                    ButtonKind::Outline,
+                    palette,
+                    cx.listener(|this, _, _, cx| {
+                        this.open.refusing = true;
+                        cx.notify();
+                    }),
+                )
+            });
+            let mut actions: Vec<_> = block.into_iter().collect();
+            actions.extend([
+                button(
+                    "invite-decline",
+                    "Decline",
+                    ButtonKind::Outline,
+                    palette,
+                    answer(false),
+                ),
+                button(
+                    "invite-accept",
+                    if direct { "Accept" } else { "Join" },
+                    ButtonKind::Primary,
+                    palette,
+                    answer(true),
+                ),
+            ]);
+            (Tone::Action, Icon::Inbox, text, actions)
         } else if conversation.knocked {
             (
                 Tone::Info,
@@ -222,6 +288,24 @@ impl CaelumApp {
             )
             .into_any_element(),
         )
+    }
+
+    /// Who sent the conversation's invitation, and their server if it is not
+    /// the user's own, where the user can take no more invitations from them.
+    fn refusable(
+        &self,
+        conversation: &Conversation,
+        cx: &gpui::App,
+    ) -> Option<(String, Option<String>)> {
+        let account = self.chat.read(cx).active()?;
+        account.invite_rules.as_ref()?;
+        let inviter = conversation.invite.as_ref()?.inviter_address.clone()?;
+        let server = |address: &str| Some(address.split_once(':')?.1.to_owned());
+        let theirs = server(&inviter).filter(|theirs| {
+            let own = server(&account.user_id);
+            own.as_ref() != Some(theirs)
+        });
+        Some((inviter, theirs))
     }
 
     /// The open conversation's notification level, to choose from, in a

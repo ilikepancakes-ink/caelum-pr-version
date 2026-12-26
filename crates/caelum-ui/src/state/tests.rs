@@ -8,8 +8,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use caelum_core::{
-    AccountEvent, BackendEvent, DeviceTrust, EncryptionEvent, EncryptionStatus, LinkPreviewResult,
-    MediaEvent, RecoveryStatus, RoomEvent, TimelineEvent,
+    AccountEvent, BackendEvent, ConversationKind, DeviceTrust, EncryptionEvent, EncryptionStatus,
+    LinkPreviewResult, MediaEvent, RecoveryStatus, RoomEvent, TimelineEvent,
 };
 use gpui::{AppContext as _, TestAppContext};
 
@@ -2119,5 +2119,61 @@ fn a_new_device_takes_the_place_of_a_removed_one(cx: &mut TestAppContext) {
         assert_eq!(chat.active_account.as_ref(), Some(&new));
         let draft = (new, ConversationId("!a:example.org".into()), None);
         assert_eq!(chat.draft(&draft), Some("still writing"));
+    });
+}
+
+#[gpui::test]
+fn pictures_wait_for_the_user_where_they_are_hidden(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let storage = Storage::new(dir.path(), false).unwrap();
+    let chat = cx.new(|cx| ChatState::new(storage, cx));
+    chat.update(cx, |chat, cx| {
+        let room = ConversationId("!room:example.org".into());
+        let list = |hides_pictures| {
+            let mut room = Conversation::new("!room:example.org", "Room", ConversationKind::Group);
+            room.hides_pictures = hides_pictures;
+            BackendEvent::Room(RoomEvent::ConversationsReset(vec![room]))
+        };
+        let picture = |id: &str, own| {
+            let mut message = Message::text(id, "@ann:example.org", "", 1);
+            message.own = own;
+            message.attachment = Some(caelum_core::Attachment {
+                kind: AttachmentKind::Image,
+                ..Default::default()
+            });
+            message
+        };
+        let (id, commands) =
+            chat.add_offline_account(Protocol::Matrix, "@me:example.org", vec![list(true)], cx);
+        chat.open_conversation(room.clone(), cx);
+        chat.apply(
+            id.clone(),
+            BackendEvent::Timeline(TimelineEvent::TimelineReset {
+                conversation: room,
+                messages: vec![picture("theirs", false), picture("mine", true)],
+            }),
+            cx,
+        );
+        let asked = || {
+            std::iter::from_fn(|| commands.try_recv().ok())
+                .filter_map(|c| match c {
+                    BackendCommand::Media(MediaCommand::FetchMedia { message_id, .. }) => {
+                        Some(message_id)
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(asked(), ["mine"]);
+        assert!(matches!(chat.preview("theirs"), Some(Preview::Hidden)));
+        chat.show_picture("theirs".into());
+        assert_eq!(asked(), ["theirs"]);
+        assert!(matches!(chat.preview("theirs"), Some(Preview::Loading)));
+
+        // Shown again until the setting changes.
+        chat.apply(id.clone(), list(true), cx);
+        assert!(asked().is_empty());
+        chat.apply(id, list(false), cx);
+        assert_eq!(asked(), ["theirs", "mine"]);
     });
 }

@@ -998,6 +998,7 @@ impl CaelumApp {
                 && self.open.emoji.is_none()
                 && self.open.jumped.is_none()
                 && !self.open.confirm_leave
+                && !self.open.refusing
                 && self.open.panel.is_none()
                 && !self.open.show_details
                 && !self.media.recording()

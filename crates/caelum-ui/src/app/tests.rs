@@ -3929,3 +3929,95 @@ fn every_new_conversation_starts_at_the_pencil(cx: &mut TestAppContext) {
     assert!(chat.read_with(&cx, |chat, _| chat.directory.is_some()));
     assert_ne!(target(&cx), Some(BackTarget::AddBox));
 }
+
+#[gpui::test]
+fn an_invitation_is_declined_with_all_from_its_server(cx: &mut TestAppContext) {
+    use caelum_core::{AccountCommand, AccountEvent, ConversationCommand, InviteRules};
+    let (mut cx, app, chat, rx, _dir, id) = chat_fixture(cx);
+    let invite = |inviter: &str| {
+        let mut room = Conversation::new("!a:example.org", "A", ConversationKind::Group);
+        room.invite = Some(caelum_core::Invite {
+            inviter: Some("Bo".into()),
+            inviter_address: Some(inviter.into()),
+        });
+        BackendEvent::Room(RoomEvent::ConversationUpserted(room))
+    };
+    let apply = |event, cx: &mut VisualTestContext| {
+        chat.update(cx, |chat, cx| chat.apply_test_event(id.clone(), event, cx));
+        draw(cx);
+    };
+    chat.update(&mut cx, |chat, cx| {
+        chat.open_conversation(ConversationId("!a:example.org".into()), cx)
+    });
+    apply(invite("@bo:spam.example"), &mut cx);
+    let press = |button: &'static str, cx: &mut VisualTestContext| {
+        let at = cx.debug_bounds(button).expect(button).center();
+        cx.simulate_click(at, gpui::Modifiers::default());
+        draw(cx);
+    };
+    // Not where the account takes all invitations.
+    assert!(cx.debug_bounds("invite-refuse").is_none());
+    let rules = BackendEvent::Account(AccountEvent::InviteRules(InviteRules::default()));
+    apply(rules, &mut cx);
+    press("invite-refuse", &mut cx);
+    press("invite-refuse-cancel", &mut cx);
+    press("invite-refuse", &mut cx);
+    while rx.try_recv().is_ok() {}
+    press("invite-refuse-server", &mut cx);
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(BackendCommand::Conversation(
+            ConversationCommand::AnswerInvite { accept: false, .. }
+        ))
+    ));
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(BackendCommand::Account(AccountCommand::RefuseInvites { from: Some(from), refuse: true }))
+            if from == "spam.example"
+    ));
+    assert!(!app.read_with(&cx, |app, _| app.open.refusing));
+
+    // Nobody would block their own server.
+    apply(invite("@bo:example.org"), &mut cx);
+    press("invite-refuse", &mut cx);
+    assert!(cx.debug_bounds("invite-refuse-server").is_none());
+    press("invite-refuse-person", &mut cx);
+}
+
+#[gpui::test]
+fn invitations_are_blocked_from_the_settings(cx: &mut TestAppContext) {
+    use caelum_core::AccountCommand;
+    cx.update(gpui_base::init);
+    let dir = tempfile::tempdir().unwrap();
+    let storage = Storage::new(dir.path(), false).unwrap();
+    let chat = cx.new(|cx| ChatState::new(storage, cx));
+    let (account, rx) = chat.update(cx, |chat, cx| {
+        chat.add_offline_account(Protocol::Matrix, "@me:example.org", vec![], cx)
+    });
+    let mut panel = None;
+    let window = cx.add_window(|window, cx| {
+        let settings = cx.new(|cx| {
+            crate::settings::SettingsPanel::new(chat.clone(), Default::default(), window, cx)
+        });
+        panel = Some(settings.clone());
+        gpui_base::Root::new(settings, window, cx)
+    });
+    let panel = panel.unwrap();
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    panel.update_in(&mut cx, |panel, window, cx| {
+        panel.open(&account, window, cx)
+    });
+    draw(&mut cx);
+    while rx.try_recv().is_ok() {}
+    for typed in ["  ", " spam.example "] {
+        panel.update_in(&mut cx, |panel, window, cx| {
+            panel.try_refused(typed, window, cx)
+        });
+    }
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(BackendCommand::Account(AccountCommand::RefuseInvites { from: Some(from), refuse: true }))
+            if from == "spam.example"
+    ));
+    assert!(rx.try_recv().is_err());
+}

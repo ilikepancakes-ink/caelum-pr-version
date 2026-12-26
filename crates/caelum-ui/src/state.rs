@@ -15,11 +15,12 @@ use caelum_core::{
     AccountCommand, AccountHandle, AccountId, AttachmentKind, BackendCommand, BackendEvent,
     BackendTask, Capabilities, Conversation, ConversationCommand, ConversationDetails,
     ConversationId, ConversationList, ConversationSecurity, Device, EncryptionCommand,
-    EncryptionStatus, IdentityChange, ImagePack, KeyTrust, LinkedAddress, LoginRequest,
-    MediaCommand, Member, Message, MessageCommand, MessageKind, MessageState, Notification,
-    NotifyLevel, OwnPresence, PackChange, Protocol, PushEndpoint, ResetAuth, RoomCommand, Runtime,
-    SessionEnd, SignInCode, SignInQr, Space, SpaceChild, StartMode, Storage, ThreadCommand,
-    Timeline, Timelines, VerificationPeer, VerificationStage, account_channels,
+    EncryptionStatus, IdentityChange, ImagePack, InviteRules, KeyTrust, LinkedAddress,
+    LoginRequest, MediaCommand, MediaPreviews, Member, Message, MessageCommand, MessageKind,
+    MessageState, Notification, NotifyLevel, OwnPresence, PackChange, Protocol, PushEndpoint,
+    ResetAuth, RoomCommand, Runtime, SessionEnd, SignInCode, SignInQr, Space, SpaceChild,
+    StartMode, Storage, ThreadCommand, Timeline, Timelines, VerificationPeer, VerificationStage,
+    account_channels,
 };
 use gpui::{Context, EventEmitter, Task};
 
@@ -206,6 +207,12 @@ pub struct Account {
     /// Devices their owners have not verified are left out of encrypted
     /// conversations (Matrix).
     pub verified_only: bool,
+    /// Whose invitations the user takes, for accounts that can refuse them
+    /// (Matrix).
+    pub invite_rules: Option<InviteRules>,
+    /// Which pictures show before the user asks for them, for accounts that
+    /// can choose (Matrix).
+    pub media_previews: Option<MediaPreviews>,
     /// What notifies where a conversation does not say, once known, for
     /// accounts that can change it (Matrix).
     pub notify_defaults: Option<caelum_core::NotifyDefaults>,
@@ -499,6 +506,8 @@ pub enum Preview {
         whole: bool,
     },
     Failed(String),
+    /// The user has not asked for it, and wants to be asked.
+    Hidden,
 }
 
 impl Preview {
@@ -1007,6 +1016,8 @@ impl ChatState {
             private_receipts: false,
             loads_history: false,
             verified_only: false,
+            invite_rules: None,
+            media_previews: None,
             notify_defaults: None,
             unread_threads: HashSet::new(),
             live_shares: Vec::new(),
@@ -2131,6 +2142,10 @@ impl ChatState {
         let Some(timeline) = self.active_timeline() else {
             return;
         };
+        let hides = account
+            .conversations
+            .get(conversation)
+            .is_some_and(|c| c.hides_pictures);
         let videos = account.protocol.capabilities().video_thumbnails;
         let wanted = |m: &Message| {
             m.attachment.as_ref().is_some_and(|a| match a.kind {
@@ -2143,7 +2158,12 @@ impl ChatState {
             ) && !self.previews.contains_key(&m.id)
         };
         let mut ids: Vec<String> = Vec::new();
+        let mut hidden: Vec<String> = Vec::new();
         for message in timeline.messages() {
+            let ids = match hides && !message.own {
+                true => &mut hidden,
+                false => &mut ids,
+            };
             if wanted(message) {
                 ids.push(message.id.clone());
             }
@@ -2160,7 +2180,40 @@ impl ChatState {
         for message_id in wanted {
             self.previews.insert(message_id, Preview::Loading);
         }
+        let hidden = hidden.into_iter().map(|id| (id, Preview::Hidden));
+        self.previews.extend(hidden);
         self.request_link_previews();
+    }
+
+    /// The open conversation, and whether it hides pictures until the user
+    /// asks for them.
+    fn hides_pictures(&self) -> Option<(AccountId, ConversationId, bool)> {
+        let account = self.active()?;
+        let id = self.active_conversation.as_ref()?;
+        let hides = account.conversations.get(id)?.hides_pictures;
+        Some((account.id.clone(), id.clone(), hides))
+    }
+
+    /// Shows or hides the pictures of the open conversation, if whether it
+    /// hides them is not what it was `before`.
+    fn follow_hidden_pictures(&mut self, before: Option<(AccountId, ConversationId, bool)>) {
+        let now = self.hides_pictures();
+        if let Some((account, conversation, hides)) = now
+            && before.is_some_and(|(a, c, hid)| a == account && c == conversation && hid != hides)
+        {
+            self.previews.clear();
+            self.request_previews(&account, &conversation);
+        }
+    }
+
+    /// Shows a picture that was hidden.
+    pub fn show_picture(&mut self, message_id: String) {
+        self.previews.insert(message_id.clone(), Preview::Loading);
+        self.send_to_open(|conversation| MediaCommand::FetchMedia {
+            conversation,
+            message_id,
+            thumbnail: true,
+        });
     }
 
     /// Asks what the links of the open conversation's messages show.
@@ -2836,6 +2889,18 @@ impl ChatState {
         }
     }
 
+    /// Declines the open conversation's invitation, and takes no more from a
+    /// person or a server.
+    pub fn refuse_invites(&mut self, from: String) {
+        self.answer_invite(false);
+        if let Some(account) = self.active() {
+            account.send(AccountCommand::RefuseInvites {
+                from: Some(from),
+                refuse: true,
+            });
+        }
+    }
+
     /// Leaves the open group conversation.
     pub fn leave_conversation(&mut self) {
         let Some(conversation) = self.active_conversation.clone() else {
@@ -3262,6 +3327,8 @@ impl ChatState {
             private_receipts: false,
             loads_history: false,
             verified_only: false,
+            invite_rules: None,
+            media_previews: None,
             notify_defaults: None,
             unread_threads: HashSet::new(),
             live_shares: Vec::new(),

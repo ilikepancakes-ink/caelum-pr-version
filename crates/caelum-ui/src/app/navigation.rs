@@ -180,6 +180,8 @@ impl CaelumApp {
                     self.open.jumped = None;
                 } else if self.open.confirm_leave {
                     self.open.confirm_leave = false;
+                } else if self.open.refusing {
+                    self.open.refusing = false;
                 } else if self.open.panel.is_some() {
                     self.open.panel = None;
                 } else if self.open.show_details {

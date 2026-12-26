@@ -479,7 +479,16 @@ pub fn notice(
                 ),
         )
         .when(!actions.is_empty(), |d| {
-            d.child(div().flex().flex_none().gap_2().ml_auto().children(actions))
+            let actions = div()
+                .flex()
+                .flex_none()
+                .flex_wrap()
+                .justify_end()
+                .max_w_full()
+                .gap_2()
+                .ml_auto()
+                .children(actions);
+            d.child(actions)
         })
 }
 

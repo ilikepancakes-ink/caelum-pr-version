@@ -446,6 +446,12 @@ pub enum AccountEvent {
     /// Whether devices their owners have not verified are left out of
     /// encrypted conversations.
     VerifiedOnly(bool),
+    /// Who may invite the user. Never sent for accounts that take all
+    /// invitations.
+    InviteRules(InviteRules),
+    /// Which pictures show before the user asks for them. Never sent for
+    /// accounts that cannot choose.
+    MediaPreviews(MediaPreviews),
     /// What notifies the user where a conversation does not say. Never
     /// sent for accounts whose defaults cannot be changed.
     NotifyDefaults(NotifyDefaults),

@@ -22,11 +22,11 @@ use std::time::Duration;
 use caelum_core::{
     AccountCommand, AccountEvent, AccountId, Alert, AttachmentKind, BackendCommand, BackendEvent,
     ConversationCommand, ConversationId, DeviceTrust, Doubt, EncryptionCommand, EncryptionEvent,
-    IdentityChange, IdentityTrust, ImagePack, LoginRequest, MediaCommand, MediaEvent, Message,
-    MessageCommand, MessageKind, MessageState, Notification, NotifyAbout, NotifyDefaults,
-    NotifyLevel, PackChange, Protocol, PushEndpoint, Reaction, RecoveryStatus, ResetAuth,
-    RoomCommand, RoomEvent, SessionEnd, StartMode, ThreadCommand, TimelineEvent, VerificationPeer,
-    VerificationStage,
+    IdentityChange, IdentityTrust, ImagePack, InviteRules, LoginRequest, MediaCommand, MediaEvent,
+    MediaPreviews, Message, MessageCommand, MessageKind, MessageState, Notification, NotifyAbout,
+    NotifyDefaults, NotifyLevel, PackChange, Protocol, PushEndpoint, Reaction, RecoveryStatus,
+    ResetAuth, RoomCommand, RoomEvent, SessionEnd, ShowPictures, StartMode, ThreadCommand,
+    TimelineEvent, VerificationPeer, VerificationStage,
 };
 use common::{STEP, login, read_qr};
 use futures_util::StreamExt as _;
@@ -2525,6 +2525,116 @@ async fn invitations_and_direct_chats() {
 
     alice_anemo.stop().await;
     bob_anemo.stop().await;
+}
+
+/// Who may invite the user, once that is as `wanted`.
+async fn expect_invite_rules(anemo: &Anemo, what: &str, wanted: InviteRules) {
+    anemo
+        .expect(what, |e| match e {
+            BackendEvent::Account(AccountEvent::InviteRules(rules)) if *rules == wanted => Some(()),
+            _ => None,
+        })
+        .await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs CAELUM_TEST_HOMESERVER"]
+async fn strangers_cannot_invite_or_show_pictures_where_the_user_forbids_it() {
+    let hs = homeserver();
+    let (user, stranger) = (unique("user"), unique("stranger"));
+    for name in [&user, &stranger] {
+        register(&hs, name).await;
+    }
+    let stranger = OtherDevice::sign_in(&hs, &stranger).await.client;
+    let from = stranger.user_id().unwrap().to_string();
+    let anemo = Anemo::sign_in(&hs, &user);
+    let rules = |refuse_all, refused: &[&str]| InviteRules {
+        refuse_all: Some(refuse_all),
+        refused: refused.iter().map(ToString::to_string).collect(),
+    };
+    expect_invite_rules(&anemo, "nobody refused", rules(false, &[])).await;
+
+    let own_id = format!("@{user}:{}", stranger.user_id().unwrap().server_name());
+    let mut request = create_room::v3::Request::new();
+    request.invite = vec![own_id.as_str().try_into().unwrap()];
+    let room = stranger.create_room(request.clone()).await.unwrap();
+    let room = ConversationId(room.room_id().to_string());
+    let invited = |c: &caelum_core::Conversation| c.invite.is_some();
+    expect_listed(&anemo, "the invitation", &room, Some(&invited)).await;
+
+    // An invitation there already goes too, and comes back.
+    let refuse = |from: Option<&str>, refuse| {
+        anemo.handle.send(AccountCommand::RefuseInvites {
+            from: from.map(str::to_owned),
+            refuse,
+        })
+    };
+    refuse(Some(&from), true);
+    expect_listed(&anemo, "no invitation", &room, None).await;
+    refuse(Some(&from), false);
+    expect_listed(&anemo, "the invitation again", &room, Some(&invited)).await;
+    refuse(Some("not an address"), true);
+    anemo
+        .expect("the refusal", |e| match e {
+            BackendEvent::Error(message) => Some(message.clone()),
+            _ => None,
+        })
+        .await;
+
+    // The server itself turns invitations down.
+    refuse(None, true);
+    expect_invite_rules(&anemo, "everyone refused", rules(true, &[])).await;
+    assert!(stranger.create_room(request.clone()).await.is_err());
+    refuse(None, false);
+    expect_invite_rules(&anemo, "nobody refused again", rules(false, &[])).await;
+    stranger.create_room(request).await.unwrap();
+
+    // Pictures wait for the user in public rooms, or everywhere.
+    anemo.handle.send(ConversationCommand::AnswerInvite {
+        conversation: room.clone(),
+        accept: true,
+    });
+    expect_listed(
+        &anemo,
+        "the joined room",
+        &room,
+        Some(&|c| c.invite.is_none() && !c.hides_pictures),
+    )
+    .await;
+    let mut public = create_room::v3::Request::new();
+    public.preset = Some(create_room::v3::RoomPreset::PublicChat);
+    let public = stranger.create_room(public).await.unwrap();
+    let public = ConversationId(public.room_id().to_string());
+    anemo.handle.send(RoomCommand::Join {
+        target: public.0.clone(),
+        via: Vec::new(),
+    });
+    for (show, in_private, in_public) in [
+        (ShowPictures::InPrivateRooms, false, true),
+        (ShowPictures::Never, true, true),
+        (ShowPictures::Always, false, false),
+    ] {
+        let chosen = MediaPreviews {
+            show,
+            of_invites: false,
+        };
+        anemo.handle.send(AccountCommand::SetMediaPreviews(chosen));
+        let hides = |room: &ConversationId, list: &[caelum_core::Conversation]| {
+            list.iter()
+                .find(|c| c.id == *room)
+                .map(|c| c.hides_pictures)
+        };
+        anemo
+            .expect("the pictures that wait", |e| match e {
+                BackendEvent::Room(RoomEvent::ConversationsReset(list)) => {
+                    let as_chosen = hides(&room, list) == Some(in_private)
+                        && hides(&public, list) == Some(in_public);
+                    as_chosen.then_some(())
+                }
+                _ => None,
+            })
+            .await;
+    }
 }
 
 /// Waits for a notification from `room`, failing on any with the text

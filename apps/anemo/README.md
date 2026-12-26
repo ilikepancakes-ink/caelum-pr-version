@@ -35,6 +35,10 @@ spec features and MSCs one by one.
   decline invitations. Before you join a room by its address, Anemo shows its
   name, topic, members and who can join. Joining a room that takes requests
   asks to join; its members let you in from the list of them.
+- Keep strangers out: decline an invitation and block its sender or their whole
+  server from inviting you again, or have your server turn all invitations
+  down (MSC4155, MSC4380). Pictures in public rooms, or in all of them, can
+  wait until you ask for them (MSC4278).
 - Links to people, rooms and messages (`matrix:` and `https://matrix.to`) open
   in Anemo, those of other apps too where the system knows `matrix:` links:
   on Linux after `scripts/install-linux.sh anemo`, and on Windows once Anemo

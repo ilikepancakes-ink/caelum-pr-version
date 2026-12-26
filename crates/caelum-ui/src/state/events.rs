@@ -21,7 +21,11 @@ impl ChatState {
         };
         match event {
             BackendEvent::Timeline(event) => self.apply_timeline(id, event, cx),
-            BackendEvent::Room(event) => self.apply_room(id, event, cx),
+            BackendEvent::Room(event) => {
+                let before = self.hides_pictures();
+                self.apply_room(id, event, cx);
+                self.follow_hidden_pictures(before);
+            }
             BackendEvent::Media(event) => self.apply_media(id, event, cx),
             BackendEvent::Encryption(event) => self.apply_encryption(id, event),
             BackendEvent::Account(event) => self.apply_account(id, event, cx),
@@ -703,6 +707,8 @@ impl ChatState {
             AccountEvent::PrivateReceipts(private) => account.private_receipts = private,
             AccountEvent::LoadsHistory(on) => account.loads_history = on,
             AccountEvent::VerifiedOnly(on) => account.verified_only = on,
+            AccountEvent::InviteRules(rules) => account.invite_rules = Some(rules),
+            AccountEvent::MediaPreviews(chosen) => account.media_previews = Some(chosen),
             AccountEvent::AccountPage(page) => account.account_page = Some(page),
             AccountEvent::OpenPage(url) => account.open_page = Some(url),
             AccountEvent::PasswordChanged(result) => account.password_changed = Some(result),

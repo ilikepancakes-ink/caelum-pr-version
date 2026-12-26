@@ -30,8 +30,10 @@ use matrix_sdk::ruma::push::{
 use matrix_sdk::ruma::serde::Raw;
 use matrix_sdk::ruma::{OwnedEventId, OwnedRoomId, RoomId, UserId};
 use matrix_sdk::{Client, Room, RoomState};
+use tokio::sync::watch;
 
 use crate::error::SdkResult as _;
+use crate::strangers::Allowed;
 use crate::{convert, media, missed};
 
 /// Events older than this before the session started notify no one: they
@@ -379,14 +381,15 @@ pub async fn thread_replies(
 
 /// What the user should be told about an event the push rules say notifies.
 /// `None` for the user's own events, edits, events from before the session
-/// started, invitations known before it, and kinds of event with nothing
-/// worth saying.
+/// started, invitations known before it or not `allowed`, and kinds of event
+/// with nothing worth saying.
 pub async fn describe(
     notification: &matrix_sdk::sync::Notification,
     room: &Room,
     own: &UserId,
     started_ms: i64,
     known_invites: &HashSet<OwnedRoomId>,
+    allowed: &watch::Receiver<Allowed>,
 ) -> Option<Notification> {
     let told = Told::by(&notification.actions);
     let id = ConversationId(room.room_id().to_string());
@@ -402,10 +405,12 @@ pub async fn describe(
                 || member.state_key != own
                 || room.state() != RoomState::Invited
                 || known_invites.contains(room.room_id())
+                || allowed.borrow().refuses(Some(member.sender.as_str()))
             {
                 return None;
             }
             let (inviter, avatar) = member_profile(room, &member.sender).await;
+            let avatar = avatar.filter(|_| allowed.borrow().pictures_of_invites());
             let title = room_name(room).unwrap_or_else(|| inviter.clone());
             let text = format!("{inviter} invited you");
             let mut notification = Notification::new(id, title, None, &text, told.mention)

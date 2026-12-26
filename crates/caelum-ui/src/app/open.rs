@@ -106,6 +106,8 @@ pub(super) struct OpenConversation {
     pub confirm_delete: bool,
     /// Asking whether to leave the group chat.
     pub confirm_leave: bool,
+    /// Asking whose invitations to take no more of, besides the open one.
+    pub refusing: bool,
     /// Asking whether to remove the chat's contact.
     pub confirm_remove: bool,
     /// The encryption panel asks to confirm turning encryption off.
