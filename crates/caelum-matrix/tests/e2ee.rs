@@ -4204,6 +4204,75 @@ async fn expect_identity_changes(
 /// A new device without the recovery key resets the user's encryption,
 /// with the account password, and gets a new key that works on the next
 /// device; the old one no longer does.
+/// Waits until an own message is sent, and returns its event ID.
+async fn sent(anemo: &Anemo, room: &ConversationId, body: &str) -> String {
+    expect_timeline(anemo, "the message sent", room, |messages| {
+        messages
+            .iter()
+            .find(|m| m.body == body && m.state != MessageState::Sending)
+            .and_then(|m| m.event_id.clone())
+    })
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs CAELUM_TEST_HOMESERVER"]
+async fn what_the_server_missed_is_sent_once_it_is_back() {
+    let hs = homeserver();
+    let user = unique("user");
+    register(&hs, &user).await;
+    let away = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let gone = away.clone();
+    let front = in_front_of(&hs, move |_, _| {
+        gone.load(std::sync::atomic::Ordering::Relaxed)
+            .then_some((502, "{}"))
+    })
+    .await;
+    let anemo = Anemo::sign_in(&front, &user);
+    // Without encryption, whose keys the SDK asks for until it gets them.
+    anemo.handle.send(RoomCommand::CreateRoom {
+        name: "Alone".into(),
+        private: false,
+        invite: Vec::new(),
+        space: None,
+    });
+    let room = anemo
+        .expect("the room", |e| match e {
+            BackendEvent::Room(RoomEvent::ConversationReady(id)) => Some(id.clone()),
+            _ => None,
+        })
+        .await;
+    anemo
+        .handle
+        .send(ConversationCommand::OpenConversation(room.clone()));
+
+    let say = |body: &str| MessageCommand::SendText {
+        conversation: room.clone(),
+        body: body.into(),
+        reply_to: None,
+        mentions: Vec::new(),
+        thread: None,
+    };
+    anemo.handle.send(say("hello"));
+    sent(&anemo, &room, "hello").await;
+
+    away.store(true, std::sync::atomic::Ordering::Relaxed);
+    anemo.handle.send(say("anyone there?"));
+    let state = async |state: MessageState| {
+        expect_timeline(&anemo, "the message's state", &room, |messages| {
+            messages
+                .iter()
+                .any(|m| m.body == "anyone there?" && m.state == state)
+                .then_some(())
+        })
+        .await
+    };
+    state(MessageState::Failed).await;
+    away.store(false, std::sync::atomic::Ordering::Relaxed);
+    state(MessageState::Sent).await;
+    anemo.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs CAELUM_TEST_HOMESERVER"]
 async fn a_lost_recovery_key_is_reset_on_a_new_device() {

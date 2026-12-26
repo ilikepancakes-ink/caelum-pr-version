@@ -955,6 +955,8 @@ impl Session {
         let mut updates = self.client.subscribe_to_all_room_updates();
         let mut unread = threads::Unread::restore(&self.client).await;
         self.sync.start().await;
+        // What was still to be sent when the app closed.
+        self.client.send_queue().set_enabled(true).await;
         let mut sync_state = self.sync.state();
         let mut session_changes = self.client.subscribe_to_session_changes();
         let encryption = self.client.encryption();
@@ -1153,6 +1155,9 @@ impl Session {
                     match state {
                         Some(sync_service::State::Running) => {
                             events.send(BackendEvent::Status(String::new()));
+                            // A room stops sending once it cannot reach
+                            // the server.
+                            self.client.send_queue().set_enabled(true).await;
                         }
                         Some(sync_service::State::Error(e)) => {
                             events.send(BackendEvent::Disconnected(e.to_string()));
