@@ -26,7 +26,6 @@ use matrix_sdk::ruma::serde::Raw;
 use matrix_sdk::ruma::{DeviceId, OwnedEventId, OwnedRoomId, OwnedUserId, RoomId, UserId};
 use matrix_sdk::{Client, HttpError, Room};
 use matrix_sdk_base::sticky::StickyEvent;
-use matrix_sdk_crypto::CollectStrategy;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::broadcast::error::RecvError;
@@ -316,7 +315,7 @@ pub(super) async fn tell_key(
             devices.iter().collect(),
             KEYS,
             Raw::new(content)?.cast_unchecked(),
-            CollectStrategy::AllDevices,
+            client.room_key_recipient_strategy(),
         )
         .await
         .into_anyhow()?;

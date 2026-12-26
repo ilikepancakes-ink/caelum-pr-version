@@ -2517,6 +2517,62 @@ fn labels(items: Vec<crate::widgets::MenuItem>) -> Vec<String> {
 }
 
 #[gpui::test]
+fn a_message_that_failed_says_why_and_can_be_sent_again(cx: &mut TestAppContext) {
+    let (mut cx, app, chat, _rx, _dir, _id) = chat_fixture(cx);
+    let room = Conversation::new("!room:example.org", "Room", ConversationKind::Group);
+    let conversation = room.id.clone();
+    let mut message = Message::text("m1", "@me:example.org", "hello", 1);
+    message.own = true;
+    message.state = MessageState::Failed;
+    message.failure = Some("Verify this device first.".into());
+    let (account, rx) = chat.update(&mut cx, |chat, cx| {
+        let upserted = BackendEvent::Room(RoomEvent::ConversationUpserted(room));
+        chat.add_offline_account(Protocol::Matrix, "@me:example.org", vec![upserted], cx)
+    });
+    let shows = |message: &Message, cx: &mut VisualTestContext| {
+        chat.update(cx, |chat, cx| {
+            chat.apply_test_event(
+                account.clone(),
+                BackendEvent::Timeline(TimelineEvent::MessagesUpserted {
+                    conversation: conversation.clone(),
+                    messages: vec![message.clone()],
+                }),
+                cx,
+            )
+        });
+        draw(cx);
+        app.update(cx, |app, cx| {
+            app.open_message_menu("m1".into(), gpui::Point::default(), cx)
+        });
+        draw(cx);
+        // What it says stands above what can be done.
+        app.update(cx, |app, cx| {
+            let items = app.message_menu(cx);
+            matches!(items.first(), Some(crate::widgets::MenuItem::Element(_)))
+                && !matches!(items.get(1), Some(crate::widgets::MenuItem::Separator))
+        })
+    };
+    chat.update(&mut cx, |chat, cx| chat.select_account(account.clone(), cx));
+    app.update(&mut cx, |app, cx| {
+        app.open_conversation(conversation.clone(), cx)
+    });
+    assert!(shows(&message, &mut cx));
+    assert!(menu_labels(&app, &mut cx).contains(&"Try again".to_owned()));
+    chat.update(&mut cx, |chat, _| chat.resend_message("m1".into()));
+    assert!(std::iter::from_fn(|| rx.try_recv().ok()).any(|c| matches!(
+        c,
+        BackendCommand::Message(MessageCommand::ResendMessage { message_id, .. })
+            if message_id == "m1"
+    )));
+
+    message.state = MessageState::Sent;
+    message.failure = None;
+    message.doubt = Some(caelum_core::Doubt::UnverifiedDevice);
+    shows(&message, &mut cx);
+    assert!(!menu_labels(&app, &mut cx).contains(&"Try again".to_owned()));
+}
+
+#[gpui::test]
 fn the_call_button_offers_what_works_there(cx: &mut TestAppContext) {
     let (mut cx, app, chat, _rx, _dir, _id) = chat_fixture(cx);
     let modern = ["Voice call", "Video call"];

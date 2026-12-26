@@ -474,6 +474,8 @@ pub fn parse(unwrapped: Unwrapped, cx: &ParseContext<'_>) -> Option<Parsed> {
             state: MessageState::Sent,
             kind: text.kind,
             encrypted: false,
+            doubt: None,
+            failure: None,
             edited: false,
             reactions: Vec::new(),
             reply_to: None,

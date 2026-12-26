@@ -238,6 +238,12 @@ pub enum MessageCommand {
         conversation: ConversationId,
         message_id: String,
     },
+    /// Try again to send a message that failed (where
+    /// [`Features::resends`](crate::Features::resends)).
+    ResendMessage {
+        conversation: ConversationId,
+        message_id: String,
+    },
     /// Send a copy of a message, its text or its attachment, to another
     /// conversation of the same account. It goes as the user's own new
     /// message, without the reply, thread or mentions of the original.
@@ -685,6 +691,11 @@ pub enum AccountCommand {
     /// or only the last months (where [`Capabilities::loads_history`](crate::Capabilities::loads_history));
     /// answered by `LoadsHistory`.
     SetLoadsHistory(bool),
+    /// Send the keys of encrypted messages only to devices their owners
+    /// verified, or to all (where
+    /// [`Capabilities::device_exclusion`](crate::Capabilities::device_exclusion));
+    /// answered by `VerifiedOnly`.
+    SetVerifiedOnly(bool),
     /// Set what notifies the user in conversations without a level of
     /// their own: those of two people if `direct`, else larger rooms. The
     /// level is every message or mentions only; answered by

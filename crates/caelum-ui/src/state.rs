@@ -196,6 +196,9 @@ pub struct Account {
     /// The whole history of its rooms loads in the background to be
     /// searched (Matrix).
     pub loads_history: bool,
+    /// Devices their owners have not verified are left out of encrypted
+    /// conversations (Matrix).
+    pub verified_only: bool,
     /// What notifies where a conversation does not say, once known, for
     /// accounts that can change it (Matrix).
     pub notify_defaults: Option<caelum_core::NotifyDefaults>,
@@ -899,6 +902,7 @@ impl ChatState {
             presence: None,
             private_receipts: false,
             loads_history: false,
+            verified_only: false,
             notify_defaults: None,
             unread_threads: HashSet::new(),
             live_shares: Vec::new(),
@@ -2102,6 +2106,14 @@ impl ChatState {
         });
     }
 
+    /// Tries again to send a message that failed.
+    pub fn resend_message(&mut self, message_id: String) {
+        self.send_to_open(|conversation| MessageCommand::ResendMessage {
+            conversation,
+            message_id,
+        });
+    }
+
     pub fn edit_message(&mut self, message_id: String, body: String) {
         self.send_to_open(|conversation| MessageCommand::EditMessage {
             conversation,
@@ -3068,6 +3080,7 @@ impl ChatState {
             presence: None,
             private_receipts: false,
             loads_history: false,
+            verified_only: false,
             notify_defaults: None,
             unread_threads: HashSet::new(),
             live_shares: Vec::new(),

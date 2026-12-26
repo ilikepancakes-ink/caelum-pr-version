@@ -37,6 +37,7 @@ impl Session {
             AccountCommand::Report { target, reason } => self.report(target, reason).await?,
             AccountCommand::SetPrivateReceipts(private) => self.set_private_receipts(private)?,
             AccountCommand::SetLoadsHistory(on) => self.set_loads_history(on)?,
+            AccountCommand::SetVerifiedOnly(on) => self.set_verified_only(on)?,
             AccountCommand::SetNotifyDefault { direct, level } => {
                 notify::set_default(&self.notify_settings, direct, level).await?;
                 self.send_notify_defaults().await;

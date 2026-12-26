@@ -125,6 +125,9 @@ spec features and MSCs one by one.
 - Verify the people you chat with by comparing emojis, from the shield in a
   direct chat's header. Anemo warns when someone in a chat resets their
   identity, and offers to verify again someone you had verified.
+- A message from a device its owner has not verified has a warning beside it
+  (MSC4153). **Settings → Privacy and security** can leave such devices out of
+  your encrypted chats, so that only verified ones read what you send.
 - **Group calls** in rooms (MatrixRTC, as in Element Call), where your
   homeserver has a media server. A bar over the conversation says who is in
   one, with a button to join. What you say and show is encrypted for the

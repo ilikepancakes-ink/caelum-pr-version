@@ -2575,7 +2575,10 @@ impl Room {
     async fn share_room_key(&self) -> Result<()> {
         self.ensure_room_joined()?;
 
-        let requests = self.client.base_client().share_room_key(self.room_id()).await?;
+        // Caelum patch: with the strategy that is set now.
+        let mut base_client = self.client.base_client().clone();
+        base_client.room_key_recipient_strategy = self.client.room_key_recipient_strategy();
+        let requests = base_client.share_room_key(self.room_id()).await?;
 
         for request in requests {
             let response = self.client.send_to_device(&request).await?;

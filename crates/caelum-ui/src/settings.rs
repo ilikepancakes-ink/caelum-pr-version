@@ -1364,6 +1364,49 @@ impl SettingsPanel {
         list
     }
 
+    /// Which devices can read what the user sends in encrypted chats.
+    fn render_key_recipients(
+        &self,
+        account: &Account,
+        palette: &Palette,
+        cx: &Context<Self>,
+    ) -> gpui::Div {
+        let mut list = crate::widgets::radio_list();
+        for (value, label, meaning) in [
+            (
+                false,
+                "All devices of the people in a chat",
+                "Also the ones their owners have not verified",
+            ),
+            (
+                true,
+                "Only devices their owners verified",
+                "Keeps out devices someone else may have added to an account. People who have not \
+                 set up verification cannot read what you send, or hear you in calls",
+            ),
+        ] {
+            let on = account.verified_only == value;
+            list = list.child(
+                crate::widgets::radio_row(
+                    gpui::ElementId::Name(format!("verified-only-{value}").into()),
+                    label,
+                    meaning,
+                    on,
+                    palette,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if !on {
+                        this.send(
+                            BackendCommand::Account(AccountCommand::SetVerifiedOnly(value)),
+                            cx,
+                        );
+                    }
+                })),
+            );
+        }
+        list
+    }
+
     /// How far back messages can be searched on this device.
     fn render_search_depth(
         &self,
@@ -2421,6 +2464,16 @@ impl SettingsPanel {
                         "Encryption and recovery",
                         self.render_encryption(account, palette, cx),
                     ));
+                    // A device that is not verified could send nothing.
+                    let verified = account
+                        .encryption
+                        .is_some_and(|e| e.device == DeviceTrust::Verified);
+                    if account.protocol.capabilities().device_exclusion
+                        && (verified || account.verified_only)
+                    {
+                        let recipients = self.render_key_recipients(account, palette, cx);
+                        sections.push(("Who can read encrypted messages", recipients));
+                    }
                     if account.protocol.capabilities().key_files {
                         let keys = self.render_keys(account, palette, window, cx);
                         sections.push(("Message keys", keys));

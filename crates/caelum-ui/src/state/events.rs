@@ -659,6 +659,7 @@ impl ChatState {
             },
             AccountEvent::PrivateReceipts(private) => account.private_receipts = private,
             AccountEvent::LoadsHistory(on) => account.loads_history = on,
+            AccountEvent::VerifiedOnly(on) => account.verified_only = on,
             AccountEvent::AccountPage(page) => account.account_page = Some(page),
             AccountEvent::OpenPage(url) => account.open_page = Some(url),
             AccountEvent::PasswordChanged(result) => account.password_changed = Some(result),

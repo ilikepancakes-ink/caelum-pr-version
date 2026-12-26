@@ -21,7 +21,7 @@ use std::time::Duration;
 
 use caelum_core::{
     AccountCommand, AccountEvent, AccountId, Alert, AttachmentKind, BackendCommand, BackendEvent,
-    ConversationCommand, ConversationId, DeviceTrust, EncryptionCommand, EncryptionEvent,
+    ConversationCommand, ConversationId, DeviceTrust, Doubt, EncryptionCommand, EncryptionEvent,
     IdentityChange, IdentityTrust, ImagePack, LoginRequest, MediaCommand, MediaEvent, Message,
     MessageCommand, MessageKind, MessageState, Notification, NotifyAbout, NotifyDefaults,
     NotifyLevel, PackChange, Protocol, PushEndpoint, Reaction, RecoveryStatus, ResetAuth,
@@ -4204,17 +4204,6 @@ async fn expect_identity_changes(
 /// A new device without the recovery key resets the user's encryption,
 /// with the account password, and gets a new key that works on the next
 /// device; the old one no longer does.
-/// Waits until an own message is sent, and returns its event ID.
-async fn sent(anemo: &Anemo, room: &ConversationId, body: &str) -> String {
-    expect_timeline(anemo, "the message sent", room, |messages| {
-        messages
-            .iter()
-            .find(|m| m.body == body && m.state != MessageState::Sending)
-            .and_then(|m| m.event_id.clone())
-    })
-    .await
-}
-
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs CAELUM_TEST_HOMESERVER"]
 async fn what_the_server_missed_is_sent_once_it_is_back() {
@@ -4270,6 +4259,116 @@ async fn what_the_server_missed_is_sent_once_it_is_back() {
     state(MessageState::Failed).await;
     away.store(false, std::sync::atomic::Ordering::Relaxed);
     state(MessageState::Sent).await;
+    anemo.stop().await;
+}
+
+/// Whether a plain client can read an encrypted message, once its key had
+/// time to arrive.
+async fn read_by_client(client: &Client, room: &ConversationId, event: &str) -> bool {
+    let room = matrix_sdk::ruma::OwnedRoomId::try_from(room.0.as_str()).unwrap();
+    let event = matrix_sdk::ruma::OwnedEventId::try_from(event).unwrap();
+    let room = client.get_room(&room).expect("the room");
+    let read = async || {
+        let event = room.event(&event, None).await.unwrap();
+        event.encryption_info().is_some()
+    };
+    // Its key comes apart from it.
+    for _ in 0..10 {
+        if read().await {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    false
+}
+
+/// Waits until an own message is sent, and returns its event ID.
+async fn sent(anemo: &Anemo, room: &ConversationId, body: &str) -> String {
+    expect_timeline(anemo, "the message sent", room, |messages| {
+        messages
+            .iter()
+            .find(|m| m.body == body && m.state != MessageState::Sending)
+            .and_then(|m| m.event_id.clone())
+    })
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs CAELUM_TEST_HOMESERVER"]
+async fn devices_nobody_verified_are_told_apart_and_left_out() {
+    let hs = homeserver();
+    let alice = unique("alice");
+    let bob = unique("bob");
+    register(&hs, &alice).await;
+    register(&hs, &bob).await;
+    let anemo = Anemo::sign_in(&hs, &alice);
+    anemo
+        .expect("a verified device", |e| match e {
+            BackendEvent::Encryption(EncryptionEvent::Encryption(s))
+                if s.device == DeviceTrust::Verified =>
+            {
+                Some(())
+            }
+            _ => None,
+        })
+        .await;
+    // Bob's first device sets up his identity, which the second lacks.
+    let known = OtherDevice::sign_in(&hs, &bob).await;
+    let unknown = OtherDevice::sign_in(&hs, &bob).await;
+    let bob_id = known.client.user_id().unwrap().to_string();
+    anemo.handle.send(AccountCommand::AddContact(bob_id));
+    let room = anemo
+        .expect("the chat", |e| match e {
+            BackendEvent::Room(RoomEvent::ConversationReady(id)) => Some(id.clone()),
+            _ => None,
+        })
+        .await;
+    let room_id = matrix_sdk::ruma::OwnedRoomId::try_from(room.0.as_str()).unwrap();
+    known.client.join_room_by_id(&room_id).await.unwrap();
+    anemo
+        .handle
+        .send(ConversationCommand::OpenConversation(room.clone()));
+    let say = |body: &str| MessageCommand::SendText {
+        conversation: room.clone(),
+        body: body.into(),
+        reply_to: None,
+        mentions: Vec::new(),
+        thread: None,
+    };
+
+    // Both read what goes to all devices, and both can write.
+    anemo.handle.send(say("to all"));
+    let to_all = sent(&anemo, &room, "to all").await;
+    for (device, body, doubt) in [
+        (&known, "from the first", None),
+        (&unknown, "from the second", Some(Doubt::UnverifiedDevice)),
+    ] {
+        assert!(
+            read_by_client(&device.client, &room, &to_all).await,
+            "{body}"
+        );
+        let there = device.client.get_room(&room_id).unwrap();
+        there
+            .send(RoomMessageEventContent::text_plain(body))
+            .await
+            .unwrap();
+        let found = expect_timeline(&anemo, body, &room, |messages| {
+            messages.iter().find(|m| m.body == body).cloned()
+        })
+        .await;
+        assert_eq!(found.doubt, doubt, "{body}");
+    }
+
+    // Left out at once, and let in again.
+    anemo.handle.send(AccountCommand::SetVerifiedOnly(true));
+    anemo.handle.send(say("to verified devices"));
+    let to_verified = sent(&anemo, &room, "to verified devices").await;
+    assert!(read_by_client(&known.client, &room, &to_verified).await);
+    assert!(!read_by_client(&unknown.client, &room, &to_verified).await);
+    anemo.handle.send(AccountCommand::SetVerifiedOnly(false));
+    anemo.handle.send(say("to all again"));
+    let again = sent(&anemo, &room, "to all again").await;
+    assert!(read_by_client(&unknown.client, &room, &again).await);
     anemo.stop().await;
 }
 

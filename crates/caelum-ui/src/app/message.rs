@@ -7,8 +7,8 @@
 use std::rc::Rc;
 
 use caelum_core::{
-    Attachment, AttachmentKind, CallOutcome, CallRecord, ConversationKind, DeviceTrust, Features,
-    Message, MessageKind, MessageState, Reader, ReplyPreview, ThreadSummary, format_size,
+    Attachment, AttachmentKind, CallOutcome, CallRecord, ConversationKind, DeviceTrust, Doubt,
+    Features, Message, MessageKind, MessageState, Reader, ReplyPreview, ThreadSummary, format_size,
 };
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -570,7 +570,8 @@ impl CaelumApp {
             )
     }
 
-    /// What follows the text: that it is not encrypted, edited, or failed.
+    /// What follows the text: that it is not encrypted, or may be from
+    /// someone else, that it was edited, or failed.
     fn render_message_tail(
         &self,
         message: &Message,
@@ -585,7 +586,7 @@ impl CaelumApp {
             .is_some_and(|c| c.encrypted);
         let in_clear = encrypted_room && stands_out_in_clear(message);
         let failed = message.state == MessageState::Failed;
-        if !message.edited && !failed && !in_clear {
+        if !message.edited && !failed && !in_clear && message.doubt.is_none() {
             return None;
         }
         Some(
@@ -612,9 +613,29 @@ impl CaelumApp {
                             .map(|d| with_tooltip(d, "Not encrypted")),
                     )
                 })
+                .children(message.doubt.map(|doubt| {
+                    div()
+                        .id(gpui::ElementId::Name(
+                            format!("doubt-{}", message.id).into(),
+                        ))
+                        .flex()
+                        .items_center()
+                        .h(px(20.))
+                        .child(icon(Icon::ShieldAlert, 13., palette.warning))
+                        .map(|d| with_tooltip(d, doubt_text(doubt, message.own)))
+                }))
                 .when(message.edited, |d| d.child("(edited)"))
                 .when(failed, |d| {
-                    d.child(div().text_color(palette.destructive).child("Not sent"))
+                    let reason = message.failure.clone();
+                    d.child(
+                        div()
+                            .id(gpui::ElementId::Name(
+                                format!("failed-{}", message.id).into(),
+                            ))
+                            .text_color(palette.destructive)
+                            .child("Not sent")
+                            .when_some(reason, with_tooltip),
+                    )
                 }),
         )
     }
@@ -1293,11 +1314,26 @@ impl Place {
     }
 }
 
+/// Why an encrypted message may not be from whom it says, to the user.
+pub(super) fn doubt_text(doubt: Doubt, own: bool) -> &'static str {
+    match (doubt, own) {
+        (Doubt::UnverifiedDevice, false) => {
+            "Sent from a device its owner has not verified, so it may be someone else’s"
+        }
+        (Doubt::UnverifiedDevice, true) => "Sent from a session of yours that is not verified",
+        (Doubt::UnknownDevice, _) => "Sent from a device that is not known, or was removed",
+        (Doubt::NewIdentity, _) => {
+            "The identity of its sender changed since you verified them, so it may be someone else"
+        }
+        (Doubt::OtherSender, _) => "Encrypted by a device that is not its sender’s",
+    }
+}
+
 /// Whether a message in an encrypted conversation is to be marked as sent in
 /// the clear: only what stands out is.
 fn stands_out_in_clear(message: &Message) -> bool {
     !message.encrypted
-        && message.state != MessageState::Sending
+        && !matches!(message.state, MessageState::Sending | MessageState::Failed)
         && !matches!(
             message.kind,
             MessageKind::Redacted | MessageKind::Undecryptable | MessageKind::Call(_)
@@ -1481,6 +1517,10 @@ mod tests {
         message.encrypted = true;
         assert!(!stands_out_in_clear(&message));
         message.encrypted = false;
+        // It went nowhere.
+        message.state = MessageState::Failed;
+        assert!(!stands_out_in_clear(&message));
+        message.state = MessageState::Sent;
         message.kind = MessageKind::Call(CallRecord {
             video: false,
             outcome: CallOutcome::Declined,

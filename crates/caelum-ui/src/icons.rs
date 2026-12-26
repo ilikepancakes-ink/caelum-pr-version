@@ -100,6 +100,7 @@ mod tests {
             Icon::Plus,
             Icon::QrCode,
             Icon::Reply,
+            Icon::RotateCw,
             Icon::Forward,
             Icon::ScreenShare,
             Icon::Search,

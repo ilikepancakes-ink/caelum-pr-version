@@ -16,6 +16,8 @@ The changes to the code, marked "Caelum patch" in the source:
 - In the browser, `Encryption::room_key_export` and `import_room_key_export`
   write and read what `export_room_keys` and `import_room_keys` do with files
   elsewhere, which upstream leaves out there.
+- `Client::set_room_key_recipient_strategy` changes which devices get room keys
+  while the client runs. Upstream takes that only from the client's builder.
 
 The integration tests are left out, and with them their entry in `Cargo.toml`.
 

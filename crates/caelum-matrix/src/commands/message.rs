@@ -167,6 +167,18 @@ impl Session {
                     .await
                     .into_anyhow()?;
             }
+            MessageCommand::ResendMessage {
+                conversation,
+                message_id,
+            } => {
+                let (timeline, event) = self.find_message(&conversation, &message_id).await?;
+                let message = event
+                    .local_echo_send_handle()
+                    .ok_or_else(|| anyhow!("that message was sent"))?;
+                message.unwedge().await.into_anyhow()?;
+                // A lost connection stops the room's queue as a whole.
+                timeline.room().send_queue().set_enabled(true);
+            }
             MessageCommand::Forward {
                 conversation,
                 message_id,

@@ -33,7 +33,7 @@ use futures_core::Stream;
 use futures_util::{StreamExt, future::OptionFuture, join};
 #[cfg(feature = "e2e-encryption")]
 use matrix_sdk_base::crypto::{
-    DecryptionSettings, store::LockableCryptoStore, store::types::RoomPendingKeyBundleDetails,
+    CollectStrategy, DecryptionSettings, store::LockableCryptoStore, store::types::RoomPendingKeyBundleDetails,
     vodozemac::olm,
 };
 use matrix_sdk_base::{
@@ -425,6 +425,10 @@ pub(crate) struct ClientInner {
     #[cfg(feature = "e2e-encryption")]
     pub(crate) enable_share_history_on_invite: bool,
 
+    /// Caelum patch: see [`Client::set_room_key_recipient_strategy`].
+    #[cfg(feature = "e2e-encryption")]
+    room_key_recipient_strategy: StdRwLock<CollectStrategy>,
+
     /// Data related to the [`SendQueue`].
     ///
     /// [`SendQueue`]: crate::send_queue::SendQueue
@@ -515,6 +519,10 @@ impl ClientInner {
         };
 
         let client = Self {
+            #[cfg(feature = "e2e-encryption")]
+            room_key_recipient_strategy: StdRwLock::new(
+                base_client.room_key_recipient_strategy.clone(),
+            ),
             server: StdRwLock::new(server),
             homeserver: StdRwLock::new(homeserver),
             auth_ctx,
@@ -681,6 +689,24 @@ impl Client {
 
     pub(crate) fn base_client(&self) -> &BaseClient {
         &self.inner.base_client
+    }
+
+    /// Changes which devices get the keys of encrypted rooms from now on.
+    ///
+    /// Caelum patch: upstream has only
+    /// [`ClientBuilder::with_room_key_recipient_strategy`], so that a change
+    /// needs a new client.
+    #[cfg(feature = "e2e-encryption")]
+    pub fn set_room_key_recipient_strategy(&self, strategy: CollectStrategy) {
+        *self.inner.room_key_recipient_strategy.write().unwrap() = strategy;
+    }
+
+    /// Which devices get the keys of encrypted rooms.
+    ///
+    /// Caelum patch, as there.
+    #[cfg(feature = "e2e-encryption")]
+    pub fn room_key_recipient_strategy(&self) -> CollectStrategy {
+        self.inner.room_key_recipient_strategy.read().unwrap().clone()
     }
 
     /// The [`HttpClient`] used by this client, with its [`RequestConfig`]

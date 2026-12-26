@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use crate::error::SdkResult as _;
 use anyhow::{Context as _, Result, anyhow, bail};
 use caelum_core::{
-    AccountEvent, ConversationId, Device, EventSink, OwnPresence, Presence, ResetAuth,
+    AccountEvent, ConversationId, Device, DeviceTrust, EventSink, OwnPresence, Presence, ResetAuth,
 };
 use matrix_sdk::Client;
 use matrix_sdk::ruma::api::client::discovery::get_authorization_server_metadata::v1::{
@@ -21,6 +21,7 @@ use matrix_sdk::ruma::api::client::uiaa::{
 };
 use matrix_sdk::ruma::presence::PresenceState;
 use matrix_sdk::ruma::{OwnedDeviceId, OwnedUserId, UserId};
+use matrix_sdk_crypto::CollectStrategy;
 
 use crate::Session;
 
@@ -32,6 +33,8 @@ pub(crate) struct Settings {
     pub private_receipts: bool,
     /// The whole history of all rooms loads in the background.
     pub loads_history: bool,
+    /// Devices their owners have not verified get no keys.
+    pub verified_only: bool,
 }
 
 impl Settings {
@@ -44,6 +47,14 @@ impl Settings {
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default()
+    }
+
+    /// Who gets the keys of encrypted messages (MSC4153).
+    pub(crate) fn key_recipients(&self) -> CollectStrategy {
+        match self.verified_only {
+            true => CollectStrategy::IdentityBasedStrategy,
+            false => CollectStrategy::AllDevices,
+        }
     }
 
     fn save(&self, dir: &Path) -> Result<()> {
@@ -229,6 +240,23 @@ impl Session {
         self.settings.save(&dir)?;
         self.load_history();
         self.ctx.events.send(AccountEvent::LoadsHistory(on));
+        Ok(())
+    }
+
+    /// Leaves devices their owners have not verified out of the messages and
+    /// calls encrypted from now on, or no longer.
+    ///
+    /// This device must be verified itself, else nothing could be sent.
+    pub(crate) fn set_verified_only(&mut self, on: bool) -> Result<()> {
+        if on && self.encryption.device != DeviceTrust::Verified {
+            bail!("verify this device first");
+        }
+        self.settings.verified_only = on;
+        let dir = self.ctx.storage.account_dir(&self.ctx.account)?;
+        self.settings.save(&dir)?;
+        self.client
+            .set_room_key_recipient_strategy(self.settings.key_recipients());
+        self.ctx.events.send(AccountEvent::VerifiedOnly(on));
         Ok(())
     }
 

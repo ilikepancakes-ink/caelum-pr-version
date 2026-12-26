@@ -117,7 +117,8 @@ pub(super) async fn share_room_history(room: &Room, user_id: OwnedUserId) -> Res
         olm_machine
             .share_room_key_bundle_data(
                 &user_id,
-                &client.base_client().room_key_recipient_strategy,
+                // Caelum patch: the strategy that is set now.
+                &client.room_key_recipient_strategy(),
                 content,
             )
             .await?

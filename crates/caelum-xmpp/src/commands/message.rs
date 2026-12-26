@@ -101,8 +101,9 @@ impl Session {
                 self.forward(conversation, message_id, BareJid::new(&to.0)?)
                     .await?
             }
-            // Matrix polls.
-            command @ (MessageCommand::StartLiveLocation { .. }
+            // Matrix polls, and trying again.
+            command @ (MessageCommand::ResendMessage { .. }
+            | MessageCommand::StartLiveLocation { .. }
             | MessageCommand::StopLiveLocation(_)
             | MessageCommand::CreatePoll { .. }
             | MessageCommand::EditPoll { .. }

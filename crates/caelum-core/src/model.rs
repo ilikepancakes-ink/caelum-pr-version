@@ -29,7 +29,10 @@ impl Protocol {
     pub fn features(self) -> Features {
         match self {
             Protocol::Matrix => Features::ALL,
-            Protocol::Xmpp => Features::ALL,
+            Protocol::Xmpp => Features {
+                resends: false,
+                ..Features::ALL
+            },
         }
     }
 
@@ -75,6 +78,7 @@ impl Protocol {
                 loads_history: true,
                 group_calls: true,
                 legacy_calls: true,
+                device_exclusion: true,
             },
             Protocol::Xmpp => Capabilities {
                 user_directory: true,
@@ -111,6 +115,7 @@ impl Protocol {
                 loads_history: false,
                 group_calls: false,
                 legacy_calls: false,
+                device_exclusion: false,
             },
         }
     }
@@ -193,6 +198,9 @@ pub struct Capabilities {
     /// Two can also call each other by an older kind of call, for clients that
     /// have no other: `m.call.invite`.
     pub legacy_calls: bool,
+    /// Devices their owner has not verified can be left out of encrypted
+    /// conversations (`SetVerifiedOnly`).
+    pub device_exclusion: bool,
 }
 
 impl Capabilities {
@@ -232,6 +240,7 @@ impl Capabilities {
         loads_history: false,
         group_calls: false,
         legacy_calls: false,
+        device_exclusion: false,
     };
 }
 
@@ -251,6 +260,8 @@ pub struct Features {
     /// Threads of replies to a message, read and answered apart from the
     /// conversation (Matrix, MSC3440; XMPP, XEP-0201).
     pub threads: bool,
+    /// Trying again to send a message that failed.
+    pub resends: bool,
 }
 
 impl Features {
@@ -260,6 +271,7 @@ impl Features {
         edits: false,
         deletes: false,
         threads: false,
+        resends: false,
     };
     pub const ALL: Features = Features {
         reactions: true,
@@ -267,6 +279,7 @@ impl Features {
         edits: true,
         deletes: true,
         threads: true,
+        resends: true,
     };
 
     /// Whether a message has any action to offer.
@@ -1060,6 +1073,19 @@ pub enum MessageKind {
     Call(CallRecord),
 }
 
+/// Why an encrypted message may not be from whom it says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Doubt {
+    /// Its sender has not verified the device it came from.
+    UnverifiedDevice,
+    /// The device it came from is not known, or no longer is.
+    UnknownDevice,
+    /// The user verified its sender, whose identity is another one now.
+    NewIdentity,
+    /// The device it came from is someone else's.
+    OtherSender,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Message {
     /// Unique within its conversation. Backends must keep it stable when a
@@ -1075,6 +1101,11 @@ pub struct Message {
     pub state: MessageState,
     pub kind: MessageKind,
     pub encrypted: bool,
+    /// Why it may not be from its sender, where its encryption cannot tell
+    /// that it is (Matrix).
+    pub doubt: Option<Doubt>,
+    /// Why it was not sent, for one that failed, where the backend knows.
+    pub failure: Option<String>,
     pub edited: bool,
     /// Reactions in the order they were first added.
     pub reactions: Vec<Reaction>,
@@ -1378,6 +1409,8 @@ impl Message {
             state: MessageState::Sent,
             kind: MessageKind::Text,
             encrypted: false,
+            doubt: None,
+            failure: None,
             edited: false,
             reactions: Vec::new(),
             reply_to: None,

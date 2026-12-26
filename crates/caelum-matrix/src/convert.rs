@@ -8,9 +8,9 @@ use std::sync::Arc;
 
 use caelum_core::markup::Rich;
 use caelum_core::{
-    Attachment, AttachmentKind, CallRecord, Conversation, ConversationKind, IdentityTrust, Invite,
-    Location, Message, MessageKind, MessageState, PeerIdentity, Poll, PollAnswer, Reaction, Reader,
-    ReplyPreview, ThreadSummary, WAVEFORM_MAX,
+    Attachment, AttachmentKind, CallRecord, Conversation, ConversationKind, Doubt, IdentityTrust,
+    Invite, Location, Message, MessageKind, MessageState, PeerIdentity, Poll, PollAnswer, Reaction,
+    Reader, ReplyPreview, ThreadSummary, WAVEFORM_MAX,
 };
 use matrix_sdk::encryption::identities::UserIdentity;
 use matrix_sdk::media::{MediaFormat, MediaRequestParameters, MediaThumbnailSettings};
@@ -20,14 +20,14 @@ use matrix_sdk::ruma::events::room::message::MessageType;
 use matrix_sdk::ruma::events::room::{ImageInfo, MediaSource};
 use matrix_sdk::ruma::media::Method;
 use matrix_sdk::ruma::{
-    MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedMxcUri, OwnedRoomId, OwnedUserId, RoomId, UInt,
-    UserId,
+    MilliSecondsSinceUnixEpoch, OwnedDeviceId, OwnedEventId, OwnedMxcUri, OwnedRoomId, OwnedUserId,
+    RoomId, UInt, UserId,
 };
 use matrix_sdk::{BaseRoom, Room, RoomState};
 use matrix_sdk_ui::timeline::{
     EmbeddedEvent, EventSendState, EventTimelineItem, LatestEventValue, LiveLocationState,
     MembershipChange, MsgLikeContent, MsgLikeKind, Profile, RoomExt as _, TimelineDetails,
-    TimelineItem, TimelineItemContent,
+    TimelineEventShieldState, TimelineEventShieldStateCode, TimelineItem, TimelineItemContent,
 };
 
 /// What an invitation says, read once from the store.
@@ -304,7 +304,7 @@ impl Converted {
     }
 
     /// Converts the items that are new, and forgets those that are gone.
-    fn update(&mut self, items: &[Arc<TimelineItem>], own: &UserId) {
+    fn update(&mut self, items: &[Arc<TimelineItem>], own: &Own) {
         let mut before = std::mem::take(&mut self.0);
         self.0 = items
             .iter()
@@ -323,6 +323,22 @@ impl Converted {
     }
 }
 
+/// Who the user is, and on which device.
+#[derive(Clone)]
+pub struct Own {
+    pub user: OwnedUserId,
+    pub device: Option<OwnedDeviceId>,
+}
+
+impl Own {
+    pub fn of(room: &Room) -> Self {
+        Self {
+            user: room.own_user_id().to_owned(),
+            device: room.client().device_id().map(ToOwned::to_owned),
+        }
+    }
+}
+
 /// Converts a timeline to messages. An own message counts as read once
 /// another member's read receipt points at it or at a later event.
 ///
@@ -332,7 +348,7 @@ impl Converted {
 /// names the readers; others are named as the timeline knows them.
 pub fn messages(
     items: &[Arc<TimelineItem>],
-    own: &UserId,
+    own: &Own,
     members: &HashMap<OwnedUserId, Reader>,
     converted: &mut Converted,
 ) -> Vec<Message> {
@@ -367,7 +383,7 @@ pub fn messages(
         let mut receipts: Vec<_> = event
             .read_receipts()
             .iter()
-            .filter(|(user, _)| *user != own)
+            .filter(|(user, _)| **user != own.user)
             .collect();
         if receipts.is_empty() {
             continue;
@@ -422,7 +438,7 @@ pub fn unnamed_readers(
 
 /// Converts a timeline item to a message, or `None` for items Anemo does
 /// not show (date dividers, read markers, state events).
-pub fn message(item: &TimelineItem, own: &UserId) -> Option<Message> {
+pub fn message(item: &TimelineItem, own: &Own) -> Option<Message> {
     let event = item.as_event()?;
     let (kind, body, edited, attachment) = match call(event) {
         Some(call) => (
@@ -437,7 +453,7 @@ pub fn message(item: &TimelineItem, own: &UserId) -> Option<Message> {
         .content()
         .as_msglike()
         .and_then(|msg_like| match &msg_like.kind {
-            MsgLikeKind::Poll(state) => Some(poll(state, own)),
+            MsgLikeKind::Poll(state) => Some(poll(state, &own.user)),
             _ => None,
         });
     let location = event
@@ -460,6 +476,8 @@ pub fn message(item: &TimelineItem, own: &UserId) -> Option<Message> {
         state: send_state(event),
         kind,
         encrypted: event.encryption_info().is_some() || kind == MessageKind::Undecryptable,
+        doubt: doubt(event, own),
+        failure: failure(event),
         edited,
         reactions: event
             .reactions()
@@ -467,7 +485,7 @@ pub fn message(item: &TimelineItem, own: &UserId) -> Option<Message> {
             .map(|(key, senders)| Reaction {
                 key: key.clone(),
                 count: senders.len(),
-                own: senders.contains_key(own),
+                own: senders.contains_key(&own.user),
             })
             .collect(),
         reply_to: reply_preview(event),
@@ -662,6 +680,45 @@ fn sender_name(sender: &UserId, profile: &TimelineDetails<Profile>) -> String {
             .clone()
             .unwrap_or_else(|| sender.to_string()),
         _ => sender.to_string(),
+    }
+}
+
+/// Why an encrypted message may not be from its sender (MSC4153).
+///
+/// Nothing about a key that came from the key backup, which cannot prove
+/// whose it was: that goes for all of the history of a new device. Nothing
+/// about what this device sent either, verified or not.
+fn doubt(event: &EventTimelineItem, own: &Own) -> Option<Doubt> {
+    let device = event.encryption_info()?.sender_device.as_ref();
+    let from_here = event.is_own() && device.is_some() && device == own.device.as_ref();
+    if from_here || event.content().is_redacted() {
+        return None;
+    }
+    match event.get_shield(false) {
+        TimelineEventShieldState::Red { code } => doubt_of(code),
+        TimelineEventShieldState::Grey { .. } | TimelineEventShieldState::None => None,
+    }
+}
+
+fn doubt_of(code: TimelineEventShieldStateCode) -> Option<Doubt> {
+    use TimelineEventShieldStateCode as Code;
+    match code {
+        Code::UnsignedDevice => Some(Doubt::UnverifiedDevice),
+        Code::UnknownDevice => Some(Doubt::UnknownDevice),
+        Code::VerificationViolation => Some(Doubt::NewIdentity),
+        Code::MismatchedSender => Some(Doubt::OtherSender),
+        // The message says itself that it is not encrypted, and people the
+        // user never verified are not worth a word at each message.
+        Code::SentInClear | Code::AuthenticityNotGuaranteed | Code::UnverifiedIdentity => None,
+    }
+}
+
+/// Why a message was not sent, where there is something to say or do about
+/// it.
+fn failure(event: &EventTimelineItem) -> Option<String> {
+    match event.send_state()? {
+        EventSendState::SendingFailed { error, .. } => crate::error::unsent(error),
+        EventSendState::NotSentYet { .. } | EventSendState::Sent { .. } => None,
     }
 }
 
@@ -1052,6 +1109,23 @@ mod tests {
     use matrix_sdk::ruma::events::room::message::{
         EmoteMessageEventContent, NoticeMessageEventContent, TextMessageEventContent,
     };
+
+    #[test]
+    fn only_what_may_be_forged_is_doubted() {
+        use TimelineEventShieldStateCode as Code;
+        for (code, doubt) in [
+            (Code::UnsignedDevice, Some(Doubt::UnverifiedDevice)),
+            (Code::UnknownDevice, Some(Doubt::UnknownDevice)),
+            (Code::VerificationViolation, Some(Doubt::NewIdentity)),
+            (Code::MismatchedSender, Some(Doubt::OtherSender)),
+            // Everything from before a device existed, by the key backup.
+            (Code::AuthenticityNotGuaranteed, None),
+            (Code::UnverifiedIdentity, None),
+            (Code::SentInClear, None),
+        ] {
+            assert_eq!(doubt_of(code), doubt, "{code:?}");
+        }
+    }
 
     #[test]
     fn explicit_animation_flag_takes_precedence_over_the_file_name() {

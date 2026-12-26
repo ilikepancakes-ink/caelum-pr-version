@@ -819,6 +819,7 @@ impl Session {
         let notify_settings = client.notification_settings().await;
         let spaces = Arc::new(SpaceService::new(client.clone()).await);
         let settings = account::Settings::load(&ctx.storage.account_dir(&ctx.account)?);
+        client.set_room_key_recipient_strategy(settings.key_recipients());
         let missed = missed::Missed::load(ctx.storage.account_dir(&ctx.account).ok());
         // The SDK reads only a room's favourite and low priority tags
         // without being asked; the user's own groups are read when the tags
@@ -949,6 +950,7 @@ impl Session {
             self.settings.private_receipts,
         ));
         events.send(AccountEvent::LoadsHistory(self.settings.loads_history));
+        events.send(AccountEvent::VerifiedOnly(self.settings.verified_only));
         account::follow_ignored(&self.client, events.clone());
         self.send_own_presence();
 
@@ -1484,11 +1486,7 @@ impl Session {
             return Ok(());
         }
         let room = self.room(&id)?;
-        let own = self
-            .client
-            .user_id()
-            .ok_or_else(|| anyhow!("not signed in"))?
-            .to_owned();
+        let own = convert::Own::of(&room);
         // SDK item numbers restart on each open. Give each timeline its own
         // namespace so late media results cannot match a different item.
         let timeline = Arc::new(
@@ -1537,7 +1535,7 @@ impl Session {
                 calls: calls::Records::new(calls::between_two(&room).await),
             };
             let mut about_calls = box_stream(calls::events(&room).await);
-            name_readers(&room, &items, &shown.own, &mut shown.readers).await;
+            name_readers(&room, &items, &shown.own.user, &mut shown.readers).await;
             events.send(shown.reset(&items, &retention.borrow(), &waiting.borrow()));
             fetch_replies(&fetcher, &items, &mut fetched);
             loop {
@@ -1547,7 +1545,7 @@ impl Session {
                         for diff in diffs {
                             diff.apply(&mut items);
                         }
-                        name_readers(&room, &items, &shown.own, &mut shown.readers).await;
+                        name_readers(&room, &items, &shown.own.user, &mut shown.readers).await;
                         if !events.send(shown.reset(&items, &retention.borrow(), &waiting.borrow())) {
                             break;
                         }
@@ -1646,12 +1644,12 @@ impl Session {
     async fn follow_pinned(&self, id: &ConversationId) -> JoinHandle<()> {
         let events = self.ctx.events.clone();
         let conversation = id.clone();
-        let own = self.client.user_id().map(ToOwned::to_owned);
         let room = self.room(id).ok();
         caelum_core::rt::spawn(async move {
-            let (Some(room), Some(own)) = (room, own) else {
+            let Some(room) = room else {
                 return;
             };
+            let own = convert::Own::of(&room);
             let timeline = match room
                 .timeline_builder()
                 .with_focus(TimelineFocus::PinnedEvents)
@@ -1888,11 +1886,7 @@ impl Session {
         self.close_thread(&conversation);
         let thread_id = OwnedEventId::try_from(root.as_str())?;
         let room = self.room(&conversation)?;
-        let own = self
-            .client
-            .user_id()
-            .ok_or_else(|| anyhow!("not signed in"))?
-            .to_owned();
+        let own = convert::Own::of(&room);
         let timeline = Arc::new(
             room.timeline_builder()
                 .with_focus(TimelineFocus::Thread {
@@ -2169,7 +2163,7 @@ async fn load_older(timeline: &Timeline) -> Result<bool> {
 }
 
 async fn message_count(timeline: &Timeline) -> usize {
-    let own = timeline.room().own_user_id().to_owned();
+    let own = convert::Own::of(timeline.room());
     timeline
         .items()
         .await
@@ -2401,7 +2395,7 @@ async fn name_readers(
 /// What an open timeline is shown with.
 struct Shown {
     conversation: ConversationId,
-    own: OwnedUserId,
+    own: convert::Own,
     /// Who read up to where, by their names in the room.
     readers: HashMap<OwnedUserId, Reader>,
     converted: convert::Converted,

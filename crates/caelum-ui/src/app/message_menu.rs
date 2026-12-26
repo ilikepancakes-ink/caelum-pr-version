@@ -137,6 +137,38 @@ impl CaelumApp {
             ));
             return items;
         }
+        // What the icons and words beside its text say in a tooltip, which a
+        // phone does not have.
+        let failed = message.state == MessageState::Failed;
+        let about = message
+            .doubt
+            .map(|doubt| super::message::doubt_text(doubt, message.own).to_owned())
+            .into_iter()
+            .chain(message.failure.clone().filter(|_| failed));
+        for text in about {
+            items.push(MenuItem::Element(
+                div()
+                    .max_w(px(280.))
+                    .px_2()
+                    .py_1()
+                    .t_small()
+                    .text_color(palette.muted_foreground)
+                    .child(text)
+                    .into_any_element(),
+            ));
+        }
+        if failed && message.own && features.resends {
+            let id = message.id.clone();
+            items.push(MenuItem::action(
+                format!("resend-{}", message.id),
+                Icon::RotateCw,
+                "Try again",
+                self.menu_action(cx, move |this, _, cx| {
+                    this.chat
+                        .update(cx, |chat, _| chat.resend_message(id.clone()))
+                }),
+            ));
+        }
         if features.reactions {
             let hover = palette.accent;
             let reaction = |id: SharedString, label: SharedString| {

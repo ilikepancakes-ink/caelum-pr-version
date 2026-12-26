@@ -40,6 +40,7 @@ impl Session {
             | AccountCommand::SignOutDevices { .. }
             | AccountCommand::SetPrivateReceipts(_)
             | AccountCommand::SetLoadsHistory(_)
+            | AccountCommand::SetVerifiedOnly(_)
             | AccountCommand::SetNotifyDefault { .. }
             | AccountCommand::SetKeyword { .. }
             | AccountCommand::SetAlert { .. }

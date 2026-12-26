@@ -432,6 +432,9 @@ pub enum AccountEvent {
     PrivateReceipts(bool),
     /// Whether the whole history of all rooms loads in the background.
     LoadsHistory(bool),
+    /// Whether devices their owners have not verified are left out of
+    /// encrypted conversations.
+    VerifiedOnly(bool),
     /// What notifies the user where a conversation does not say. Never
     /// sent for accounts whose defaults cannot be changed.
     NotifyDefaults(NotifyDefaults),
