@@ -181,7 +181,14 @@ where
                             );
                             // The refresh was denied, signal to sign out the
                             // user.
-                            client.broadcast_unknown_token(&rejection);
+                            // Caelum patch: a sign-in service says nothing about
+                            // the device, so what the homeserver said about it
+                            // counts.
+                            let rejection = match &refresh_error {
+                                RefreshTokenError::OAuth(_) => unknown_token_data,
+                                _ => &rejection,
+                            };
+                            client.broadcast_unknown_token(rejection);
                         } else {
                             trace!("Token refresh: the refresh request itself failed.");
                         }

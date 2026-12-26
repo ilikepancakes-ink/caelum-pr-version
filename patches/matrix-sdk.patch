@@ -14,6 +14,26 @@ index 7137c5c..3445741 100644
  [dependencies.anyhow]
  version = "1.0.105"
  optional = true
+diff --git a/src/client/futures.rs b/src/client/futures.rs
+index 57160f9..ddbd524 100644
+--- a/src/client/futures.rs
++++ b/src/client/futures.rs
+@@ -181,7 +181,14 @@ where
+                             );
+                             // The refresh was denied, signal to sign out the
+                             // user.
+-                            client.broadcast_unknown_token(&rejection);
++                            // Caelum patch: a sign-in service says nothing about
++                            // the device, so what the homeserver said about it
++                            // counts.
++                            let rejection = match &refresh_error {
++                                RefreshTokenError::OAuth(_) => unknown_token_data,
++                                _ => &rejection,
++                            };
++                            client.broadcast_unknown_token(rejection);
+                         } else {
+                             trace!("Token refresh: the refresh request itself failed.");
+                         }
 diff --git a/src/client/mod.rs b/src/client/mod.rs
 index 9d6a916..84339b7 100644
 --- a/src/client/mod.rs

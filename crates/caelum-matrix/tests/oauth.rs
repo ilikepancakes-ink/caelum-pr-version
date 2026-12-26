@@ -29,10 +29,10 @@ use std::time::Duration;
 use caelum_core::{
     AccountId, BackendCommand, BackendEvent, DeviceTrust, EncryptionCommand, EncryptionEvent,
     GrantAction, LoginGrant, LoginRequest, Protocol, RecoveryStatus, ResetAuth, RoomEvent,
-    SignInQr, StartMode, Storage, secret_keys,
+    SessionEnd, SignInQr, StartMode, Storage, secret_keys,
 };
 
-use common::{Anemo, STEP, login, read_qr};
+use common::{Anemo, STEP, in_front_of, login, read_qr};
 
 /// Held by the tests that reset the encryption of the one user they share.
 static IDENTITY: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -347,6 +347,82 @@ async fn sign_in_with_the_browser_refresh_restore_and_log_out() {
         })
         .await;
     assert!(storage.load_accounts().is_empty());
+}
+
+/// Where the server only asks to sign in again, its page does, and the
+/// account goes on as the same device.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs CAELUM_TEST_OAUTH_HOMESERVER"]
+async fn signing_in_again_with_the_browser_keeps_the_device() {
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+    let hs = homeserver();
+    let (user, password) = user();
+    let ended = std::sync::Arc::new(AtomicBool::new(false));
+
+    // The sign-in service gives no new tokens once the session is over.
+    let metadata = reqwest::get(format!("{hs}/_matrix/client/v1/auth_metadata"));
+    let metadata = metadata.await.unwrap().bytes().await.unwrap();
+    let mut metadata: serde_json::Value = serde_json::from_slice(&metadata).unwrap();
+    let tokens = reqwest::Url::parse(metadata["token_endpoint"].as_str().unwrap()).unwrap();
+    let now = ended.clone();
+    let service = in_front_of(&tokens.origin().ascii_serialization(), move |_, _| {
+        let refused = (400, r#"{"error":"invalid_grant"}"#);
+        now.load(Relaxed).then_some(refused)
+    })
+    .await;
+    metadata["token_endpoint"] = format!("{service}{}", tokens.path()).into();
+    let metadata: &str = metadata.to_string().leak();
+    let now = ended.clone();
+    let front = in_front_of(&hs, move |_, path| {
+        let soft = r#"{"errcode":"M_UNKNOWN_TOKEN","error":"Expired","soft_logout":true}"#;
+        match path.ends_with("/auth_metadata") {
+            true => Some((200, metadata)),
+            false => now.load(Relaxed).then_some((401, soft)),
+        }
+    })
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let anemo = sign_in_with_browser(dir.path(), &front, "");
+    let signed_in = async || {
+        let url = browser_page(&anemo).await;
+        sign_in_on_the_web(&url, &user, &password).await;
+        anemo
+            .expect("signed in", |e| match e {
+                BackendEvent::LoggedIn { user_id } => Some(user_id.clone()),
+                _ => None,
+            })
+            .await
+    };
+    let user_id = signed_in().await;
+    synced(&anemo).await;
+    let storage = Storage::new(dir.path(), false).unwrap();
+    let account = storage.load_accounts().pop().expect("the saved account");
+    let device = || {
+        let json = storage
+            .secret(&account.id, secret_keys::MATRIX_SESSION)
+            .expect("the saved session");
+        let session: serde_json::Value = serde_json::from_str(&json).unwrap();
+        session["device_id"].as_str().expect("a device").to_owned()
+    };
+    let before = device();
+
+    ended.store(true, Relaxed);
+    let how = anemo
+        .expect("the session's end", |e| match e {
+            BackendEvent::SessionEnded(how) => Some(*how),
+            _ => None,
+        })
+        .await;
+    assert_eq!(how, SessionEnd::DeviceKept);
+    ended.store(false, Relaxed);
+    anemo.handle.send(BackendCommand::SignInAgain(LoginRequest {
+        browser: true,
+        ..login("", &user_id)
+    }));
+    assert_eq!(signed_in().await, user_id);
+    synced(&anemo).await;
+    assert_eq!(device(), before);
+    log_out(anemo).await;
 }
 
 /// Another device approves this one: the user opens the page there,

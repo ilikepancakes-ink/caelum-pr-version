@@ -121,3 +121,115 @@ pub fn read_qr(width: usize, modules: &[bool]) -> Vec<u8> {
     grids[0].decode_to(&mut bytes).expect("a readable QR code");
     bytes
 }
+
+/// An address that forwards every request to the homeserver but those
+/// `answers` takes, by method and path, with a status and JSON. Discovery is
+/// answered here too, so clients keep to this address.
+#[allow(dead_code)] // Not every test program needs one.
+pub async fn in_front_of(
+    hs: &str,
+    answers: impl Fn(&str, &str) -> Option<(u16, &'static str)> + Send + Sync + 'static,
+) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let hs = hs.trim_end_matches('/').to_owned();
+    let http = reqwest::Client::new();
+    let answers = Arc::new(answers);
+    tokio::spawn(async move {
+        loop {
+            let (stream, _) = listener.accept().await.unwrap();
+            tokio::spawn(forward(stream, hs.clone(), http.clone(), answers.clone()));
+        }
+    });
+    base
+}
+
+/// Serves one connection of [`in_front_of`].
+#[allow(dead_code)]
+async fn forward(
+    stream: tokio::net::TcpStream,
+    hs: String,
+    http: reqwest::Client,
+    answers: Arc<impl Fn(&str, &str) -> Option<(u16, &'static str)>>,
+) {
+    use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _};
+    let mut stream = tokio::io::BufReader::new(stream);
+    loop {
+        let mut request = String::new();
+        if stream.read_line(&mut request).await.unwrap_or(0) == 0 {
+            return;
+        }
+        let mut parts = request.split_whitespace();
+        let (Some(method), Some(path)) = (parts.next(), parts.next()) else {
+            return;
+        };
+        let (method, path) = (method.to_owned(), path.to_owned());
+        let mut headers = reqwest::header::HeaderMap::new();
+        let mut length = 0;
+        loop {
+            let mut line = String::new();
+            if stream.read_line(&mut line).await.unwrap_or(0) == 0 {
+                return;
+            }
+            let line = line.trim_end();
+            if line.is_empty() {
+                break;
+            }
+            if let Some((name, value)) = line.split_once(':') {
+                let value = value.trim();
+                if name.eq_ignore_ascii_case("content-length") {
+                    length = value.parse().unwrap();
+                } else if !name.eq_ignore_ascii_case("host")
+                    && !name.eq_ignore_ascii_case("connection")
+                    && let (Ok(name), Ok(value)) = (
+                        reqwest::header::HeaderName::from_bytes(name.as_bytes()),
+                        reqwest::header::HeaderValue::from_str(value),
+                    )
+                {
+                    headers.append(name, value);
+                }
+            }
+        }
+        let mut body = vec![0; length];
+        if stream.read_exact(&mut body).await.is_err() {
+            return;
+        }
+        let (status, kind, answer) = if let Some((status, answer)) = answers(&method, &path) {
+            (status, "application/json".to_owned(), answer.into())
+        } else if path.starts_with("/.well-known/") {
+            (404, "application/json".to_owned(), b"{}".to_vec())
+        } else {
+            let method = reqwest::Method::from_bytes(method.as_bytes()).unwrap();
+            let Ok(response) = http
+                .request(method, format!("{hs}{path}"))
+                .headers(headers)
+                .body(body)
+                .send()
+                .await
+            else {
+                return;
+            };
+            let status = response.status().as_u16();
+            let kind = response
+                .headers()
+                .get(reqwest::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("application/octet-stream")
+                .to_owned();
+            let Ok(answer) = response.bytes().await else {
+                return;
+            };
+            (status, kind, answer.to_vec())
+        };
+        let head = format!(
+            "HTTP/1.1 {status} X\r\ncontent-type: {kind}\r\ncontent-length: {}\r\n\r\n",
+            answer.len()
+        );
+        let writer = stream.get_mut();
+        if writer.write_all(head.as_bytes()).await.is_err()
+            || writer.write_all(&answer).await.is_err()
+        {
+            return;
+        }
+    }
+}

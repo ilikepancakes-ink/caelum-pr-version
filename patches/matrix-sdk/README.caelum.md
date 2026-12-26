@@ -18,6 +18,10 @@ The changes to the code, marked "Caelum patch" in the source:
   elsewhere, which upstream leaves out there.
 - `Client::set_room_key_recipient_strategy` changes which devices get room keys
   while the client runs. Upstream takes that only from the client's builder.
+- When an OAuth 2.0 sign-in service rejects the refresh token,
+  `SessionChange::UnknownToken` says whether the homeserver keeps the device
+  (`soft_logout`). Upstream always says that it doesn't, so its keys would be
+  thrown away.
 
 The integration tests are left out, and with them their entry in `Cargo.toml`.
 
