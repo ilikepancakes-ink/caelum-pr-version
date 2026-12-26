@@ -928,7 +928,8 @@ async fn a_room_shows_its_messages_from_a_day_on() {
         target: id.0.clone(),
         via: Vec::new(),
     });
-    expect_listed(&anemo, "the room", &id, None).await;
+    let joined = |c: &caelum_core::Conversation| c.invite.is_none();
+    expect_listed(&anemo, "the room", &id, Some(&joined)).await;
     anemo
         .handle
         .send(ConversationCommand::OpenConversation(id.clone()));

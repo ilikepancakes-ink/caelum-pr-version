@@ -139,6 +139,7 @@ rc_joins_per_room: *fast
 rc_invites: {per_room: *fast, per_user: *fast, per_issuer: *fast}
 rc_room_creation: *fast
 rc_admin_redaction: *fast
+rc_3pid_validation: *fast
 $more
 YAML
   start "$name" -v "$home:/data:z" --entrypoint python "$SYNAPSE" -c '
