@@ -33,6 +33,7 @@ mod mention;
 mod missed;
 mod notify;
 mod packs;
+mod past;
 mod permissions;
 mod poll;
 mod preview;
@@ -769,6 +770,8 @@ struct Session {
     sync: Arc<SyncService>,
     timelines: HashMap<ConversationId, OpenTimeline>,
     threads: HashMap<ConversationId, OpenThread>,
+    /// The rooms that show their messages from a day on.
+    pasts: HashMap<ConversationId, past::OpenPast>,
     thread_list: Option<threads::List>,
     grant: Option<qr_login::Grant>,
     encryption: EncryptionStatus,
@@ -1017,6 +1020,7 @@ impl Session {
             sync: Arc::new(sync),
             timelines: HashMap::new(),
             threads: HashMap::new(),
+            pasts: HashMap::new(),
             thread_list: None,
             grant: None,
             encryption: EncryptionStatus::default(),
@@ -1945,6 +1949,7 @@ impl Session {
         for (_, open) in self.timelines.drain() {
             open.abort();
         }
+        self.pasts.clear();
         for (_, thread) in self.threads.drain() {
             thread.task.abort();
             thread.follow.abort();
@@ -2032,8 +2037,8 @@ impl Session {
         Ok(())
     }
 
-    /// A message of the room's timeline or of its open thread, with the
-    /// timeline that holds it.
+    /// A message of the room's timeline, of its open thread or of those from a
+    /// day on, with the timeline that holds it.
     async fn find_message(
         &mut self,
         conversation: &ConversationId,
@@ -2044,6 +2049,8 @@ impl Session {
                 .get(conversation)
                 .map(|t| t.timeline.clone())
                 .ok_or_else(|| anyhow!("that thread is no longer open"))?
+        } else if message_id.starts_with(past::PAST_IDS) {
+            self.past_timeline(conversation)?
         } else {
             self.timeline(conversation).await?
         };
@@ -2314,7 +2321,7 @@ fn request_history(
     // even before the task that sent it has returned.
     jobs.abort_all();
     jobs.spawn(async move {
-        let result = load_older(&timeline).await;
+        let result = load_page(&timeline, true).await;
         let event = match result {
             Ok(true) => match thread {
                 Some(root) => {
@@ -2332,15 +2339,17 @@ fn request_history(
     });
 }
 
-/// Skip pages containing only hidden state events.
-async fn load_older(timeline: &Timeline) -> Result<bool> {
+/// Loads a page of older messages, or of newer ones where the timeline does
+/// not go to the newest. Skips pages containing only hidden state events.
+/// Returns whether there are no more.
+async fn load_page(timeline: &Timeline, older: bool) -> Result<bool> {
     let before = message_count(timeline).await;
     for _ in 0..MAX_EMPTY_PAGES {
-        if timeline
-            .paginate_backwards(BACK_PAGINATION)
-            .await
-            .into_anyhow()?
-        {
+        let ended = match older {
+            true => timeline.paginate_backwards(BACK_PAGINATION).await,
+            false => timeline.paginate_forwards(BACK_PAGINATION).await,
+        };
+        if ended.into_anyhow()? {
             return Ok(true);
         }
         if message_count(timeline).await > before {

@@ -1626,6 +1626,7 @@ dependencies = [
  "gpui_renderer_wgpu",
  "image",
  "imagesize 0.14.0",
+ "jiff 1.1.1",
  "log",
  "serde",
  "serde_json",

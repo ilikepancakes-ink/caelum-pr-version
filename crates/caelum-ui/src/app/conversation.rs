@@ -485,6 +485,8 @@ impl CaelumApp {
             .is_some_and(|e| e.device == DeviceTrust::Verified);
         let typing = chat.active_timeline().and_then(|t| typing_line(&t.typing));
         let ended = account.ended.map(|_| account.id.clone());
+        let past = chat.past.as_ref().filter(|_| !in_thread);
+        let past = past.map(|past| past.from_ms);
         let room = details
             .and_then(|d| d.room.as_ref())
             .filter(|_| !in_thread && !pending);
@@ -499,7 +501,7 @@ impl CaelumApp {
             .bg(palette.background)
             // Files dragged here from the desktop are attached when dropped.
             .when(
-                !pending && voice == Voice::Granted && ended.is_none(),
+                !pending && voice == Voice::Granted && ended.is_none() && past.is_none(),
                 |d| {
                     d.drag_over::<gpui::ExternalPaths>(move |style, _, _, _| style.bg(drop_wash))
                         .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| {
@@ -520,6 +522,9 @@ impl CaelumApp {
             .when(!pending, |d| match voice {
                 _ if let Some(account) = ended => {
                     d.child(self.render_signed_out(account, palette, cx))
+                }
+                _ if let Some(from_ms) = past => {
+                    d.child(self.render_past_bar(from_ms, palette, cx))
                 }
                 Voice::Granted => d.child(self.render_composer(palette, window, cx)),
                 _ => d.child(self.render_voiceless(voice, palette, cx)),
@@ -607,6 +612,7 @@ impl CaelumApp {
         };
         let protocol = account.protocol;
         match panel {
+            Panel::Days => self.render_days(palette, cx).into_iter().collect(),
             Panel::Notify if conversation.pending() => Vec::new(),
             Panel::Notify => vec![
                 self.render_notify(conversation, protocol, palette, cx)
@@ -670,6 +676,8 @@ impl CaelumApp {
         let loading = timeline.is_some_and(|t| t.loading_older);
         let at_start = timeline.is_some_and(|t| t.at_start);
         let empty = timeline.is_none_or(|t| t.is_empty());
+        // Its own bar goes back to the newest.
+        let past = self.messages.past;
         div()
             .relative()
             .flex_1()
@@ -687,7 +695,7 @@ impl CaelumApp {
             .when(empty && !loading && !pending, |d| {
                 d.child(self.render_nothing_yet(conversation, at_start, palette))
             })
-            .when(self.messages.away_from_end && !empty, |d| {
+            .when(self.messages.away_from_end && !empty && !past, |d| {
                 d.child(self.render_jump_to_end(palette, cx))
             })
             .when_some(emoji_shown, |d, shown| {

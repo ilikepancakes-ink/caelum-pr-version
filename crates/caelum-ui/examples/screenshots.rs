@@ -103,6 +103,8 @@ enum Security {
     Poll,
     /// Not a prompt: a place to share.
     Location,
+    /// Not a prompt: the calendar to go to a day from.
+    Days,
     /// Not a prompt: whom an @ may mean.
     Mentions,
     /// Not a prompt: a room the user may not write in.
@@ -693,6 +695,15 @@ const SHOTS: &[Shot] = &[
         security: Security::Location,
     },
     Shot {
+        name: "days",
+        width: 390.,
+        height: 800.,
+        dark: false,
+        demo: true,
+        open: true,
+        security: Security::Days,
+    },
+    Shot {
         name: "mentions",
         width: 1100.,
         height: 700.,
@@ -1179,6 +1190,7 @@ fn security_events(security: Security) -> Vec<BackendEvent> {
         | Security::Ringing
         | Security::Poll
         | Security::Location
+        | Security::Days
         | Security::Mentions
         | Security::ReadOnly
         | Security::SpaceEdit
@@ -1298,6 +1310,7 @@ fn open_late(
         Security::SpaceSettings => view.update(cx, |view, cx| view.demo_space_settings(window, cx)),
         Security::Poll => view.update(cx, |view, cx| view.demo_poll(window, cx)),
         Security::Location => view.update(cx, |view, cx| view.demo_location(window, cx)),
+        Security::Days => view.update(cx, |view, cx| view.demo_days(window, cx)),
         Security::Mentions => {
             view.update(cx, |view, cx| view.demo_mention(window, cx));
         }

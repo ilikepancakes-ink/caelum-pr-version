@@ -27,6 +27,9 @@ pub(super) struct MessageList {
     pub away_from_end: bool,
     /// Messages from others that arrived while scrolled up.
     pub missed: usize,
+    /// These are the messages from a day on: newer ones that load are no
+    /// news, and the list does not go along to them.
+    pub past: bool,
     /// Messages that arrived while the conversation was open, and when.
     pub arrived: HashMap<String, Instant>,
 }
@@ -75,6 +78,7 @@ impl MessageList {
             unread_pending: None,
             away_from_end: false,
             missed: 0,
+            past: false,
             arrived: HashMap::new(),
         }
     }
@@ -99,6 +103,17 @@ impl MessageList {
         });
         self.away_from_end = false;
         self.missed = 0;
+    }
+
+    /// Whether the messages are those from a day on.
+    pub fn set_past(&mut self, past: bool) {
+        if self.past != past {
+            self.past = past;
+            self.list.set_follow_mode(match past {
+                true => FollowMode::Normal,
+                false => FollowMode::Tail,
+            });
+        }
     }
 
     /// The conversation that just opened was read up to this event, on any
@@ -131,6 +146,14 @@ impl MessageList {
         let marker = first.map(|m| m.event_id.as_ref().unwrap_or(&m.id).clone());
         let messages = super::changes::fold(messages, &self.open_changes);
         let (start, end_old, end_new) = changed_range(&self.shown, &messages);
+        let added = !self.shown.is_empty() && start == self.shown.len() && end_old == start;
+        let at_end = self.list.logical_scroll_top().item_ix >= self.shown.len();
+        if self.past && added && at_end {
+            // A list at its end stays there: what the user reads would jump
+            // out of sight. This names the message at the top instead.
+            self.list
+                .scroll_by(-self.list.viewport_bounds().size.height);
+        }
         if start != end_old || start != end_new {
             self.list.splice(start..end_old, end_new - start);
         }
@@ -138,7 +161,7 @@ impl MessageList {
         // little motion; a first load or older history just appears.
         self.arrived
             .retain(|_, at| now.saturating_duration_since(*at) < crate::motion::ARRIVE);
-        if !self.shown.is_empty() && start == self.shown.len() && end_old == start {
+        if added && !self.past {
             let added = &messages[start..end_new];
             self.arrived
                 .extend(added.iter().map(|m| (m.id.clone(), now)));

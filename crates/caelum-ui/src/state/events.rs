@@ -252,6 +252,25 @@ impl ChatState {
                     thread.followed = Some(followed);
                 }
             }
+            TimelineEvent::PastReset {
+                conversation,
+                from_ms,
+                messages,
+            } => {
+                account.request_pictures(&messages);
+                self.past_reset(id, conversation, from_ms, messages, cx);
+            }
+            TimelineEvent::PastFailed {
+                conversation,
+                from_ms,
+                reason,
+            } => self.past_failed(&id, &conversation, from_ms, reason, cx),
+            TimelineEvent::PastPage {
+                conversation,
+                older,
+                end,
+                error,
+            } => self.past_page(id, conversation, older, end, error, cx),
             TimelineEvent::LiveShares(shares) => account.live_shares = shares,
             TimelineEvent::UnreadThreads { conversation, any } => {
                 match any {

@@ -855,6 +855,149 @@ async fn what_was_read_is_known_on_all_devices() {
     .expect("the marker moves");
 }
 
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs CAELUM_TEST_HOMESERVER"]
+async fn a_room_shows_its_messages_from_a_day_on() {
+    let hs = homeserver();
+    let (user, friend) = (unique("user"), unique("friend"));
+    for name in [&user, &friend] {
+        register(&hs, name).await;
+    }
+    let friend = OtherDevice::sign_in(&hs, &friend).await.client;
+    let mut request = create_room::v3::Request::new();
+    request.preset = Some(create_room::v3::RoomPreset::PublicChat);
+    let room = friend.create_room(request).await.unwrap();
+    let id = ConversationId(room.room_id().to_string());
+    let say = async |body: String| {
+        let content = RoomMessageEventContent::text_plain(body);
+        room.send(content).await.unwrap().response.event_id
+    };
+    for n in 0..60 {
+        say(format!("before {n}")).await;
+    }
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let from_ms = caelum_core::now_ms();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    for n in 0..60 {
+        say(format!("after {n}")).await;
+    }
+
+    let anemo = Anemo::sign_in(&hs, &user);
+    anemo.handle.send(RoomCommand::Join {
+        target: id.0.clone(),
+        via: Vec::new(),
+    });
+    expect_listed(&anemo, "the room", &id, None).await;
+    anemo
+        .handle
+        .send(ConversationCommand::OpenConversation(id.clone()));
+    let bodies = |messages: &[Message]| -> Vec<String> {
+        let texts = messages.iter().filter(|m| m.kind != MessageKind::Change);
+        texts.map(|m| m.body.clone()).collect()
+    };
+    let expect = async |what: &str, want: &dyn Fn(&[Message]) -> bool| {
+        anemo
+            .expect(what, |e| match e {
+                BackendEvent::Timeline(TimelineEvent::PastReset {
+                    conversation,
+                    from_ms: from,
+                    messages,
+                }) if *conversation == id && *from == from_ms && want(messages) => {
+                    Some(messages.clone())
+                }
+                _ => None,
+            })
+            .await
+    };
+    let page = async |older: bool| {
+        anemo.handle.send(ConversationCommand::LoadPast {
+            conversation: id.clone(),
+            older,
+        });
+        anemo
+            .expect("a page", |e| match e {
+                BackendEvent::Timeline(TimelineEvent::PastPage {
+                    older: which,
+                    end,
+                    error,
+                    ..
+                }) if *which == older => {
+                    assert_eq!(*error, None);
+                    Some(*end)
+                }
+                _ => None,
+            })
+            .await
+    };
+
+    let conversation = id.clone();
+    anemo.handle.send(ConversationCommand::OpenPast {
+        conversation,
+        from_ms,
+    });
+    let shown = expect("that day", &|messages| !messages.is_empty()).await;
+    let around = bodies(&shown);
+    assert!(around.contains(&"before 59".into()), "{around:?}");
+    assert!(around.contains(&"after 0".into()), "{around:?}");
+    assert!(!around.contains(&"after 59".into()), "{around:?}");
+    let first = shown.iter().find(|m| m.timestamp_ms >= from_ms).unwrap();
+    assert_eq!(first.body, "after 0");
+
+    // What is there can be acted on as elsewhere.
+    anemo.handle.send(MessageCommand::ToggleReaction {
+        conversation: id.clone(),
+        message_id: first.id.clone(),
+        key: "👍".into(),
+    });
+    expect("a reaction", &|messages| {
+        let first = messages.iter().find(|m| m.id == first.id);
+        first.is_some_and(|m| m.reactions.len() == 1)
+    })
+    .await;
+
+    // On to the newest, and back to the oldest.
+    let mut pages = 0;
+    while !page(false).await {
+        pages += 1;
+        assert!(pages < 20, "the newest are never reached");
+    }
+    pages = 0;
+    while !page(true).await {
+        pages += 1;
+        assert!(pages < 20, "the oldest are never reached");
+    }
+    anemo.handle.send(MessageCommand::ToggleReaction {
+        conversation: id.clone(),
+        message_id: first.id.clone(),
+        key: "🎉".into(),
+    });
+    let all = expect("all of them", &|messages| {
+        messages.iter().any(|m| m.reactions.len() == 2)
+    })
+    .await;
+    let expected = ["before", "after"].map(|when| (0..60).map(move |n| format!("{when} {n}")));
+    assert_eq!(
+        bodies(&all),
+        expected.into_iter().flatten().collect::<Vec<_>>()
+    );
+
+    // A day nobody wrote on, nor after it.
+    let later = caelum_core::now_ms() + 86_400_000;
+    anemo.handle.send(ConversationCommand::OpenPast {
+        conversation: id.clone(),
+        from_ms: later,
+    });
+    let reason = anemo
+        .expect("nothing there", |e| match e {
+            BackendEvent::Timeline(TimelineEvent::PastFailed {
+                from_ms, reason, ..
+            }) if *from_ms == later => Some(reason.clone()),
+            _ => None,
+        })
+        .await;
+    assert_eq!(reason, "There are no messages from that day on.");
+}
+
 /// Waits for the open thread's timeline, as `expect_timeline` does.
 async fn expect_thread<T>(
     anemo: &Anemo,

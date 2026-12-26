@@ -42,6 +42,7 @@ impl CaelumApp {
         if chat.active_conversation.as_ref() == Some(&id)
             && chat.thread.is_none()
             && chat.thread_list.is_none()
+            && chat.past.is_none()
         {
             return;
         }
@@ -87,6 +88,8 @@ impl CaelumApp {
     pub(super) fn close_thread(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.leave_timeline(window, cx);
         self.chat.update(cx, |chat, cx| chat.close_thread(cx));
+        // Back to the start of the day, if it was opened from one.
+        self.open.show_from = self.chat.read(cx).past.as_ref().map(|past| past.from_ms);
         self.sync_timeline(cx);
     }
 
@@ -96,6 +99,11 @@ impl CaelumApp {
         if self.open.editing.is_some() {
             self.cancel_editing(window, cx);
         }
+        self.drop_timeline(cx);
+    }
+
+    /// As [`Self::leave_timeline`], where no message is being edited.
+    pub(super) fn drop_timeline(&mut self, cx: &mut Context<Self>) {
         self.close_message_menu(cx);
         self.open.jumped = None;
         self.open.seeking = None;
@@ -255,6 +263,11 @@ impl CaelumApp {
         let chat = self.chat.read(cx);
         if chat.thread.is_some() || chat.thread_list.is_some() {
             self.close_thread(window, cx);
+            return;
+        }
+        if chat.past.is_some() {
+            self.close_past(cx);
+            cx.notify();
             return;
         }
         self.open = Default::default();

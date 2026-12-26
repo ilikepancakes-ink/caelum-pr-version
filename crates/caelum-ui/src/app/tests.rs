@@ -1978,6 +1978,175 @@ fn a_link_to_a_message_opens_its_room_and_thread(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_messages_from_a_day_on_show_in_place_of_the_newest(cx: &mut TestAppContext) {
+    let (mut cx, app, chat, rx, _dir, id) = chat_fixture(cx);
+    let conversation = ConversationId("!a:example.org".into());
+    let message = |id: &str, sent: i64| {
+        let mut m = Message::text(id, "@bo:example.org", format!("{id}\nof\nlines"), sent);
+        m.event_id = Some(format!("${id}"));
+        m
+    };
+    let apply = |cx: &mut VisualTestContext, event: TimelineEvent| {
+        chat.update(cx, |chat, cx| {
+            chat.apply_test_event(id.clone(), BackendEvent::Timeline(event), cx)
+        });
+        draw(cx);
+    };
+    let reset = |from_ms, messages: Vec<Message>| TimelineEvent::PastReset {
+        conversation: conversation.clone(),
+        from_ms,
+        messages,
+    };
+    let go = |cx: &mut VisualTestContext, from_ms| {
+        app.update_in(cx, |app, window, cx| app.go_to_day(from_ms, window, cx));
+        draw(cx);
+    };
+    let top = |cx: &VisualTestContext| {
+        app.read_with(cx, |app, _| {
+            let top = app.messages.list.logical_scroll_top().item_ix;
+            app.messages.shown.get(top).map(|m| m.id.clone())
+        })
+    };
+    let run = |ids: std::ops::Range<i64>| ids.map(|n| message(&format!("m{n}"), n * 100));
+    apply(
+        &mut cx,
+        TimelineEvent::TimelineReset {
+            conversation: conversation.clone(),
+            messages: run(70..100).collect(),
+        },
+    );
+    conversation_commands(&rx);
+
+    // Among the messages loaded already, there is nothing to load.
+    go(&mut cx, 7450);
+    assert_eq!(top(&cx).as_deref(), Some("m75"));
+    assert!(conversation_commands(&rx).is_empty());
+    go(&mut cx, 9950);
+    chat.read_with(&cx, |chat, _| {
+        assert!(chat.past.is_none());
+        let notice = chat.notice.as_deref();
+        assert_eq!(notice, Some("There are no messages from that day on."));
+    });
+
+    // Those from before are loaded, and start at the top.
+    go(&mut cx, 2050);
+    let asked = conversation_commands(&rx);
+    assert!(
+        matches!(
+            asked[..],
+            [ConversationCommand::OpenPast { from_ms: 2050, .. }]
+        ),
+        "{asked:?}"
+    );
+    // What comes for another day is not shown.
+    apply(&mut cx, reset(100, run(1..9).collect()));
+    assert_eq!(top(&cx), None);
+    apply(&mut cx, reset(2050, run(10..60).collect()));
+    assert_eq!(top(&cx).as_deref(), Some("m21"));
+    // They say nothing about what is new, and leave no room to write.
+    assert!(conversation_commands(&rx).is_empty());
+    assert!(cx.debug_bounds("past-close").is_some());
+
+    // More load at the end, and what the user reads stays where it is.
+    app.update(&mut cx, |app, cx| {
+        app.messages.list.scroll_to_end();
+        cx.notify();
+    });
+    draw(&mut cx);
+    let last = |cx: &mut VisualTestContext| cx.debug_bounds("msg-content-m59");
+    let before = last(&mut cx).expect("the last one shows");
+    chat.update(&mut cx, |chat, cx| {
+        chat.load_newer(cx);
+        chat.load_newer(cx);
+    });
+    let asked = conversation_commands(&rx);
+    assert!(
+        matches!(
+            asked[..],
+            [ConversationCommand::LoadPast { older: false, .. }]
+        ),
+        "{asked:?}"
+    );
+    apply(&mut cx, reset(2050, run(10..80).collect()));
+    let after = last(&mut cx).expect("it still shows");
+    assert!((after.top() - before.top()).abs() < px(20.));
+    apply(
+        &mut cx,
+        TimelineEvent::PastPage {
+            conversation: conversation.clone(),
+            older: false,
+            end: true,
+            error: None,
+        },
+    );
+    chat.update(&mut cx, |chat, cx| chat.load_newer(cx));
+    assert!(conversation_commands(&rx).is_empty(), "there are no more");
+
+    // A message after them is with the newest.
+    app.update(&mut cx, |app, cx| app.go_to(&message("m20", 2000), cx));
+    assert!(chat.read_with(&cx, |chat, _| chat.past.is_some()));
+    app.update(&mut cx, |app, cx| app.go_to(&message("m90", 9000), cx));
+    app.read_with(&cx, |app, cx| {
+        assert!(app.chat.read(cx).past.is_none());
+        assert_eq!(app.open.jumped.as_deref(), Some("m90"));
+    });
+    let asked = conversation_commands(&rx);
+    assert!(
+        matches!(asked[0], ConversationCommand::ClosePast(_)),
+        "{asked:?}"
+    );
+
+    // So does the button go back there.
+    go(&mut cx, 2050);
+    apply(&mut cx, reset(2050, run(10..60).collect()));
+    let back = cx.debug_bounds("past-close").unwrap();
+    cx.simulate_click(back.center(), gpui::Modifiers::default());
+    draw(&mut cx);
+    app.read_with(&cx, |app, cx| {
+        assert!(app.chat.read(cx).past.is_none());
+        assert_eq!(app.messages.shown.last().unwrap().id, "m99");
+        assert!(app.messages.list.is_following_tail());
+    });
+    assert!(cx.debug_bounds("past-close").is_none());
+
+    // Where there are none, the newest stay.
+    go(&mut cx, 2050);
+    let why = "Your server cannot look up messages by their day.";
+    apply(
+        &mut cx,
+        TimelineEvent::PastFailed {
+            conversation: conversation.clone(),
+            from_ms: 2050,
+            reason: why.into(),
+        },
+    );
+    app.read_with(&cx, |app, cx| {
+        let chat = app.chat.read(cx);
+        assert!(chat.past.is_none());
+        assert_eq!(chat.notice.as_deref(), Some(why));
+        assert_eq!(app.messages.shown.last().unwrap().id, "m99");
+    });
+}
+
+#[gpui::test]
+fn a_day_is_picked_in_the_calendar(cx: &mut TestAppContext) {
+    let (mut cx, app, chat, rx, _dir, _id) = chat_fixture(cx);
+    draw(&mut cx);
+    conversation_commands(&rx);
+    app.update_in(&mut cx, |app, window, cx| app.pick_day(window, cx));
+    draw(&mut cx);
+    assert!(cx.debug_bounds("days-panel").is_some());
+    // Yesterday is the day before the one that starts out marked.
+    cx.simulate_keystrokes("left enter");
+    draw(&mut cx);
+    assert!(cx.debug_bounds("days-panel").is_none());
+    let from = chat.read_with(&cx, |chat, _| chat.past.as_ref().map(|p| p.from_ms));
+    let from = local(from.expect("the messages from then on show")).unwrap();
+    let yesterday = chrono::Local::now().date_naive().pred_opt().unwrap();
+    assert_eq!(from.date_naive(), yesterday);
+}
+
+#[gpui::test]
 fn a_run_of_changes_opens_when_pressed(cx: &mut TestAppContext) {
     let (mut cx, app, chat, _rx, _dir, id) = chat_fixture(cx);
     let change = |id: &str| Message {

@@ -44,6 +44,7 @@ mod tests {
             Icon::UserCog,
             Icon::Bell,
             Icon::BellOff,
+            Icon::CalendarDays,
             Icon::ChartBar,
             Icon::Check,
             Icon::CheckCheck,

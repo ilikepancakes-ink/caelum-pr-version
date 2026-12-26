@@ -222,7 +222,9 @@ impl CaelumApp {
             items.push(MenuItem::Element(row.into_any_element()));
             items.push(MenuItem::Separator);
         }
-        if features.replies {
+        // While messages from a day on show, there is nowhere to write.
+        let writes = !self.messages.past;
+        if features.replies && writes {
             let message = message.clone();
             items.push(MenuItem::action(
                 format!("reply-{}", message.id),
@@ -262,7 +264,7 @@ impl CaelumApp {
             && message.poll.is_none()
             && message.place().is_none()
             && message.state != MessageState::Sending;
-        if message.own && features.edits && editable {
+        if message.own && features.edits && editable && writes {
             let message = message.clone();
             items.push(MenuItem::action(
                 format!("edit-{}", message.id),

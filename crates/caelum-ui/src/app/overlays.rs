@@ -368,6 +368,17 @@ impl CaelumApp {
                 }),
             ));
         }
+        if account.protocol.capabilities().finds_dates
+            && !conversation.pending()
+            && chat.thread.is_none()
+        {
+            items.push(MenuItem::action(
+                "menu-days",
+                Icon::CalendarDays,
+                "Go to a day",
+                self.menu_action(cx, |this, window, cx| this.pick_day(window, cx)),
+            ));
+        }
         items.push(MenuItem::action(
             "menu-notify",
             Icon::Bell,
@@ -993,6 +1004,7 @@ impl CaelumApp {
             let chat = self.chat.read(cx);
             chat.active_conversation.is_some()
                 && chat.thread.is_none()
+                && chat.past.is_none()
                 && chat.thread_list.is_none()
                 && chat.search.is_none()
                 && self.open.emoji.is_none()

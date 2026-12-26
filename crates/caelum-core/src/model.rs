@@ -78,6 +78,7 @@ impl Protocol {
                 loads_history: true,
                 group_calls: true,
                 legacy_calls: true,
+                finds_dates: true,
                 device_exclusion: true,
             },
             Protocol::Xmpp => Capabilities {
@@ -115,6 +116,7 @@ impl Protocol {
                 loads_history: false,
                 group_calls: false,
                 legacy_calls: false,
+                finds_dates: false,
                 device_exclusion: false,
             },
         }
@@ -198,6 +200,8 @@ pub struct Capabilities {
     /// Two can also call each other by an older kind of call, for clients that
     /// have no other: `m.call.invite`.
     pub legacy_calls: bool,
+    /// A conversation can show its messages from a day on (`OpenPast`).
+    pub finds_dates: bool,
     /// Devices their owner has not verified can be left out of encrypted
     /// conversations (`SetVerifiedOnly`).
     pub device_exclusion: bool,
@@ -240,6 +244,7 @@ impl Capabilities {
         loads_history: false,
         group_calls: false,
         legacy_calls: false,
+        finds_dates: false,
         device_exclusion: false,
     };
 }

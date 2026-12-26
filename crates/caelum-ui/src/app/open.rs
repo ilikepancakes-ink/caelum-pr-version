@@ -8,7 +8,8 @@ use std::ops::Range;
 use std::path::PathBuf;
 
 use caelum_core::{JoinRule, Member, ReplyPreview};
-use gpui::{Bounds, Pixels, Task};
+use gpui::{Bounds, Entity, Pixels, Subscription, Task};
+use gpui_base::CalendarState;
 
 use super::MenuKind;
 use super::emoji::EmojiTarget;
@@ -25,6 +26,8 @@ pub(super) enum Panel {
     Security,
     /// Its notification settings.
     Notify,
+    /// The calendar to go to a day from.
+    Days,
 }
 
 /// What the panel beside a group chat shows.
@@ -95,6 +98,10 @@ pub(super) struct OpenConversation {
     /// The message gone to that has not loaded yet: older messages load
     /// until it has.
     pub seeking: Option<Seeking>,
+    /// The calendar the user picks a day from.
+    pub calendar: Option<(Entity<CalendarState>, Subscription)>,
+    /// When the messages from a day on start, until they have loaded.
+    pub show_from: Option<i64>,
     /// The messages whose hidden text the user asked to see.
     pub revealed: HashSet<String>,
     /// The undecryptable message whose explanation shows.

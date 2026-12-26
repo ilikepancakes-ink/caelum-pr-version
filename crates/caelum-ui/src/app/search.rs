@@ -167,6 +167,11 @@ impl CaelumApp {
     /// As [`Self::go_to`], by the message's id.
     pub(super) fn go_to_message(&mut self, message: Seeking, cx: &mut Context<Self>) {
         self.unfold_change(&message.id, cx);
+        if self.row_of(&message.id).is_none() && self.is_after_past(message.sent_ms, cx) {
+            // Back from the messages of a day on, which end before it.
+            self.close_past(cx);
+            self.unfold_change(&message.id, cx);
+        }
         let ix = self.row_of(&message.id);
         self.open.seeking = None;
         if let Some(ix) = ix {

@@ -17,6 +17,8 @@ async-channel.workspace = true
 log.workspace = true
 gpui.workspace = true
 gpui-base.workspace = true
+# The days of gpui-base's calendar.
+jiff = { version = "1.1", default-features = false }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 # The emoji picker's emojis, names and groups.
 emojis = "0.9"

@@ -28,6 +28,7 @@ use crate::images::Picture;
 
 pub mod calls;
 mod events;
+pub mod past;
 #[cfg(test)]
 mod tests;
 
@@ -570,6 +571,9 @@ pub struct ChatState {
     pub active_conversation: Option<ConversationId>,
     /// The thread of the open conversation being read, if any.
     pub thread: Option<OpenThread>,
+    /// The messages of the open conversation from a day on, if they show in
+    /// place of its newest.
+    pub past: Option<past::Past>,
     pub thread_list: Option<ThreadList>,
     pub error: Option<String>,
     /// Something done that the user may want to know, such as a saved file.
@@ -712,6 +716,7 @@ impl ChatState {
             active_account: None,
             active_conversation: None,
             thread: None,
+            past: None,
             thread_list: None,
             error: None,
             notice: None,
@@ -1063,9 +1068,10 @@ impl ChatState {
     pub fn active_timeline(&self) -> Option<&Timeline> {
         let account = self.active()?;
         let conversation = self.active_conversation.as_ref()?;
-        match &self.thread {
-            Some(thread) => Some(&thread.timeline),
-            None => account.timelines.get(conversation),
+        match (&self.thread, &self.past) {
+            (Some(thread), _) => Some(&thread.timeline),
+            (None, Some(past)) => Some(&past.timeline),
+            (None, None) => account.timelines.get(conversation),
         }
     }
 
@@ -1558,6 +1564,7 @@ impl ChatState {
     fn open_room(&mut self, conversation: ConversationId, show_main: bool, cx: &mut Context<Self>) {
         if self.active_conversation.as_ref() == Some(&conversation) {
             self.close_thread(cx);
+            self.close_past(cx);
             return;
         }
         self.close_conversation(cx);
@@ -1718,6 +1725,7 @@ impl ChatState {
             && self.active_account.as_ref() == Some(&account)
             && self.active_conversation.as_ref() == Some(&notification.conversation)
             && self.thread_list.is_none()
+            && !self.shows_past()
             && self.thread_root() == notification.thread;
         if !in_front {
             self.show_notification(account, notification, cx);
@@ -1766,8 +1774,9 @@ impl ChatState {
 
     pub fn close_conversation(&mut self, cx: &mut Context<Self>) {
         self.set_typing(false);
-        // The backend closes the thread with its conversation.
+        // The backend closes these with their conversation.
         self.thread = None;
+        self.past = None;
         self.thread_list = None;
         if let (Some(conversation), Some(account)) =
             (self.active_conversation.take(), self.active())
@@ -2700,7 +2709,7 @@ impl ChatState {
             self.active_conversation.clone(),
         ) {
             self.mark_new_messages_read(&account, &conversation);
-            if active && self.thread_list.is_none() {
+            if active && self.thread_list.is_none() && !self.shows_past() {
                 self.dismiss_notification(&account, &conversation, self.thread_root(), cx);
             }
         }
@@ -2708,6 +2717,7 @@ impl ChatState {
 
     fn mark_new_messages_read(&mut self, account: &AccountId, conversation: &ConversationId) {
         if !self.window_active
+            || self.shows_past()
             || self.thread_list.is_some()
             || self.active_account.as_ref() != Some(account)
             || self.active_conversation.as_ref() != Some(conversation)
@@ -2749,6 +2759,14 @@ impl ChatState {
                 account.send(ThreadCommand::LoadOlderInThread(conversation));
             }
             cx.notify();
+            return;
+        }
+        if let Some(past) = &mut self.past {
+            if !past.timeline.at_start && !past.timeline.loading_older {
+                past.timeline.loading_older = true;
+                self.load_past(true);
+                cx.notify();
+            }
             return;
         }
         let Some(account) = self.account_mut(&account_id) else {

@@ -48,6 +48,11 @@ impl CaelumApp {
         }
     }
 
+    /// Shows the calendar to go to a day from.
+    pub fn demo_days(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pick_day(window, cx);
+    }
+
     /// Opens the account menu as if its button, drawn at `at`, were clicked.
     pub fn demo_account_menu(&mut self, at: Bounds<Pixels>, cx: &mut Context<Self>) {
         self.toggle_menu(MenuKind::Account, at, cx);

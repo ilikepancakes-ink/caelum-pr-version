@@ -184,6 +184,7 @@ mod overlays;
 mod packs;
 mod page;
 mod panes;
+mod past;
 mod poll;
 mod preview;
 mod room_form;
@@ -297,7 +298,12 @@ impl CaelumApp {
             .active_timeline()
             .map(|t| t.messages().to_vec())
             .unwrap_or_default();
+        let past = self.chat.read(cx).shows_past();
+        self.messages.set_past(past);
         self.messages.sync(messages, cx.background_executor().now());
+        if past {
+            self.show_past_start();
+        }
         cx.notify();
     }
 

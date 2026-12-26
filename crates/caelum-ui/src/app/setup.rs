@@ -405,6 +405,12 @@ impl CaelumApp {
             {
                 chat.update(cx, |chat, cx| chat.load_older(cx));
             }
+            // Near the end of messages from a day on: fetch newer ones.
+            if event.visible_range.end + 3 > event.count
+                && let Some(chat) = weak_chat.upgrade()
+            {
+                chat.update(cx, |chat, cx| chat.load_newer(cx));
+            }
             // The newest message out of sight: offer to jump back to it.
             // The list is borrowed here, so only the event says where it is.
             let away = event.is_scrolled && event.visible_range.end < event.count;

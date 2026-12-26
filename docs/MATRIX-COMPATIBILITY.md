@@ -160,7 +160,7 @@ for the event types and endpoints below.
 | [MSC3939](https://github.com/matrix-org/matrix-spec-proposals/pull/3939) | Locked accounts | 📅 | | Not told apart from other errors. |
 | [MSC4323](https://github.com/matrix-org/matrix-spec-proposals/pull/4323) | Server administration | 📅 | | |
 | [MSC1929](https://github.com/matrix-org/matrix-spec-proposals/pull/1929) | Support contacts of a server | 📅 | | |
-| [MSC3030](https://github.com/matrix-org/matrix-spec-proposals/pull/3030) | Jump to a date | 📅 | | |
+| [MSC3030](https://github.com/matrix-org/matrix-spec-proposals/pull/3030) | Jump to a date | ✅ | 0.1.0 | **Go to a day** in a room's menu shows a calendar, and the room's messages from the day picked on, in place of the newest; more load in both directions. What has loaded already is only scrolled to. Until **Back to the newest**, the user can react there but not write. Needs a server that has the endpoint. Not for threads. |
 | [MSC4095](https://github.com/matrix-org/matrix-spec-proposals/pull/4095) | Bundled URL previews | 📅 | | Neither read nor sent. |
 | [MSC3882](https://github.com/matrix-org/matrix-spec-proposals/pull/3882) | Signing in a new device from this one with a token | 📅 | | |
 | [MSC2191](https://github.com/matrix-org/matrix-spec-proposals/pull/2191) | Mathematics | 📅 | | Shown as plain text. |

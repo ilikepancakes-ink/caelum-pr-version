@@ -36,6 +36,7 @@ impl Session {
                 self.open_invites.remove(&id);
                 self.thread_list = None;
                 self.close_thread(&id);
+                self.pasts.remove(&id);
                 if let Some(open) = self.timelines.remove(&id) {
                     open.abort();
                     self.update_subscriptions().await;
@@ -60,6 +61,17 @@ impl Session {
                 conversation,
                 message,
             } => self.locate_message(conversation, message)?,
+            ConversationCommand::OpenPast {
+                conversation,
+                from_ms,
+            } => self.open_past(conversation, from_ms)?,
+            ConversationCommand::LoadPast {
+                conversation,
+                older,
+            } => self.load_past(conversation, older),
+            ConversationCommand::ClosePast(id) => {
+                self.pasts.remove(&id);
+            }
             ConversationCommand::SetTyping {
                 conversation,
                 typing,
@@ -134,6 +146,7 @@ impl Session {
         self.open_invites.remove(&id);
         self.thread_list = None;
         self.close_thread(&id);
+        self.pasts.remove(&id);
         if let Some(open) = self.timelines.remove(&id) {
             open.abort();
             self.update_subscriptions().await;

@@ -223,6 +223,27 @@ pub enum TimelineEvent {
         /// Where it is, or why it cannot show.
         result: Result<FoundMessage, String>,
     },
+    /// Replace the messages that show from a time on, as `OpenPast` asked:
+    /// the ones around that time, and those `LoadPast` loaded.
+    PastReset {
+        conversation: ConversationId,
+        from_ms: i64,
+        messages: Vec<Message>,
+    },
+    /// `OpenPast` found nothing to show.
+    PastFailed {
+        conversation: ConversationId,
+        from_ms: i64,
+        reason: String,
+    },
+    /// A `LoadPast` finished.
+    PastPage {
+        conversation: ConversationId,
+        older: bool,
+        /// There are no more that way.
+        end: bool,
+        error: Option<String>,
+    },
     /// Every conversation the user shares their live location in now.
     LiveShares(Vec<crate::LiveShare>),
     /// Whether replies the user has not seen came to threads of a

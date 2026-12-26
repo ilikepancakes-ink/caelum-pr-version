@@ -115,6 +115,9 @@ impl Session {
             | ConversationCommand::SearchFurther { .. }
             | ConversationCommand::StopSearch(_)
             | ConversationCommand::FindMessage { .. }
+            | ConversationCommand::OpenPast { .. }
+            | ConversationCommand::LoadPast { .. }
+            | ConversationCommand::ClosePast(_)
             | ConversationCommand::SetTag { .. }) => {
                 caelum_core::unsupported(Protocol::Xmpp, &command)
             }
