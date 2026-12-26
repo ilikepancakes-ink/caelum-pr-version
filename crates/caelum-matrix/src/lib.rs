@@ -59,7 +59,7 @@ use std::time::Duration;
 use anyhow::{Context as _, Result, anyhow, bail};
 use caelum_core::{
     AccountCommand, AccountEvent, EncryptionEvent, MediaEvent, RoomEvent, TimelineEvent,
-    rt::JoinHandle,
+    rt::{JoinHandle, time::Instant},
 };
 use caelum_core::{
     BackendCommand, BackendContext, BackendEvent, Conversation, ConversationId, EncryptionStatus,
@@ -114,6 +114,9 @@ const MAX_EMPTY_PAGES: usize = 10;
 /// Pictures downloaded at once, so that a long room list does not hold up
 /// the downloads a user is waiting for.
 const AVATAR_FETCHES: usize = 6;
+/// How long rooms that could not send wait before they try again: at first,
+/// and at most.
+const SEND_AGAIN: (Duration, Duration) = (Duration::from_secs(2), Duration::from_secs(60));
 /// Distinguishes thread items from room items in commands about a message.
 const THREAD_IDS: &str = "thread-";
 /// Distinguishes the items of the pinned messages' timeline.
@@ -448,6 +451,42 @@ where
     S: futures_util::Stream + 'a,
 {
     futures_util::StreamExt::boxed_local(stream)
+}
+
+/// When rooms that could not send try again: later each time, unless a
+/// while went well.
+#[derive(Default)]
+struct SendAgain {
+    at: Option<Instant>,
+    /// The last wait, and when it was over.
+    last: Option<(Duration, Instant)>,
+}
+
+impl SendAgain {
+    fn failed(&mut self, now: Instant) {
+        // Other rooms fail with the first.
+        if self.at.is_some() {
+            return;
+        }
+        let (first, most) = SEND_AGAIN;
+        let wait = match self.last {
+            Some((wait, over)) if now.saturating_duration_since(over) < most => {
+                (wait * 2).min(most)
+            }
+            _ => first,
+        };
+        self.last = Some((wait, now + wait));
+        self.at = Some(now + wait);
+    }
+
+    /// Resolves when they are to try again, once for each failure.
+    async fn due(&mut self) {
+        match self.at {
+            Some(at) => caelum_core::rt::time::sleep_until(at).await,
+            None => std::future::pending().await,
+        }
+        self.at = None;
+    }
 }
 
 /// Resolves once the UI asks the backend to stop or goes away.
@@ -1027,8 +1066,18 @@ impl Session {
         // is in front again.
         let mut in_background = false;
         let mut presence_due = false;
+        let mut send_errors = self.client.send_queue().subscribe_errors();
+        let mut send_again = SendAgain::default();
         loop {
             tokio::select! {
+                Ok(failed) = send_errors.recv() => {
+                    // The room stops sending. The sync notices when the
+                    // server is back, but not always that it was away.
+                    if failed.is_recoverable {
+                        send_again.failed(Instant::now());
+                    }
+                }
+                () = send_again.due() => self.client.send_queue().set_enabled(true).await,
                 update = updates.recv() => {
                     match update {
                         Ok(update) => {
@@ -2428,6 +2477,26 @@ impl Shown {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rooms_that_can_not_send_wait_longer_each_time() {
+        let mut again = SendAgain::default();
+        let mut now = Instant::now();
+        let mut waits = Vec::new();
+        for _ in 0..7 {
+            again.failed(now);
+            // Another room fails too.
+            again.failed(now);
+            let at = again.at.take().unwrap();
+            waits.push((at - now).as_secs());
+            now = at;
+        }
+        assert_eq!(waits, [2, 4, 8, 16, 32, 60, 60]);
+        // It went well for a while.
+        now += Duration::from_secs(61);
+        again.failed(now);
+        assert_eq!(again.at.unwrap() - now, SEND_AGAIN.0);
+    }
 
     #[test]
     fn stored_sessions_of_both_kinds_load() {

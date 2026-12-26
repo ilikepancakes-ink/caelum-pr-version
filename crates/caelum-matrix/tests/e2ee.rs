@@ -4301,7 +4301,7 @@ async fn what_the_server_missed_is_sent_once_it_is_back() {
     away.store(true, std::sync::atomic::Ordering::Relaxed);
     anemo.handle.send(say("anyone there?"));
     let state = async |state: MessageState| {
-        expect_timeline(&anemo, "the message's state", &room, |messages| {
+        expect_timeline(&anemo, &format!("{state:?}"), &room, |messages| {
             messages
                 .iter()
                 .any(|m| m.body == "anyone there?" && m.state == state)
