@@ -18,6 +18,7 @@ use gpui::{
 use gpui_base::InputBase;
 use gpui_base::input::Input;
 
+use super::open::Seeking;
 use super::{CaelumApp, format_day, format_time, local};
 use crate::icons::{Icon, icon};
 use crate::motion::HoverFadeExt as _;
@@ -30,6 +31,9 @@ use crate::widgets::{
 
 /// How long after the last keystroke the search runs.
 const SEARCH_PAUSE: Duration = Duration::from_millis(350);
+
+/// How far apart the clocks may be that say when messages were sent.
+const CLOCKS_APART_MS: i64 = 24 * 60 * 60 * 1000;
 
 /// Where the words of `query` occur in `text`, ignoring case, merged and in
 /// order.
@@ -150,15 +154,24 @@ impl CaelumApp {
     /// Scrolls to a message of the open conversation and marks it, loading
     /// the history back to it first where it is older than what is loaded.
     pub(super) fn go_to(&mut self, message: &Message, cx: &mut Context<Self>) {
-        let ix = self.messages.shown.iter().position(|m| {
-            m.id == message.id || (message.event_id.is_some() && m.event_id == message.event_id)
-        });
+        let id = message.event_id.as_ref().unwrap_or(&message.id);
+        self.go_to_message(
+            Seeking {
+                id: id.clone(),
+                sent_ms: Some(message.timestamp_ms),
+            },
+            cx,
+        );
+    }
+
+    /// As [`Self::go_to`], by the message's id.
+    pub(super) fn go_to_message(&mut self, message: Seeking, cx: &mut Context<Self>) {
+        let ix = self.row_of(&message.id);
         self.open.seeking = None;
         if let Some(ix) = ix {
             self.reveal_row(ix);
         } else {
-            let id = message.event_id.as_ref().unwrap_or(&message.id);
-            self.open.seeking = Some(id.clone());
+            self.open.seeking = Some(message);
             self.chat.update(cx, |chat, cx| {
                 chat.error = None;
                 chat.set_notice("Loading the messages back to that one…".to_owned(), cx);
@@ -166,6 +179,14 @@ impl CaelumApp {
             self.seek_message(cx);
         }
         cx.notify();
+    }
+
+    /// Which row shows the message with this event ID or id of its own.
+    fn row_of(&self, id: &str) -> Option<usize> {
+        self.messages
+            .shown
+            .iter()
+            .position(|m| m.id == id || m.event_id.as_deref() == Some(id))
     }
 
     fn reveal_row(&mut self, ix: usize) {
@@ -176,7 +197,7 @@ impl CaelumApp {
     /// Goes on towards the message sought, if any: to it once it has
     /// loaded, else loads more until the history ends or fails to load.
     pub(super) fn seek_message(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = &self.open.seeking else {
+        let Some(Seeking { id, sent_ms }) = &self.open.seeking else {
             return;
         };
         // What shows until then may be from before the conversation closed,
@@ -185,12 +206,7 @@ impl CaelumApp {
         if timeline.is_some_and(|t| t.loading_older) {
             return;
         }
-        let ix = self
-            .messages
-            .shown
-            .iter()
-            .position(|m| m.id == *id || m.event_id.as_ref() == Some(id));
-        if let Some(ix) = ix {
+        if let Some(ix) = self.row_of(id) {
             self.open.seeking = None;
             self.reveal_row(ix);
             cx.notify();
@@ -198,10 +214,16 @@ impl CaelumApp {
         }
         let chat = self.chat.read(cx);
         let failed = chat.error.is_some();
-        let at_start = chat.active_timeline().is_none_or(|t| t.at_start);
-        if failed || at_start {
+        let gone = chat.active_timeline().is_none_or(|t| {
+            let oldest = t.messages().iter().map(|m| m.timestamp_ms).min();
+            let passed = oldest
+                .zip(*sent_ms)
+                .is_some_and(|(oldest, sent)| oldest < sent - CLOCKS_APART_MS);
+            t.at_start || passed
+        });
+        if failed || gone {
             self.open.seeking = None;
-            if at_start {
+            if gone {
                 self.chat.update(cx, |chat, cx| {
                     chat.set_notice("That message is no longer there.".to_owned(), cx)
                 });

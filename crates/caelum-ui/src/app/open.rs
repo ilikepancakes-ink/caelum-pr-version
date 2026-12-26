@@ -37,6 +37,16 @@ pub(super) enum SideTab {
     Members,
 }
 
+/// A message to go to that is not among those loaded.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Seeking {
+    /// Its event ID or its own.
+    pub id: String,
+    /// When it was sent, where that is known: it does not show if messages
+    /// from well before it do and it is not among them.
+    pub sent_ms: Option<i64>,
+}
+
 /// State that belongs to the conversation being shown, and is forgotten as a
 /// whole when another one opens. What a field is for does not matter there,
 /// so nothing has to be reset by hand: anything about one conversation
@@ -82,9 +92,9 @@ pub(super) struct OpenConversation {
     /// The message gone to from the pinned messages or a search, marked
     /// until clicked.
     pub jumped: Option<String>,
-    /// The message gone to that has not loaded yet, by its event ID or its
-    /// own: older messages load until it has.
-    pub seeking: Option<String>,
+    /// The message gone to that has not loaded yet: older messages load
+    /// until it has.
+    pub seeking: Option<Seeking>,
     /// The messages whose hidden text the user asked to see.
     pub revealed: HashSet<String>,
     /// The undecryptable message whose explanation shows.

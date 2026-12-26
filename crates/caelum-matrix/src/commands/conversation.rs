@@ -56,6 +56,10 @@ impl Session {
                 known,
             } => self.search_further(conversation, query, known)?,
             ConversationCommand::StopSearch(_) => self.stop_searching(),
+            ConversationCommand::FindMessage {
+                conversation,
+                message,
+            } => self.locate_message(conversation, message)?,
             ConversationCommand::SetTyping {
                 conversation,
                 typing,

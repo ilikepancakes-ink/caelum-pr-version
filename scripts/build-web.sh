@@ -51,11 +51,12 @@ cp "apps/$app/icons/icon.svg" "$out/favicon.svg"
 # The service worker keeps the module it goes with, by this name.
 build="$(cat "$out/wake_bg.wasm" "$out/wake.js" | sha256sum | cut -c1-16)"
 # The page is the same for every app but for these, and only Matrix needs the
-# address of a push gateway.
+# address of a push gateway and opens links of its own.
 fill=(-e "s/@BUILD@/$build/g" -e "s/@APP@/$app/g" -e "s/@NAME@/$name/g"
     -e "s/@PROTOCOL@/$protocol/g"
     -e "s/@ACCENT_LIGHT@/$accent_light/g" -e "s/@ACCENT_DARK@/$accent_dark/g")
-[[ "$protocol" == Matrix ]] || fill+=(-e '/<!-- Matrix: -->/,/<!-- :Matrix -->/d')
+[[ "$protocol" == Matrix ]] || fill+=(-e '/<!-- Matrix: -->/,/<!-- :Matrix -->/d' \
+    -e '/"protocol_handlers"/d')
 for file in index.html manifest.webmanifest sw.js; do
     sed "${fill[@]}" "crates/caelum-web/$file" >"$out/$file"
 done

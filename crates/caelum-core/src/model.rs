@@ -1139,6 +1139,15 @@ pub struct Message {
     pub read_by: Vec<Reader>,
 }
 
+/// Where in its conversation a message is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FoundMessage {
+    /// The thread it is in, if it is in one.
+    pub thread: Option<String>,
+    /// When it was sent.
+    pub timestamp_ms: i64,
+}
+
 /// Someone who read up to a message.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reader {

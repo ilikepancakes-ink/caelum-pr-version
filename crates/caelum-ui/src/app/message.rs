@@ -393,9 +393,9 @@ impl CaelumApp {
         );
         let on_link: crate::rich::LinkHandler = {
             let app = cx.entity().downgrade();
-            Rc::new(move |url: &str, _: &mut Window, cx: &mut gpui::App| {
+            Rc::new(move |url: &str, window: &mut Window, cx: &mut gpui::App| {
                 let url = url.to_owned();
-                app.update(cx, |this, cx| this.hooks.open_url(&url, cx))
+                app.update(cx, |this, cx| this.open_link(&url, window, cx))
                     .ok();
             })
         };

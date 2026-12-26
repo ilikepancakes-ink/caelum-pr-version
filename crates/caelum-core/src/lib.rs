@@ -35,8 +35,8 @@ mod tags;
 pub mod tls;
 
 pub use app::{
-    ANEMO, AppInfo, Backend, BackendFuture, VIREO, app, licenses, live_share_until, run_account,
-    set_licenses, start_app,
+    ANEMO, AppInfo, Backend, BackendFuture, ChatLink, VIREO, app, chat_link, licenses,
+    live_share_until, run_account, set_licenses, start_app,
 };
 pub use arriving::{Arriving, Download, Part};
 pub use backend::{

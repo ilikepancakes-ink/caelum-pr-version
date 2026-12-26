@@ -268,6 +268,7 @@ impl CaelumApp {
             show_members: true,
             kept_alive: None,
             compact: false,
+            link_to_follow: None,
             zoom: zoom::factor(),
             menu_last: None,
             list_returned: None,
@@ -311,6 +312,17 @@ impl CaelumApp {
                         // The app that gives them may be another now.
                         this.hooks.update_background(&this.chat, cx);
                     });
+                    if alive.is_err() {
+                        break;
+                    }
+                }
+            }));
+        }
+        if let Some(links) = hooks.links.clone() {
+            tasks.push(cx.spawn_in(window, async move |this, cx| {
+                while let Ok(link) = links.recv().await {
+                    let alive =
+                        this.update_in(cx, |this, window, cx| this.opened_with(&link, window, cx));
                     if alive.is_err() {
                         break;
                     }
@@ -493,15 +505,22 @@ impl CaelumApp {
                 this.follow_composer(window, cx);
                 this.follow_room_form(window, cx);
                 this.follow_page(window, cx);
+                this.follow_waiting_link(window, cx);
             }),
-            cx.subscribe(chat, |this, _, event: &ChatEvent, cx| {
-                this.chat_event(event, cx)
+            cx.subscribe_in(chat, window, |this, _, event: &ChatEvent, window, cx| {
+                this.chat_event(event, window, cx)
             }),
         ]
     }
 
-    fn chat_event(&mut self, event: &ChatEvent, cx: &mut Context<Self>) {
+    fn chat_event(&mut self, event: &ChatEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
+            ChatEvent::RoomLinked(conversation, message) => {
+                self.open_linked(conversation.clone(), message.clone(), window, cx)
+            }
+            ChatEvent::MessageFound(conversation, message, result) => {
+                self.message_found(conversation, message, result, window, cx)
+            }
             ChatEvent::TimelineChanged(account, conversation) => {
                 let chat = self.chat.read(cx);
                 if chat.is_open(account, conversation) {

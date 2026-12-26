@@ -28,6 +28,9 @@ pub struct AppInfo {
     pub former_id: Option<&'static str>,
     /// What its accounts speak.
     pub protocol: Protocol,
+    /// The scheme of the links to people and rooms that it opens, if it
+    /// opens any.
+    pub scheme: Option<&'static str>,
     /// The accent on the light theme and on the dark one.
     pub accent: (u32, u32),
     /// The icon, as SVG.
@@ -49,6 +52,7 @@ pub static ANEMO: AppInfo = AppInfo {
     id: "im.caelum.Anemo",
     former_id: Some("im.anemo.Anemo"),
     protocol: Protocol::Matrix,
+    scheme: Some("matrix"),
     accent: (0x0B7A69, 0x17C3A6),
     logo: artwork!("anemo", "icon.svg"),
     icons: [
@@ -65,6 +69,7 @@ pub static VIREO: AppInfo = AppInfo {
     id: "im.caelum.Vireo",
     former_id: None,
     protocol: Protocol::Xmpp,
+    scheme: None,
     accent: (0x3F7A16, 0x9CCC3C),
     logo: artwork!("vireo", "icon.svg"),
     icons: [
@@ -87,6 +92,23 @@ pub struct Backend {
     /// Until when the account shares the user's live location, in
     /// milliseconds since 1970, if it does.
     pub live_share_until: fn(&Storage, &AccountId) -> Option<i64>,
+    /// What a link leads to, if that is something in a chat.
+    pub chat_link: fn(&str) -> Option<ChatLink>,
+}
+
+/// What a link between users of a protocol leads to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ChatLink {
+    /// A person, by their address.
+    Person(String),
+    Room {
+        /// Its id or alias.
+        room: String,
+        /// Servers to reach it through.
+        via: Vec<String>,
+        /// The message in it that the link is to.
+        message: Option<String>,
+    },
 }
 
 impl Backend {
@@ -94,6 +116,7 @@ impl Backend {
     pub const NONE: Self = Self {
         run: |ctx| Box::pin(async move { drop(ctx) }),
         live_share_until: |_, _| None,
+        chat_link: |_| None,
     };
 }
 
@@ -135,4 +158,9 @@ pub fn run_account(ctx: BackendContext) -> BackendFuture {
 /// See [`Backend::live_share_until`].
 pub fn live_share_until(storage: &Storage, account: &AccountId) -> Option<i64> {
     (backend().live_share_until)(storage, account)
+}
+
+/// See [`Backend::chat_link`].
+pub fn chat_link(url: &str) -> Option<ChatLink> {
+    (backend().chat_link)(url)
 }

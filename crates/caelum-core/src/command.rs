@@ -148,6 +148,12 @@ pub enum ConversationCommand {
     },
     /// Stop a `SearchFurther`.
     StopSearch(ConversationId),
+    /// Look for the message a link is to, by its event ID (Matrix); answered
+    /// by `MessageFound`.
+    FindMessage {
+        conversation: ConversationId,
+        message: String,
+    },
     /// Choose what in a conversation notifies the user.
     SetNotify {
         conversation: ConversationId,
@@ -390,11 +396,19 @@ pub enum MediaCommand {
 #[derive(Debug, Clone)]
 pub enum RoomCommand {
     /// Join a Matrix room (id or alias) or an XMPP MUC (bare JID).
-    Join(String),
+    Join {
+        target: String,
+        /// Servers to reach it through (Matrix).
+        via: Vec<String>,
+    },
     /// What there is to know about a room before joining it, by its id or
     /// alias; answered by `RoomPreview`. Only where
     /// [`Capabilities::room_previews`](crate::Capabilities::room_previews).
-    PreviewRoom(String),
+    PreviewRoom {
+        target: String,
+        /// Servers to reach it through.
+        via: Vec<String>,
+    },
     /// Create a group chat and invite people to it; answered by
     /// `ConversationReady` once it is set up. A `private` one is for its
     /// members only, and encrypted.

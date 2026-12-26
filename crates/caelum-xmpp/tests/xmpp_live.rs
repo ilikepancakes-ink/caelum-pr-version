@@ -923,7 +923,10 @@ async fn a_room_catches_up_with_the_messages_kept() {
     let alice = Vireo::sign_in(&server, &alice_jid);
     alice.online().await;
     for (who, other) in [(&alice, &bob_jid), (&bob, &alice_jid)] {
-        who.send(RoomCommand::Join(room.clone()));
+        who.send(RoomCommand::Join {
+            target: room.clone(),
+            via: Vec::new(),
+        });
         who.expect("the room joined", ready(&room)).await;
         who.open(&room);
         who.security("encryption", &room, |s| {
@@ -2431,7 +2434,10 @@ async fn notifications() {
     assert_eq!(n.text, "Pasta?");
 
     // An invitation notifies Bob.
-    alice.send(RoomCommand::Join(room.clone()));
+    alice.send(RoomCommand::Join {
+        target: room.clone(),
+        via: Vec::new(),
+    });
     alice.expect("the room joined", ready(&room)).await;
     server.invite(&room, &[&bob_jid]).await;
     let n = bob.notification("the invitation", &room).await;
@@ -2517,7 +2523,10 @@ async fn private_group_chats() {
     alice.online().await;
 
     // Alice joins: the room has its name, and encrypts for Bob.
-    alice.send(RoomCommand::Join(room.clone()));
+    alice.send(RoomCommand::Join {
+        target: room.clone(),
+        via: Vec::new(),
+    });
     alice.expect("the room joined", ready(&room)).await;
     alice
         .contact("the room's name", &room, |c| c.name == "Book club")
@@ -2633,7 +2642,10 @@ async fn group_omemo_with_python(legacy_only: bool) {
     let mut bot = EchoBot::start(&server, &python, &bot_jid, Some(&room), legacy_only).await;
     let me = Vireo::sign_in(&server, &me_jid);
     me.online().await;
-    me.send(RoomCommand::Join(room.clone()));
+    me.send(RoomCommand::Join {
+        target: room.clone(),
+        via: Vec::new(),
+    });
     me.expect("the room joined", ready(&room)).await;
     me.open(&room);
     me.security("encryption for the bot", &room, |s| {
@@ -3134,9 +3146,15 @@ async fn sessions_left_to_the_server_push_for_group_chats() {
     bob.online().await;
     let alice = Vireo::sign_in(&server, &alice_jid);
     alice.online().await;
-    alice.send(RoomCommand::Join(room.clone()));
+    alice.send(RoomCommand::Join {
+        target: room.clone(),
+        via: Vec::new(),
+    });
     alice.expect("the room joined", ready(&room)).await;
-    bob.send(RoomCommand::Join(room.clone()));
+    bob.send(RoomCommand::Join {
+        target: room.clone(),
+        via: Vec::new(),
+    });
     bob.expect("the room joined", ready(&room)).await;
     alice
         .contact("Bob online", &bob_jid, |c| {
@@ -3180,7 +3198,10 @@ async fn sessions_left_to_the_server_push_for_group_chats() {
     let (bob_id_jid, bob_id, bob_dir) = bob.shutdown().await;
     let bob = Vireo::start(&bob_id_jid, bob_id, StartMode::Restore, bob_dir);
     bob.online().await;
-    bob.send(RoomCommand::Join(room.clone()));
+    bob.send(RoomCommand::Join {
+        target: room.clone(),
+        via: Vec::new(),
+    });
     bob.expect("the room joined again", ready(&room)).await;
     let early = tokio::time::timeout(Duration::from_secs(5), app_server.published.recv()).await;
     assert!(early.is_err(), "pushed for presence");
@@ -3635,7 +3656,10 @@ async fn moderating_a_room() {
         notice.contains("removed") && notice.contains("Off topic"),
         "{notice}"
     );
-    carol.send(RoomCommand::Join(room.clone()));
+    carol.send(RoomCommand::Join {
+        target: room.clone(),
+        via: Vec::new(),
+    });
     carol.expect("back in the room", ready(&room)).await;
     alice
         .members("Carol back", &room, |m| power_of(m, &carol_id).is_some())
@@ -3664,7 +3688,10 @@ async fn moderating_a_room() {
             !m.iter().any(|m| m.membership == Membership::Banned)
         })
         .await;
-    carol.send(RoomCommand::Join(room.clone()));
+    carol.send(RoomCommand::Join {
+        target: room.clone(),
+        via: Vec::new(),
+    });
     carol.expect("back again", ready(&room)).await;
 }
 
@@ -3685,7 +3712,10 @@ async fn readers_and_reactions_in_a_room() {
     alice.online().await;
     // Alice first, as Bob's keys are published by now.
     for (who, other) in [(&alice, &bob_jid), (&bob, &alice_jid)] {
-        who.send(RoomCommand::Join(room.clone()));
+        who.send(RoomCommand::Join {
+            target: room.clone(),
+            via: Vec::new(),
+        });
         who.expect("the room joined", ready(&room)).await;
         who.open(&room);
         // By then the room is known to be private.
@@ -3797,7 +3827,10 @@ async fn asking_to_write_and_closing_a_room() {
         })
         .await;
 
-    bob.send(RoomCommand::Join(room.clone()));
+    bob.send(RoomCommand::Join {
+        target: room.clone(),
+        via: Vec::new(),
+    });
     bob.expect("the room joined", ready(&room)).await;
     bob.open(&room);
     let bob_details = bob
@@ -3956,7 +3989,10 @@ async fn browsing_public_rooms() {
     .await;
 
     // A room found joins.
-    bob.send(RoomCommand::Join(public.clone()));
+    bob.send(RoomCommand::Join {
+        target: public.clone(),
+        via: Vec::new(),
+    });
     bob.expect("the room joined", ready(&public)).await;
     let found = listed(None, tag).await;
     assert!(found[0].joined);
@@ -4075,7 +4111,10 @@ async fn moderating_messages() {
     // The room's archive has it removed too.
     let laptop = Vireo::sign_in(&server, &alice_jid);
     laptop.online().await;
-    laptop.send(RoomCommand::Join(room.clone()));
+    laptop.send(RoomCommand::Join {
+        target: room.clone(),
+        via: Vec::new(),
+    });
     laptop.expect("the room joined", ready(&room)).await;
     laptop.open(&room);
     // ejabberd drops it from the archive; others keep a tombstone, shown
@@ -4205,7 +4244,10 @@ async fn changing_nicknames() {
     // of them is known by his occupant id alone.
     let tablet = Vireo::sign_in(&server, &bob_jid);
     tablet.online().await;
-    tablet.send(RoomCommand::Join(room.clone()));
+    tablet.send(RoomCommand::Join {
+        target: room.clone(),
+        via: Vec::new(),
+    });
     tablet.expect("the room joined", ready(&room)).await;
     tablet.open(&room);
     let (mut before, mut after) = (None, None);
@@ -4309,7 +4351,10 @@ async fn private_messages_in_a_room() {
     // Another device of Bob's reads the chat from his archive.
     let tablet = Vireo::sign_in(&server, &bob_jid);
     tablet.online().await;
-    tablet.send(RoomCommand::Join(room.clone()));
+    tablet.send(RoomCommand::Join {
+        target: room.clone(),
+        via: Vec::new(),
+    });
     tablet.expect("the room joined", ready(&room)).await;
     to_alice(&tablet);
     tablet
@@ -4529,7 +4574,10 @@ async fn threads_start_at_a_message_and_stay_together() {
     for (who, other) in [(&alice, &bob_jid), (&bob, &alice_jid)] {
         who.security("encryption", other, |s| s.available && s.enabled)
             .await;
-        who.send(RoomCommand::Join(room.clone()));
+        who.send(RoomCommand::Join {
+            target: room.clone(),
+            via: Vec::new(),
+        });
         who.expect("the room joined", ready(&room)).await;
         who.open(&room);
         who.security("the room's encryption", &room, |s| {
@@ -4848,7 +4896,10 @@ async fn older_clients_see_the_picture_and_the_rooms() {
     contact.ask("", &format!("<photo>{hash}</photo>")).await;
 
     let room = "tea@conference.plain.localhost".to_owned();
-    alice.send(RoomCommand::Join(room.clone()));
+    alice.send(RoomCommand::Join {
+        target: room.clone(),
+        via: Vec::new(),
+    });
     alice.expect("the room joined", ready(&room)).await;
     let list = older
         .until("the room in the list", LEGACY_PEP, |a| a.contains(&room))

@@ -165,6 +165,15 @@ impl ChatState {
                     cx.emit(ChatEvent::TimelineChanged(id, conversation));
                 }
             }
+            TimelineEvent::MessageFound {
+                conversation,
+                message,
+                result,
+            } => {
+                if is_active {
+                    cx.emit(ChatEvent::MessageFound(conversation, message, result));
+                }
+            }
             TimelineEvent::HistoryPageFinished {
                 conversation,
                 thread,
@@ -290,6 +299,7 @@ impl ChatState {
             }
             RoomEvent::ConversationReady(conversation) => {
                 self.open_when_listed = Some((id.clone(), conversation, None));
+                self.message_when_open = self.after_joining.take();
                 self.open_ready_conversation(cx);
             }
             RoomEvent::ConversationUpserted(mut conversation) => {
@@ -376,15 +386,21 @@ impl ChatState {
                 }
             }
             RoomEvent::RoomPreview { target, result } => {
-                if let Ok(preview) = &result {
+                let joined = result.as_ref().ok().and_then(|preview| {
                     account.request_avatars(preview.room.avatar.as_ref());
-                }
+                    account.is_in(preview).then(|| preview.room.id.clone())
+                });
                 if let Some(previewed) = self
                     .previewed
                     .as_mut()
                     .filter(|p| is_active && p.target == target)
                 {
                     previewed.result = Some(result);
+                    if let Some(room) = joined.filter(|_| previewed.linked) {
+                        let message = previewed.message.take();
+                        self.previewed = None;
+                        cx.emit(ChatEvent::RoomLinked(room, message));
+                    }
                 }
             }
             RoomEvent::SpaceRooms {

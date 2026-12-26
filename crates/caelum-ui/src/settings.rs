@@ -411,6 +411,12 @@ impl SettingsPanel {
         cx.notify();
     }
 
+    /// Goes away, whatever it shows.
+    pub fn close(&mut self, cx: &mut Context<Self>) {
+        self.open = None;
+        cx.notify();
+    }
+
     fn send(&self, command: impl Into<BackendCommand>, cx: &mut Context<Self>) {
         if let Some(account) = self
             .open

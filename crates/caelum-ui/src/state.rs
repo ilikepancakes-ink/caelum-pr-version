@@ -244,6 +244,17 @@ impl Account {
         self.handle.send(command);
     }
 
+    /// Whether the user is in the room of a preview: they may have joined
+    /// since.
+    pub fn is_in(&self, preview: &caelum_core::RoomPreview) -> bool {
+        let room = &preview.room;
+        room.joined
+            || self
+                .conversations
+                .get(&room.id)
+                .is_some_and(|c| c.invite.is_none())
+    }
+
     /// The picture known by `key`, once loaded.
     pub fn avatar_image(&self, key: Option<&str>) -> Option<Picture> {
         match self.avatars.get(key?)? {
@@ -353,6 +364,13 @@ pub struct RoomForm {
 pub struct PreviewedRoom {
     /// The address it was asked for by, which joining goes by too.
     pub target: String,
+    /// Servers to reach it through.
+    pub via: Vec<String>,
+    /// The user followed a link to it, which opens it without asking if they
+    /// are in it already.
+    pub linked: bool,
+    /// The message in it that the link is to.
+    pub message: Option<String>,
     /// `None` until the server answered.
     pub result: Option<Result<caelum_core::RoomPreview, String>>,
 }
@@ -442,6 +460,15 @@ pub enum ChatEvent {
     PushKey(AccountId, Option<String>),
     /// The file asked for early at this path is on its way.
     Arriving(PathBuf, Arc<caelum_core::Arriving>),
+    /// The user is in the room they followed a link to; the link may be to
+    /// a message in it.
+    RoomLinked(ConversationId, Option<String>),
+    /// The message in the conversation that was looked for.
+    MessageFound(
+        ConversationId,
+        String,
+        Result<caelum_core::FoundMessage, String>,
+    ),
     /// A file the user asked to save is at this path.
     Saved(PathBuf),
     /// The file the user asked to save at this path could not be saved.
@@ -532,6 +559,10 @@ pub struct ChatState {
     /// A conversation the backend reported ready, which opens once it is
     /// listed.
     open_when_listed: Option<(AccountId, ConversationId, Option<String>)>,
+    /// The message to look for in it then.
+    message_when_open: Option<String>,
+    /// The message to look for in the room being joined.
+    after_joining: Option<String>,
     /// Image previews of the open conversation's messages, by message id.
     previews: HashMap<String, Preview>,
     /// How far attachments of the open conversation have downloaded, by
@@ -559,6 +590,8 @@ pub struct ChatState {
     before_page: Option<ConversationId>,
     /// The room the user looks at before joining it.
     pub previewed: Option<PreviewedRoom>,
+    /// The person, by their address, whom the user followed a link to.
+    pub previewed_person: Option<String>,
     /// The settings of a room the user changes (XMPP).
     pub room_form: Option<RoomForm>,
     /// The search of the open conversation, while it shows.
@@ -662,6 +695,8 @@ impl ChatState {
             marked_read: None,
             window_active: true,
             open_when_listed: None,
+            message_when_open: None,
+            after_joining: None,
             previews: HashMap::new(),
             downloads: HashMap::new(),
             saving: HashMap::new(),
@@ -675,6 +710,7 @@ impl ChatState {
             space_rooms: None,
             before_page: None,
             previewed: None,
+            previewed_person: None,
             room_form: None,
             search: None,
             directory: None,
@@ -1100,6 +1136,7 @@ impl ChatState {
             self.space = None;
             self.space_rooms = None;
             self.previewed = None;
+            self.previewed_person = None;
             self.room_form = None;
             self.directory = None;
             self.before_page = None;
@@ -1518,6 +1555,7 @@ impl ChatState {
         // That of a call names no thread.
         let thread = thread.filter(|t| caelum_core::called(t).is_none());
         self.open_when_listed = Some((account, conversation, thread));
+        self.message_when_open = None;
         self.open_ready_conversation(cx);
     }
 
@@ -2603,11 +2641,48 @@ impl ChatState {
             self.join(target);
             return;
         }
-        self.send_active(RoomCommand::PreviewRoom(target.clone()));
+        self.preview_room(target, Vec::new(), false, None, cx);
+    }
+
+    /// Opens the room a link is to, at the message if it is to one. Shows
+    /// the room first if the user is not in it.
+    pub fn follow_room_link(
+        &mut self,
+        room: String,
+        via: Vec<String>,
+        message: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.preview_room(room, via, true, message, cx);
+    }
+
+    fn preview_room(
+        &mut self,
+        target: String,
+        via: Vec<String>,
+        linked: bool,
+        message: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.send_active(RoomCommand::PreviewRoom {
+            target: target.clone(),
+            via: via.clone(),
+        });
+        self.previewed_person = None;
         self.previewed = Some(PreviewedRoom {
             target,
+            via,
+            linked,
+            message,
             result: None,
         });
+        cx.notify();
+    }
+
+    /// Shows who a link is to.
+    pub fn preview_person(&mut self, id: String, cx: &mut Context<Self>) {
+        self.previewed = None;
+        self.previewed_person = Some(id);
         cx.notify();
     }
 
@@ -2633,13 +2708,35 @@ impl ChatState {
 
     pub fn close_preview(&mut self, cx: &mut Context<Self>) {
         self.previewed = None;
+        self.previewed_person = None;
         cx.notify();
     }
 
     pub fn join(&mut self, target: String) {
-        if let Some(account) = self.active() {
-            account.send(RoomCommand::Join(target));
+        self.join_at(target, Vec::new(), None);
+    }
+
+    /// Joins the room shown in the dialog, and goes to the message in it
+    /// that the user followed a link to.
+    pub fn join_previewed(&mut self, cx: &mut Context<Self>) {
+        if let Some(room) = self.previewed.take() {
+            self.join_at(room.target, room.via, room.message);
+            cx.notify();
         }
+    }
+
+    fn join_at(&mut self, target: String, via: Vec<String>, message: Option<String>) {
+        self.after_joining = message;
+        self.send_active(RoomCommand::Join { target, via });
+    }
+
+    /// Looks for the message a link is to; [`ChatEvent::MessageFound`]
+    /// answers.
+    pub fn find_message(&self, conversation: ConversationId, message: String) {
+        self.send_active(ConversationCommand::FindMessage {
+            conversation,
+            message,
+        });
     }
 
     /// Adds a contact (XMPP) or starts a direct chat (Matrix) on the
@@ -2694,6 +2791,7 @@ impl ChatState {
             return;
         }
         self.open_when_listed = None;
+        let ready = conversation.clone();
         if self.active_account.as_ref() == Some(&account_id) {
             if self.active_conversation.as_ref() != Some(&conversation) {
                 self.open_room(conversation, thread.is_none(), cx);
@@ -2702,6 +2800,10 @@ impl ChatState {
                 self.open_thread(root, cx);
             } else {
                 self.close_thread(cx);
+            }
+            // Joined through a link to a message.
+            if let Some(message) = self.message_when_open.take() {
+                self.find_message(ready, message);
             }
         }
     }
@@ -3140,7 +3242,9 @@ pub fn message_link(message: &Message) -> Option<&str> {
     {
         return None;
     }
+    // One into a chat opens here, and has no page to show.
     caelum_core::links::first_link(&message.body)
+        .filter(|link| caelum_core::chat_link(link).is_none())
 }
 
 #[cfg(test)]

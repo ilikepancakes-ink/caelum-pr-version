@@ -171,6 +171,7 @@ mod header;
 mod info;
 #[cfg(test)]
 mod layout_tests;
+mod links;
 mod location;
 mod media;
 mod message;
@@ -264,6 +265,9 @@ pub struct CaelumApp {
     /// the background.
     kept_alive: Option<bool>,
     compact: bool,
+    /// The link the app was opened with, until an account that is connected
+    /// can follow it.
+    link_to_follow: Option<caelum_core::ChatLink>,
     /// The zoom factor the timeline was last measured at.
     zoom: f32,
     /// The menu last open, shown while it fades away.
@@ -763,6 +767,7 @@ impl CaelumApp {
                     .children(self.render_report_dialog(&palette, window, cx))
                     .children(self.render_room_form(&palette, window, cx))
                     .children(self.render_room_preview(&palette, cx))
+                    .children(self.render_person_preview(&palette, cx))
                     .children(self.render_add_box(&palette, window, cx))
             })
             .child(self.about.clone())

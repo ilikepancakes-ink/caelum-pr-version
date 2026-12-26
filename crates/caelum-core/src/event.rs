@@ -204,6 +204,13 @@ pub enum TimelineEvent {
         root: String,
         followed: bool,
     },
+    /// The message a `FindMessage` asked for.
+    MessageFound {
+        conversation: ConversationId,
+        message: String,
+        /// Where it is, or why it cannot show.
+        result: Result<FoundMessage, String>,
+    },
     /// Every conversation the user shares their live location in now.
     LiveShares(Vec<crate::LiveShare>),
     /// Whether replies the user has not seen came to threads of a

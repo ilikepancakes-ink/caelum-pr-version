@@ -179,6 +179,8 @@ impl LoginView {
                     ChatEvent::TimelineChanged(..)
                     | ChatEvent::PreviewChanged(..)
                     | ChatEvent::LinkPreviewChanged(..)
+                    | ChatEvent::RoomLinked(..)
+                    | ChatEvent::MessageFound(..)
                     | ChatEvent::Notify(..)
                     | ChatEvent::DismissNotification(..)
                     | ChatEvent::PushKey(..)

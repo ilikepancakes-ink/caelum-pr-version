@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- What Anemo needs beyond android/app/src/main/AndroidManifest.xml: only
-     Matrix has live locations. -->
+     Matrix has live locations, and links of its own. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
@@ -11,6 +11,26 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
 
     <application>
+        <!-- Links to people, rooms and messages. Android opens those to
+             matrix.to in the browser unless the user chooses this app for
+             them in its settings, as only the site itself could ask for
+             more. -->
+        <activity android:name="im.caelum.app.MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="matrix" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:host="matrix.to" />
+            </intent-filter>
+        </activity>
+
         <service
             android:name="im.caelum.app.ConnectionService"
             android:foregroundServiceType="specialUse|location|microphone|camera|mediaProjection"

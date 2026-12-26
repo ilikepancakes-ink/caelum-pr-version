@@ -280,25 +280,57 @@ mod android {
         }
     }
 
-    /// Where what the user does with notifications goes: a channel to the
-    /// window, or, until it exists, a queue.
-    enum Opened {
-        Waiting(Vec<NotificationResponse>),
-        Open(async_channel::Sender<NotificationResponse>),
+    /// Where what the activity was opened with goes: a channel to the window,
+    /// or, until it exists, a queue.
+    enum Opened<T> {
+        Waiting(Vec<T>),
+        Open(async_channel::Sender<T>),
+    }
+
+    impl<T> Opened<T> {
+        /// Hands `item` to the window.
+        fn push(opened: &Mutex<Self>, item: T) {
+            match &mut *opened.lock().unwrap_or_else(|e| e.into_inner()) {
+                Self::Waiting(queue) => queue.push(item),
+                Self::Open(sender) => {
+                    sender.try_send(item).ok();
+                }
+            }
+        }
+
+        /// What came so far and what comes, for the window.
+        fn receive(opened: &Mutex<Self>) -> async_channel::Receiver<T> {
+            let (sender, receiver) = async_channel::unbounded();
+            let mut opened = opened.lock().unwrap_or_else(|e| e.into_inner());
+            if let Self::Waiting(queue) = &mut *opened {
+                for item in queue.drain(..) {
+                    sender.try_send(item).ok();
+                }
+            }
+            *opened = Self::Open(sender);
+            receiver
+        }
     }
 
     /// Hands what the user did with a notification to the window.
     pub(crate) fn notification_answered(tag: String, action: NotificationAction) {
-        let mut opened = OPENED.lock().unwrap_or_else(|e| e.into_inner());
-        match &mut *opened {
-            Opened::Waiting(queue) => queue.push((tag, action)),
-            Opened::Open(sender) => {
-                sender.try_send((tag, action)).ok();
-            }
-        }
+        Opened::push(&OPENED, (tag, action));
     }
 
-    static OPENED: Mutex<Opened> = Mutex::new(Opened::Waiting(Vec::new()));
+    static OPENED: Mutex<Opened<NotificationResponse>> = Mutex::new(Opened::Waiting(Vec::new()));
+    /// The links that other apps opened this one with.
+    static LINKS: Mutex<Opened<String>> = Mutex::new(Opened::Waiting(Vec::new()));
+
+    /// Called by `im.caelum.app.MainActivity` on the UI thread when a link
+    /// opened it, perhaps before the library's window exists.
+    #[unsafe(no_mangle)]
+    extern "system" fn Java_im_caelum_app_MainActivity_nativeLinkOpened<'local>(
+        mut env: ::jni::EnvUnowned<'local>,
+        _class: ::jni::objects::JClass<'local>,
+        link: ::jni::objects::JString<'local>,
+    ) {
+        Opened::push(&LINKS, argument(&mut env, &link));
+    }
 
     /// Called by `im.caelum.app.MainActivity` on the UI thread when a
     /// notification opened it, perhaps before the library's window exists;
@@ -615,16 +647,6 @@ mod android {
     }
 
     fn hooks() -> PlatformHooks {
-        let (opened_tx, notification_actions) = async_channel::unbounded();
-        {
-            let mut opened = OPENED.lock().unwrap_or_else(|e| e.into_inner());
-            if let Opened::Waiting(queue) = &mut *opened {
-                for answer in queue.drain(..) {
-                    opened_tx.try_send(answer).ok();
-                }
-            }
-            *opened = Opened::Open(opened_tx);
-        }
         PlatformHooks {
             safe_area: Some(Arc::new(|| {
                 jni::platform()
@@ -655,7 +677,8 @@ mod android {
                 }
             })),
             notifier: Some(Rc::new(AndroidNotifier)),
-            notification_actions: Some(notification_actions),
+            notification_actions: Some(Opened::receive(&OPENED)),
+            links: Some(Opened::receive(&LINKS)),
             keep_alive: Some(Arc::new(keep_alive)),
             background: Some(BackgroundHooks {
                 state: Arc::new(background_state),

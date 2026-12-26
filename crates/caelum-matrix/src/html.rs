@@ -369,11 +369,11 @@ impl Builder {
     }
 }
 
-/// Links that open in the browser; others, such as `javascript:`, show as
-/// text.
+/// Links that open in the browser or this app; others, such as
+/// `javascript:`, show as text.
 fn is_web_link(href: &str) -> bool {
     let lower = href.to_ascii_lowercase();
-    ["https://", "http://", "mailto:"]
+    ["https://", "http://", "mailto:", "matrix:"]
         .iter()
         .any(|scheme| lower.starts_with(scheme))
 }

@@ -36,7 +36,7 @@ impl Session {
                 room,
                 suggested,
             } => self.set_suggested(space, room, suggested).await?,
-            RoomCommand::PreviewRoom(target) => self.preview_room(target),
+            RoomCommand::PreviewRoom { target, via } => self.preview_room(target, &via),
             RoomCommand::Invite {
                 conversation,
                 address,
@@ -59,7 +59,7 @@ impl Session {
                 Some(listing) if more && listing.space == space => listing.more(),
                 _ => self.list_space(space).await?,
             },
-            RoomCommand::Join(target) => self.join(target).await?,
+            RoomCommand::Join { target, via } => self.join(target, &via).await?,
             RoomCommand::FetchSettingsForm(conversation) => {
                 self.fetch_permissions(conversation).await?
             }

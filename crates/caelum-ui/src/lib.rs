@@ -171,6 +171,9 @@ pub struct PlatformHooks {
     pub notifier: Option<Rc<dyn Notifier>>,
     /// What the user did with notifications, by their tags.
     pub notification_actions: Option<async_channel::Receiver<NotificationResponse>>,
+    /// Links to people and rooms ([`caelum_core::AppInfo::scheme`]) that the
+    /// system opened the app with.
+    pub links: Option<async_channel::Receiver<String>>,
     /// Keeps the app connected while it is in the background, with `true`
     /// while any account is signed in (Android's foreground service).
     pub keep_alive: Option<Arc<dyn Fn(bool)>>,

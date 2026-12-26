@@ -7,36 +7,51 @@
 /// The first web link in `text`, without punctuation that ends the
 /// sentence around it.
 pub fn first_link(text: &str) -> Option<&str> {
-    text.split(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '“' | '”'))
-        .find_map(|word| {
-            let start = word.find("https://").or_else(|| word.find("http://"))?;
-            // A link inside a word, such as "xhttps://", is not one.
-            if word[..start]
-                .chars()
-                .next_back()
-                .is_some_and(char::is_alphanumeric)
-            {
-                return None;
-            }
-            let link = trim_link(&word[start..]);
-            let host = link.split_once("://")?.1;
-            (!host.is_empty() && !host.starts_with('/')).then_some(link)
-        })
+    text.split(is_break).find_map(web_link)
 }
 
-/// Where each web link in `text` is, as byte ranges, by the rules of
-/// [`first_link`].
+fn is_break(c: char) -> bool {
+    c.is_whitespace() || matches!(c, '<' | '>' | '"' | '“' | '”')
+}
+
+fn web_link(word: &str) -> Option<&str> {
+    let link = link_from(word, "https://").or_else(|| link_from(word, "http://"))?;
+    let host = link.split_once("://")?.1;
+    (!host.is_empty() && !host.starts_with('/')).then_some(link)
+}
+
+/// A link to somebody or something in a chat, by the scheme this app opens
+/// (`matrix:r/room:example.org`).
+fn own_link<'a>(word: &'a str, scheme: Option<&str>) -> Option<&'a str> {
+    let scheme = format!("{}:", scheme?);
+    let link = link_from(word, &scheme)?;
+    link.get(scheme.len()..)?.contains('/').then_some(link)
+}
+
+/// The link in `word` that starts as `start` says.
+fn link_from<'a>(word: &'a str, start: &str) -> Option<&'a str> {
+    let at = word.find(start)?;
+    // A link inside a word, such as "xhttps://", is not one.
+    let inside = word[..at]
+        .chars()
+        .next_back()
+        .is_some_and(char::is_alphanumeric);
+    (!inside).then(|| trim_link(&word[at..]))
+}
+
+/// Where each link in `text` that the app can open is, as byte ranges, by
+/// the rules of [`first_link`].
 pub fn all_links(text: &str) -> Vec<std::ops::Range<usize>> {
+    let scheme = crate::app().scheme;
     let mut found = Vec::new();
     let mut word_start = None;
-    let is_break = |c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '“' | '”');
     for (i, c) in text.char_indices().chain([(text.len(), ' ')]) {
         match (is_break(c), word_start) {
             (true, Some(start)) => {
                 word_start = None;
                 let word = &text[start..i];
-                if let Some(link) = first_link(word) {
-                    // `first_link` returns a slice of `word`.
+                if let Some(link) = web_link(word).or_else(|| own_link(word, scheme)) {
+                    // Both return a slice of `word`.
                     let at = start + (link.as_ptr() as usize - word.as_ptr() as usize);
                     found.push(at..at + link.len());
                 }
@@ -273,6 +288,23 @@ mod tests {
         let text = "a https://one.example/x, b “http://two.example” c xhttps://no.example";
         let found: Vec<&str> = all_links(text).into_iter().map(|r| &text[r]).collect();
         assert_eq!(found, vec!["https://one.example/x", "http://two.example"]);
+    }
+
+    #[test]
+    fn links_of_the_apps_own_scheme_are_found() {
+        // Tests are Anemo.
+        let text = "ask (matrix:u/ann:example.org), see matrix:r/room:example.org?via=a.example. \
+                    Not matrix: or matrix:x or amatrix:u/a.";
+        let found: Vec<&str> = all_links(text).into_iter().map(|r| &text[r]).collect();
+        assert_eq!(
+            found,
+            [
+                "matrix:u/ann:example.org",
+                "matrix:r/room:example.org?via=a.example"
+            ]
+        );
+        assert_eq!(first_link(text), None, "it has no preview");
+        assert_eq!(own_link("matrix:u/ann:example.org", None), None);
     }
 
     #[test]

@@ -31,6 +31,10 @@ spec features and MSCs one by one.
   decline invitations. Before you join a room by its address, Anemo shows its
   name, topic, members and who can join. Joining a room that takes requests
   asks to join; its members let you in from the list of them.
+- Links to people, rooms and messages (`matrix:` and `https://matrix.to`) open
+  in Anemo, those of other apps too where the system knows `matrix:` links:
+  on Linux after `scripts/install-linux.sh anemo`, and on Windows once Anemo
+  ran, unless another app has them.
 - Create group rooms, private and encrypted or public, and invite people. The
   panel beside a room says what it is about and who is in it, and invites
   someone where your power level allows.

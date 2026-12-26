@@ -105,11 +105,12 @@ impl CaelumApp {
         if target.is_empty() {
             return;
         }
-        self.chat.update(cx, |chat, cx| match kind {
-            AddBox::Room => chat.look_at(target, cx),
-            AddBox::Contact => chat.add_contact(target),
-            AddBox::Create | AddBox::Space | AddBox::Subspace => {}
-        });
+        match (caelum_core::chat_link(&target), kind) {
+            // An address copied as a link.
+            (Some(link), _) => self.open_chat_link(link, window, cx),
+            (None, AddBox::Room) => self.chat.update(cx, |chat, cx| chat.look_at(target, cx)),
+            (None, _) => self.chat.update(cx, |chat, _| chat.add_contact(target)),
+        }
         input.update(cx, |s, cx| s.set_value("", window, cx));
         self.add_box = None;
         cx.notify();

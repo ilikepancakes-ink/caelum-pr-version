@@ -23,6 +23,7 @@ mod error;
 mod history;
 mod html;
 mod identity;
+mod links;
 mod live_location;
 mod manage;
 mod media;
@@ -162,6 +163,7 @@ impl StoredSession {
 pub const BACKEND: caelum_core::Backend = caelum_core::Backend {
     run: |ctx| Box::pin(run(ctx)),
     live_share_until,
+    chat_link: links::chat_link,
 };
 
 /// Runs one Matrix account until it logs out, shuts down or the UI goes away.

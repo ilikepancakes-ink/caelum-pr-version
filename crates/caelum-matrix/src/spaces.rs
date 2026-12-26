@@ -252,23 +252,27 @@ impl Session {
         Ok(())
     }
 
-    /// The servers to reach a room through that the user found in a space
-    /// or a directory.
-    fn via(&self, room: &str) -> Vec<OwnedServerName> {
-        let mut via = self
-            .space_listing
-            .as_ref()
-            .map(|listing| listing.via(room))
-            .unwrap_or_default();
+    /// The servers to reach a room through: those `given` with it, and those
+    /// of the space or directory the user found it in.
+    fn via(&self, room: &str, given: &[String]) -> Vec<OwnedServerName> {
+        let mut via: Vec<OwnedServerName> = given
+            .iter()
+            .filter_map(|server| server.as_str().try_into().ok())
+            .collect();
+        via.extend(
+            self.space_listing
+                .iter()
+                .flat_map(|listing| listing.via(room)),
+        );
         via.extend(self.directory_via(room));
         via
     }
 
     /// Answers `PreviewRoom`.
-    pub(crate) fn preview_room(&self, target: String) {
+    pub(crate) fn preview_room(&self, target: String, via: &[String]) {
         let client = self.client.clone();
         let events = self.ctx.events.clone();
-        let via = self.via(target.trim());
+        let via = self.via(target.trim(), via);
         caelum_core::rt::spawn(async move {
             let result = match <&RoomOrAliasId>::try_from(target.trim()) {
                 Ok(room) => client
@@ -282,12 +286,12 @@ impl Session {
         });
     }
 
-    pub(crate) async fn join(&mut self, target: String) -> Result<()> {
+    pub(crate) async fn join(&mut self, target: String, via: &[String]) -> Result<()> {
         let target = <&RoomOrAliasId>::try_from(target.trim())
             .map_err(|_| anyhow!("not a room ID or alias: {target}"))?;
         // A room listed in a space joins through the servers the
         // space named for it.
-        let via = self.via(target.as_str());
+        let via = self.via(target.as_str(), via);
         let room = match self.client.join_room_by_id_or_alias(target, &via).await {
             Ok(room) => room,
             // A room that takes requests to join refuses the join

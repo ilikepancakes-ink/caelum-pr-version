@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Additional permission under AGPLv3 section 7: see LICENSE-EXCEPTION.md.
 
-//! A room to look at before joining it.
+//! A room to look at before joining it, and a person to look at before
+//! writing to them.
 
 use caelum_core::JoinRule;
 use gpui::{
@@ -151,22 +152,118 @@ impl CaelumApp {
             }
         };
         let found = previewed.result.as_ref().and_then(|r| r.as_ref().ok());
-        // The user may have joined since, or be in it already.
         let joined = found
-            .filter(|p| {
-                p.room.joined
-                    || account
-                        .conversations
-                        .get(&p.room.id)
-                        .is_some_and(|c| c.invite.is_none())
-            })
+            .filter(|p| account.is_in(p))
             .map(|p| p.room.id.clone());
         let action = match (&joined, found) {
             (Some(_), _) => "Open",
             (None, Some(p)) if p.join_rule == Some(JoinRule::Knock) => "Ask to join",
             _ => "Join",
         };
-        let target = previewed.target.clone();
+        let go = button(
+            "preview-join",
+            action,
+            ButtonKind::Primary,
+            palette,
+            cx.listener(move |this, _, window, cx| match joined.clone() {
+                Some(id) => {
+                    this.chat.update(cx, |chat, cx| chat.close_preview(cx));
+                    this.open_known(id, window, cx);
+                }
+                None => this.chat.update(cx, |chat, cx| chat.join_previewed(cx)),
+            }),
+        );
+        Some(self.preview_dialog(body, Some(go.into_any_element()), palette, cx))
+    }
+
+    /// The dialog about the person whom the user followed a link to.
+    pub(super) fn render_person_preview(
+        &self,
+        palette: &Palette,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let chat = self.chat.read(cx);
+        let account = chat.active()?;
+        let id = chat.previewed_person.clone()?;
+        let member = chat
+            .open_members()
+            .and_then(|members| members.iter().find(|m| m.id == id));
+        let chat_with = account
+            .conversations
+            .items()
+            .iter()
+            .find(|c| c.peer.as_ref().is_some_and(|peer| peer.user_id == id));
+        let (name, avatar) = match (member, chat_with) {
+            (Some(member), _) => (member.name.clone(), member.avatar.clone()),
+            (None, Some(chat)) => (chat.name.clone(), chat.avatar.clone()),
+            (None, None) => (id.clone(), None),
+        };
+        let you = account.user_id == id;
+        let muted = palette.muted_foreground;
+        let body = div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .child(avatar_or_image(
+                account.shown_avatar(avatar.as_deref()),
+                &id,
+                &name,
+                48.,
+                palette,
+            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .t_title()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(palette.foreground)
+                            .child(match you {
+                                true => format!("{name} (you)"),
+                                false => name.clone(),
+                            }),
+                    )
+                    .when(name != id, |d| {
+                        d.child(
+                            selectable("person-address", id.clone())
+                                .t_small()
+                                .text_color(muted),
+                        )
+                    }),
+            );
+        let write = (!you).then(|| {
+            button(
+                "person-message",
+                "Message",
+                ButtonKind::Primary,
+                palette,
+                cx.listener(move |this, _, window, cx| {
+                    this.leave_timeline(window, cx);
+                    this.chat.update(cx, |chat, cx| {
+                        chat.close_preview(cx);
+                        // Opens the chat there is, if there is one.
+                        chat.add_contact(id.clone());
+                    });
+                }),
+            )
+            .into_any_element()
+        });
+        Some(self.preview_dialog(body, write, palette, cx))
+    }
+
+    /// A dialog about someone or something, with what the user may do about
+    /// it.
+    fn preview_dialog(
+        &self,
+        body: gpui::Div,
+        action: Option<AnyElement>,
+        palette: &Palette,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let overlay = div()
             .id("preview-overlay")
             .absolute()
@@ -174,59 +271,46 @@ impl CaelumApp {
             .flex()
             .items_center()
             .justify_center();
-        Some(
-            self.hooks
-                .pad_dialog(overlay, 16.)
-                .bg(gpui::black().opacity(0.5))
-                .occlude()
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_4()
-                        .w_full()
-                        .max_w(px(440.))
-                        .p_5()
-                        .rounded(px(12.))
-                        .bg(palette.surface)
-                        .border_1()
-                        .border_color(palette.border)
-                        .shadow_lg()
-                        .child(body)
-                        .child(
-                            div()
-                                .flex()
-                                .justify_end()
-                                .gap_2()
-                                .child(button(
-                                    "preview-cancel",
-                                    "Cancel",
-                                    ButtonKind::Ghost,
-                                    palette,
-                                    cx.listener(|this, _, _, cx| {
-                                        this.chat.update(cx, |chat, cx| chat.close_preview(cx));
-                                    }),
-                                ))
-                                .child(button(
-                                    "preview-join",
-                                    action,
-                                    ButtonKind::Primary,
-                                    palette,
-                                    cx.listener(move |this, _, window, cx| {
-                                        this.chat.update(cx, |chat, cx| chat.close_preview(cx));
-                                        match joined.clone() {
-                                            Some(id) => this.open_known(id, window, cx),
-                                            None => {
-                                                let target = target.clone();
-                                                this.chat.update(cx, |chat, _| chat.join(target));
-                                            }
-                                        }
-                                    }),
-                                )),
-                        ),
-                )
-                .into_any_element(),
-        )
+        let close = match action {
+            Some(_) => "Cancel",
+            None => "Close",
+        };
+        self.hooks
+            .pad_dialog(overlay, 16.)
+            .bg(gpui::black().opacity(0.5))
+            .occlude()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .w_full()
+                    .max_w(px(440.))
+                    .p_5()
+                    .rounded(px(12.))
+                    .bg(palette.surface)
+                    .border_1()
+                    .border_color(palette.border)
+                    .shadow_lg()
+                    .child(body)
+                    .child(
+                        div()
+                            .flex()
+                            .justify_end()
+                            .gap_2()
+                            .child(button(
+                                "preview-cancel",
+                                close,
+                                ButtonKind::Ghost,
+                                palette,
+                                cx.listener(|this, _, _, cx| {
+                                    this.chat.update(cx, |chat, cx| chat.close_preview(cx));
+                                }),
+                            ))
+                            .children(action),
+                    ),
+            )
+            .into_any_element()
     }
 
     /// Opens a conversation the user is in, or a space's rooms.

@@ -442,19 +442,32 @@ fn action(button: Option<&str>) -> NotificationAction {
 /// The notification that opened this page, and what the user did with it,
 /// which the service worker puts in the address.
 pub fn opened_with() -> Option<NotificationResponse> {
+    let (button, conversation) = in_address(&["open", ANSWER_ACTION])?;
+    Some((conversation, action(Some(&button))))
+}
+
+/// The link that the browser opened the page with, as the app's manifest
+/// says (`protocol_handlers`).
+pub fn opened_link() -> Option<String> {
+    Some(in_address(&["link"])?.1)
+}
+
+/// What the page's address says after its `#`, as `name=value`, if the name
+/// is one of `names`. It is taken out, so that loading the page again does
+/// not open it again.
+fn in_address(names: &[&str]) -> Option<(String, String)> {
     let window = web_sys::window()?;
     let location = window.location();
     let hash = location.hash().ok()?;
-    let (button, conversation) = hash.strip_prefix('#')?.split_once('=')?;
-    if !["open", ANSWER_ACTION].contains(&button) {
+    let (name, value) = hash.strip_prefix('#')?.split_once('=')?;
+    if !names.contains(&name) {
         return None;
     }
-    let conversation = js_sys::decode_uri_component(conversation).ok()?;
+    let value = js_sys::decode_uri_component(value).ok()?;
     let search = location.search().unwrap_or_default();
     let address = format!("{}{search}", location.pathname().ok()?);
-    // So that loading the page again does not open it again.
     let _ = window
         .history()
         .and_then(|h| h.replace_state_with_url(&JsValue::NULL, "", Some(&address)));
-    Some((conversation.into(), action(Some(button))))
+    Some((name.to_owned(), value.into()))
 }

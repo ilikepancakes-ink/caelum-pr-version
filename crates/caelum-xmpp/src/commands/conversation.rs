@@ -114,6 +114,7 @@ impl Session {
             command @ (ConversationCommand::SetMarkedUnread { .. }
             | ConversationCommand::SearchFurther { .. }
             | ConversationCommand::StopSearch(_)
+            | ConversationCommand::FindMessage { .. }
             | ConversationCommand::SetTag { .. }) => {
                 caelum_core::unsupported(Protocol::Xmpp, &command)
             }

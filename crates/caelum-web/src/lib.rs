@@ -161,11 +161,16 @@ fn hooks(root: &std::path::Path, camera: Option<caelum_ui::QrScanner>) -> caelum
     if let Some(opened) = push::opened_with() {
         let _ = act.try_send(opened);
     }
+    let (links_tx, links) = async_channel::unbounded();
+    if let Some(link) = push::opened_link() {
+        let _ = links_tx.try_send(link);
+    }
     let (web_push, push_hooks) = push::WebPush::start(act.clone()).unzip();
     let notifier = notifications::WebNotifier::start(web_push, act);
     caelum_ui::PlatformHooks {
         notifier: Some(Rc::new(notifier)),
         notification_actions: Some(actions),
+        links: Some(links),
         push: push_hooks,
         pick_file: Some(files::picker(root.join("media").join("uploads"))),
         save_download: Some(files::downloader()),

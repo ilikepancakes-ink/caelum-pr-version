@@ -13,11 +13,11 @@ use super::spaces::SpaceChange;
 use super::*;
 use caelum_core::MessageState;
 use caelum_core::{
-    AccountId, Attachment, AttachmentKind, BackendCommand, BackendEvent, Conversation,
-    ConversationCommand, ConversationId, ConversationKind, JoinRule, Location, MediaCommand,
-    MediaEvent, Message, MessageCommand, PackChange, Protocol, RoomCommand, RoomEvent, RoomPreview,
-    SettingsField, SettingsForm, SettingsInput, SettingsOption, Space, SpaceChild, Storage,
-    ThreadCommand, TimelineEvent,
+    AccountId, Attachment, AttachmentKind, BackendCommand, BackendEvent, ChatLink, Conversation,
+    ConversationCommand, ConversationId, ConversationKind, FoundMessage, JoinRule, Location,
+    MediaCommand, MediaEvent, Message, MessageCommand, PackChange, Protocol, RoomCommand,
+    RoomEvent, RoomPreview, SettingsField, SettingsForm, SettingsInput, SettingsOption, Space,
+    SpaceChild, Storage, ThreadCommand, TimelineEvent,
 };
 use gpui::{AppContext as _, Focusable as _, TestAppContext, VisualTestContext};
 
@@ -1903,6 +1903,206 @@ fn an_older_message_is_loaded_to_be_shown(cx: &mut TestAppContext) {
     assert!(app.read_with(&cx, |app, _| app.open.seeking.is_none()));
 }
 
+#[gpui::test]
+fn a_link_to_a_message_opens_its_room_and_thread(cx: &mut TestAppContext) {
+    let (mut cx, app, chat, rx, _dir, id) = chat_fixture(cx);
+    let room = ConversationId("!b:example.org".into());
+    let link = ChatLink::Room {
+        room: room.0.clone(),
+        via: Vec::new(),
+        message: Some("$reply".into()),
+    };
+    app.update_in(&mut cx, |app, window, cx| {
+        app.open_chat_link(link, window, cx)
+    });
+    chat.read_with(&cx, |chat, _| {
+        assert_eq!(chat.active_conversation.as_ref(), Some(&room));
+    });
+    let sent = conversation_commands(&rx);
+    assert!(
+        sent.iter().any(|command| matches!(
+            command,
+            ConversationCommand::FindMessage { conversation, message }
+                if *conversation == room && message == "$reply"
+        )),
+        "{sent:?}"
+    );
+    let found = |cx: &mut VisualTestContext, result| {
+        chat.update(cx, |chat, cx| {
+            let event = TimelineEvent::MessageFound {
+                conversation: room.clone(),
+                message: "$reply".into(),
+                result,
+            };
+            chat.apply_test_event(id.clone(), BackendEvent::Timeline(event), cx);
+        });
+        cx.run_until_parked();
+    };
+    found(&mut cx, Err("Gone.".into()));
+    chat.read_with(&cx, |chat, _| {
+        assert_eq!(chat.notice.as_deref(), Some("Gone."));
+        assert!(chat.thread.is_none());
+    });
+    let place = FoundMessage {
+        thread: Some("$root".into()),
+        timestamp_ms: 10,
+    };
+    found(&mut cx, Ok(place));
+    app.read_with(&cx, |app, cx| {
+        let root = app.chat.read(cx).thread.as_ref().map(|t| t.root.as_str());
+        assert_eq!(root, Some("$root"));
+        assert_eq!(app.open.seeking.as_ref().unwrap().id, "$reply");
+    });
+    chat.update(&mut cx, |chat, cx| {
+        let event = TimelineEvent::ThreadReset {
+            conversation: room.clone(),
+            root: "$root".into(),
+            messages: ["$root", "$reply"]
+                .map(|id| Message::text(id, "@bo:example.org", "hi", 10))
+                .into(),
+        };
+        let loaded = TimelineEvent::HistoryPageFinished {
+            conversation: room.clone(),
+            thread: Some("$root".into()),
+            error: None,
+        };
+        for event in [event, loaded] {
+            chat.apply_test_event(id.clone(), BackendEvent::Timeline(event), cx);
+        }
+    });
+    cx.run_until_parked();
+    app.read_with(&cx, |app, _| {
+        assert_eq!(app.open.jumped.as_deref(), Some("$reply"));
+        assert!(app.open.seeking.is_none());
+    });
+}
+
+#[gpui::test]
+fn a_link_to_a_room_shows_it_first_unless_the_user_is_in_it(cx: &mut TestAppContext) {
+    let (mut cx, app, chat, rx, _dir, id) = chat_fixture(cx);
+    let follow = |cx: &mut VisualTestContext| {
+        let link = ChatLink::Room {
+            room: "#b:example.org".into(),
+            via: vec!["a.example".into()],
+            message: Some("$1".into()),
+        };
+        app.update_in(cx, |app, window, cx| app.open_chat_link(link, window, cx));
+    };
+    let answer = |cx: &mut VisualTestContext, joined| {
+        chat.update(cx, |chat, cx| {
+            let event = RoomEvent::RoomPreview {
+                target: "#b:example.org".into(),
+                result: Ok(RoomPreview {
+                    room: SpaceChild {
+                        id: ConversationId(
+                            if joined { "!b" } else { "!c" }.to_owned() + ":example.org",
+                        ),
+                        name: "B".into(),
+                        topic: None,
+                        avatar: None,
+                        members: 3,
+                        joined,
+                        space: false,
+                        suggested: false,
+                        alias: None,
+                    },
+                    join_rule: Some(JoinRule::Public),
+                    world_readable: false,
+                }),
+            };
+            chat.apply_test_event(id.clone(), BackendEvent::Room(event), cx);
+        });
+        cx.run_until_parked();
+    };
+    let a = ConversationId("!a:example.org".into());
+    let b = ConversationId("!b:example.org".into());
+
+    follow(&mut cx);
+    assert!(matches!(
+        &room_commands(&rx)[..],
+        [RoomCommand::PreviewRoom { target, via }]
+            if target == "#b:example.org" && *via == ["a.example"]
+    ));
+    answer(&mut cx, false);
+    draw(&mut cx);
+    assert!(
+        room_commands(&rx).is_empty(),
+        "nobody joins by a link alone"
+    );
+    chat.update(&mut cx, |chat, cx| {
+        assert_eq!(chat.active_conversation.as_ref(), Some(&a));
+        chat.join_previewed(cx);
+        assert!(chat.previewed.is_none());
+    });
+    assert!(matches!(
+        &room_commands(&rx)[..],
+        [RoomCommand::Join { target, via }]
+            if target == "#b:example.org" && *via == ["a.example"]
+    ));
+    // The message it is to shows once the user is in.
+    chat.update(&mut cx, |chat, cx| {
+        let event = RoomEvent::ConversationReady(b.clone());
+        chat.apply_test_event(id.clone(), BackendEvent::Room(event), cx);
+        assert_eq!(chat.active_conversation.as_ref(), Some(&b));
+    });
+    let finds = |rx| {
+        conversation_commands(rx)
+            .into_iter()
+            .filter(|c| matches!(c, ConversationCommand::FindMessage { conversation, .. } if *conversation == b))
+            .count()
+    };
+    assert_eq!(finds(&rx), 1);
+
+    app.update(&mut cx, |app, cx| app.open_conversation(a, cx));
+    follow(&mut cx);
+    answer(&mut cx, true);
+    chat.read_with(&cx, |chat, _| {
+        assert!(chat.previewed.is_none());
+        assert_eq!(chat.active_conversation.as_ref(), Some(&b));
+    });
+    assert_eq!(finds(&rx), 1);
+}
+
+#[gpui::test]
+fn a_link_to_a_person_shows_them_before_a_chat_starts(cx: &mut TestAppContext) {
+    let (mut cx, app, chat, rx, _dir, _id) = chat_fixture(cx);
+    let press_message = |cx: &mut VisualTestContext| {
+        draw(cx);
+        cx.debug_bounds("person-message")
+    };
+    for (person, writes) in [("@bo:example.org", true), ("@me:example.org", false)] {
+        app.update_in(&mut cx, |app, window, cx| {
+            app.open_chat_link(ChatLink::Person(person.into()), window, cx)
+        });
+        assert_eq!(press_message(&mut cx).is_some(), writes, "{person}");
+        assert_eq!(rx.len(), 0);
+        app.read_with(&cx, |app, cx| {
+            assert_eq!(app.back_target(cx), Some(BackTarget::Preview));
+        });
+    }
+    app.update_in(&mut cx, |app, window, cx| app.system_back(window, cx));
+    assert!(chat.read_with(&cx, |chat, _| chat.previewed_person.is_none()));
+}
+
+#[gpui::test]
+fn the_link_the_app_was_opened_with_waits_for_an_account(cx: &mut TestAppContext) {
+    let (mut cx, app, chat, _rx, _dir, id) = chat_fixture(cx);
+    let shown = |cx: &mut VisualTestContext, event| {
+        chat.update(cx, |chat, cx| chat.apply_test_event(id.clone(), event, cx));
+        cx.run_until_parked();
+        chat.read_with(cx, |chat, _| chat.previewed_person.clone())
+    };
+    shown(&mut cx, BackendEvent::Disconnected("no network".into()));
+    app.update_in(&mut cx, |app, window, cx| {
+        app.link_to_follow = Some(ChatLink::Person("@bo:example.org".into()));
+        app.follow_waiting_link(window, cx);
+    });
+    let trying = BackendEvent::Status("Connecting…".into());
+    assert_eq!(shown(&mut cx, trying), None);
+    let connected = shown(&mut cx, BackendEvent::Status(String::new()));
+    assert_eq!(connected.as_deref(), Some("@bo:example.org"));
+}
+
 /// The commands about rooms the app sent, in order.
 fn room_commands(rx: &async_channel::Receiver<BackendCommand>) -> Vec<RoomCommand> {
     std::iter::from_fn(|| rx.try_recv().ok())
@@ -1941,7 +2141,7 @@ fn a_room_is_shown_before_it_is_joined(cx: &mut TestAppContext) {
     });
     assert!(matches!(
         &room_commands(&rx)[..],
-        [RoomCommand::PreviewRoom(asked)] if *asked == target
+        [RoomCommand::PreviewRoom { target: asked, .. }] if *asked == target
     ));
     let answer = |cx: &mut VisualTestContext, target: &str| {
         let preview = RoomPreview {

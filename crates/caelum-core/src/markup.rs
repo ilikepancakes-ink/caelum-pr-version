@@ -72,7 +72,7 @@ impl Block {
         }
     }
 
-    /// Marks the web links written in the text that no span links yet.
+    /// Marks the links written in the text that no span links yet.
     pub fn find_links(&mut self) {
         if self.kind == BlockKind::Code {
             return;

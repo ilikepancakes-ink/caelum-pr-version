@@ -25,7 +25,8 @@ import dev.gpui.mobile.GpuiInputActivity;
  * The Caelum activity: gpui-mobile's input activity plus soft-keyboard
  * height reporting and opening web pages. Reports the bottom safe area
  * and the keyboard height above it separately, in density-independent pixels.
- * Notifications open it with their tag, which goes to Rust.
+ * Notifications open it with their tag, and links with their address,
+ * which go to Rust.
  */
 public class MainActivity extends GpuiInputActivity {
     private static WeakReference<MainActivity> current = new WeakReference<>(null);
@@ -126,7 +127,7 @@ public class MainActivity extends GpuiInputActivity {
         // super.onCreate loaded the library.
         Push.nativeLoaded = true;
         current = new WeakReference<>(this);
-        notificationOpened(getIntent());
+        opened(getIntent());
         View decor = getWindow().getDecorView();
         decor.setOnApplyWindowInsetsListener((view, insets) -> {
             reportBottomInsets(insets);
@@ -172,7 +173,20 @@ public class MainActivity extends GpuiInputActivity {
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        opened(intent);
+    }
+
+    private void opened(Intent intent) {
         notificationOpened(intent);
+        // A recreated activity, or one opened from the recent apps, gets the
+        // intent it had again.
+        if (intent == null || !Intent.ACTION_VIEW.equals(intent.getAction())
+                || (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) {
+            return;
+        }
+        String link = intent.getDataString();
+        intent.setData(null);
+        if (link != null) nativeLinkOpened(link);
     }
 
     private void notificationOpened(Intent intent) {
@@ -194,4 +208,7 @@ public class MainActivity extends GpuiInputActivity {
 
     /** Opened from a notification, taking the call it is about if so. */
     private static native void nativeNotificationOpened(String tag, boolean takes);
+
+    /** Opened with a link to somebody or something in a chat. */
+    private static native void nativeLinkOpened(String link);
 }

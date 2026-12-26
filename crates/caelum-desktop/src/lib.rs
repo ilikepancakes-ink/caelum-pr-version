@@ -18,6 +18,8 @@ mod notifications;
 #[cfg(any(windows, target_os = "macos", test))]
 mod pictures;
 mod running;
+#[cfg(windows)]
+mod scheme;
 #[cfg(any(windows, test))]
 mod toast_xml;
 #[cfg(windows)]
@@ -38,7 +40,11 @@ pub fn main() -> anyhow::Result<()> {
     let root = Storage::default_root().context("no data directory for this user")?;
     let storage = Storage::new(&root, true)?;
     log::info!("data directory: {}", root.display());
-    let guard = match instance::claim(&root) {
+    let link = std::env::args()
+        .skip(1)
+        .find(|arg| caelum_core::chat_link(arg).is_some());
+    let (asks, asked) = async_channel::unbounded();
+    let guard = match instance::claim(&root, link.as_deref(), asks.clone()) {
         instance::Instance::First(guard) => guard,
         instance::Instance::Running => {
             log::info!("already running on this data directory; showing its window");
@@ -46,11 +52,18 @@ pub fn main() -> anyhow::Result<()> {
         }
     };
 
-    let shown = guard.shown.clone();
-    let hidden = std::env::args().any(|arg| arg == running::HIDDEN);
+    #[cfg(windows)]
+    scheme::register();
+    let hidden = link.is_none() && std::env::args().any(|arg| arg == running::HIDDEN);
     let app = gpui_platform::application().with_assets(caelum_ui::Assets);
     // A click on the Dock's icon.
     app.on_reopen(show);
+    // macOS gives a link to the app that runs, and to one it just started.
+    app.on_open_urls(move |urls| {
+        for url in urls {
+            asks.try_send(Some(url)).ok();
+        }
+    });
     app.run(move |cx| {
         caelum_ui::init(cx);
         cx.on_action(|_: &Quit, cx| cx.quit());
@@ -63,7 +76,14 @@ pub fn main() -> anyhow::Result<()> {
         let tray = std::rc::Rc::new(tray::Tray::new(chosen_tx));
         let running = running::hooks(&root, tray);
         let hidden = hidden && (running.state)().after_close;
-        let hooks = hooks(running);
+        let (links_tx, links) = async_channel::unbounded();
+        if let Some(link) = link {
+            links_tx.try_send(link).ok();
+        }
+        let hooks = caelum_ui::PlatformHooks {
+            links: Some(links),
+            ..hooks(running)
+        };
         if hidden {
             caelum_ui::prepare_main_window(storage, hooks, false, cx);
         } else {
@@ -87,8 +107,11 @@ pub fn main() -> anyhow::Result<()> {
         .detach();
         // A later launch shows this window instead of running twice.
         cx.spawn(async move |cx| {
-            while shown.recv().await.is_ok() {
+            while let Ok(link) = asked.recv().await {
                 cx.update(show);
+                if let Some(link) = link {
+                    links_tx.try_send(link).ok();
+                }
             }
         })
         .detach();

@@ -121,7 +121,7 @@ impl CaelumApp {
             Some(BackTarget::Report)
         } else if signed_in && chat.room_form.is_some() {
             Some(BackTarget::RoomForm)
-        } else if signed_in && chat.previewed.is_some() {
+        } else if signed_in && (chat.previewed.is_some() || chat.previewed_person.is_some()) {
             Some(BackTarget::Preview)
         } else if signed_in && self.add_box.is_some() {
             Some(BackTarget::AddBox)

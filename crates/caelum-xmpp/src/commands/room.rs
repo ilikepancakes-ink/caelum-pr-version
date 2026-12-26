@@ -52,7 +52,7 @@ impl Session {
                 self.list_members(conversation.clone());
                 self.fetch_banned(&BareJid::new(&conversation.0)?).await?;
             }
-            RoomCommand::Join(target) => {
+            RoomCommand::Join { target, .. } => {
                 let room = BareJid::new(target.trim())
                     .map_err(|_| anyhow!("not a room address: {target}"))?;
                 if room.node().is_none() {
@@ -80,7 +80,9 @@ impl Session {
             | RoomCommand::SetInSpace { .. }
             | RoomCommand::MoveInSpace { .. }
             | RoomCommand::SetSuggested { .. }
-            | RoomCommand::PreviewRoom(_)) => caelum_core::unsupported(Protocol::Xmpp, &command),
+            | RoomCommand::PreviewRoom { .. }) => {
+                caelum_core::unsupported(Protocol::Xmpp, &command)
+            }
             command @ (RoomCommand::SetPinned { .. }
             | RoomCommand::SetJoinRule { .. }
             | RoomCommand::SetHistoryVisibility { .. }

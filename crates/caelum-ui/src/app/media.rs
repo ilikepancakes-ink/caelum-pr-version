@@ -32,6 +32,7 @@ use gpui::{
 };
 
 use super::CaelumApp;
+use super::open::Seeking;
 use crate::PlaybackStatus;
 use crate::icons::{Icon, icon};
 use crate::motion::HoverFadeExt as _;
@@ -825,7 +826,10 @@ impl CaelumApp {
             return;
         }
         let loading = chat.active_timeline().is_some_and(|t| t.loading_older);
-        self.open.seeking = Some(caelum_core::file_of(key.lasting()).0.to_owned());
+        self.open.seeking = Some(Seeking {
+            id: caelum_core::file_of(key.lasting()).0.to_owned(),
+            sent_ms: None,
+        });
         // Else once what is on its way is there.
         if !loading {
             self.seek_message(cx);
