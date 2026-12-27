@@ -950,6 +950,7 @@ pub fn touch_handles<M: InputModeKind>(
                     crate::select_handles::paint(edge, end, color, window, cx);
                 }
             }
+            keep_long_press_on_text(&state, window);
             let loupe = Loupe::of(&state, window, cx);
             if let Some(loupe) = &loupe {
                 let selection = state.read(cx).touch_selection();
@@ -1044,6 +1045,35 @@ pub fn touch_handles<M: InputModeKind>(
     )
     .absolute()
     .size_0()
+}
+
+/// Has a finger that held the field's text and now selects more of it count
+/// as on the nearest row once it leaves the text, as with the handles. The
+/// field handles the event itself, so it gets another one in its place.
+fn keep_long_press_on_text<M: InputModeKind>(
+    state: &Entity<InputBaseState<M>>,
+    window: &mut Window,
+) {
+    let state = state.downgrade();
+    window.on_mouse_event(move |event: &LongPressEvent, phase, window, cx| {
+        if !phase.capture() || event.phase != TouchPhase::Moved {
+            return;
+        }
+        let Some(state) = state.upgrade().filter(|s| window.has_long_press_capture(s)) else {
+            return;
+        };
+        let position = crate::insertion::beside_text(state.read(cx), event.position);
+        if position != event.position {
+            cx.stop_propagation();
+            let event = LongPressEvent {
+                position,
+                ..event.clone()
+            };
+            window.defer(cx, move |window, cx| {
+                window.dispatch_event(gpui::PlatformInput::LongPress(event), cx);
+            });
+        }
+    });
 }
 
 /// Has `loupe` follow a finger that held the field's text and now selects
@@ -1691,6 +1721,7 @@ mod tests {
             // Under the "b" and the "g" of a row, held as far beside the caret.
             let along = |at: usize| bounds(&cx, at).left() + px(3.);
             let (beta, gamma) = (along(6), along(11));
+            let (in_beta, in_gamma) = (along(8), along(13));
             let last = text.len() - 16;
             let mut drag = |phase, to| {
                 cx.simulate_event(TouchDragEvent {
@@ -1712,6 +1743,34 @@ mod tests {
                 assert_eq!(drag(TouchPhase::Moved, point(x, y)), 0..to, "{x} {y}");
             }
             drag(TouchPhase::Ended, point(gamma, px(-200.)));
+
+            // So does one that held a word and goes on without lifting, which
+            // selects whole words.
+            input.update(&mut cx, |input, cx| input.set_selected_range(0..0, cx));
+            draw(&mut cx);
+            let mut hold = |phase, to| {
+                cx.simulate_event(gpui::LongPressEvent {
+                    phase,
+                    start_position: start,
+                    position: to,
+                });
+                cx.run_until_parked();
+                draw(&mut cx);
+                input.read_with(&cx, |input, _| input.selected_range())
+            };
+            assert_eq!(hold(TouchPhase::Started, start), 0..5);
+            for (x, y, to) in [
+                (in_beta, start.y, 10),
+                (in_beta, px(400.), last + 10),
+                (in_gamma, px(400.), last + 16),
+                (in_beta, px(-200.), 10),
+                (in_gamma, px(-200.), 16),
+            ] {
+                assert_eq!(hold(TouchPhase::Moved, point(x, y)), 0..to, "{x} {y}");
+            }
+            let end = point(in_beta, px(-200.));
+            hold(TouchPhase::Moved, end);
+            assert_eq!(hold(TouchPhase::Ended, end), 0..10);
         }
     }
 
