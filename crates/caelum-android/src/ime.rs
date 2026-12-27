@@ -7,6 +7,7 @@ use std::ffi::c_void;
 use std::sync::Mutex;
 
 use ::jni::objects::{JIntArray, JObject, JValue};
+use caelum_ui::caret::CaretPicture;
 use caelum_ui::ime::{Buffer, Edit, EditMenu, EditMenuAction, Field};
 use caelum_ui::magnifier::Magnified;
 use caelum_ui::select_handles::HandlePicture;
@@ -128,12 +129,45 @@ pub fn magnify(at: Option<Magnified>) {
     }
 }
 
+/// The caret that Android's own text fields have in this app's theme.
+pub fn draw_caret(color: u32, height: u32) -> Option<CaretPicture> {
+    jni::with_env(|env| {
+        let activity = jni::activity(env)?;
+        let drawn = env
+            .call_method(
+                &activity,
+                ::jni::jni_str!("caelumCaret"),
+                ::jni::jni_sig!("(II)[I"),
+                &[
+                    JValue::Int((color | 0xff00_0000) as i32),
+                    JValue::Int(height as i32),
+                ],
+            )
+            .and_then(|drawn| read_drawn(env, drawn.l()?))
+            .map_err(|e| {
+                env.exception_clear();
+                e.to_string()
+            })?;
+        // The room left of the line and above it, then the picture.
+        Ok(match drawn.as_slice() {
+            [left, top, picture @ ..] => picture_of(picture).map(|picture| CaretPicture {
+                picture,
+                inset: (*left as u32, *top as u32),
+            }),
+            _ => None,
+        })
+    })
+    .inspect_err(|e| log::warn!("drawing the caret: {e}"))
+    .ok()
+    .flatten()
+}
+
 /// The handles that Android's own text fields have in this app's theme.
-pub fn draw_select_handles(color: u32) -> Option<[HandlePicture; 2]> {
-    let draw = |start| {
+pub fn draw_select_handles(color: u32) -> Option<[HandlePicture; 3]> {
+    let draw = |which| {
         jni::with_env(|env| {
             let activity = jni::activity(env)?;
-            draw_select_handle(env, &activity, start, color).map_err(|e| {
+            draw_select_handle(env, &activity, which, color).map_err(|e| {
                 env.exception_clear();
                 e.to_string()
             })
@@ -142,41 +176,49 @@ pub fn draw_select_handles(color: u32) -> Option<[HandlePicture; 2]> {
         .ok()
         .flatten()
     };
-    Some([draw(true)?, draw(false)?])
+    // As caelumSelectHandle numbers them.
+    Some([draw(0)?, draw(1)?, draw(2)?])
 }
 
 fn draw_select_handle(
     env: &mut ::jni::Env,
     activity: &JObject,
-    start: bool,
+    which: i32,
     color: u32,
 ) -> ::jni::errors::Result<Option<HandlePicture>> {
     let drawn = env
         .call_method(
             activity,
             ::jni::jni_str!("caelumSelectHandle"),
-            ::jni::jni_sig!("(ZI)[I"),
+            ::jni::jni_sig!("(II)[I"),
             &[
-                JValue::Bool(start),
+                JValue::Int(which),
                 JValue::Int((color | 0xff00_0000) as i32),
             ],
         )?
         .l()?;
+    Ok(picture_of(&read_drawn(env, drawn)?))
+}
+
+/// What Java drew, or nothing for null.
+fn read_drawn(env: &mut ::jni::Env, drawn: JObject) -> ::jni::errors::Result<Vec<i32>> {
     if drawn.is_null() {
-        return Ok(None);
+        return Ok(Vec::new());
     }
     let drawn = env.cast_local::<JIntArray>(drawn)?;
     let mut values = vec![0i32; drawn.len(env)?];
     drawn.get_region(env, 0, &mut values)?;
-    // The width, then the pixels as 0xAARRGGBB.
-    let Some((&width, pixels)) = values.split_first().filter(|(width, _)| **width > 0) else {
-        return Ok(None);
-    };
-    Ok(Some(HandlePicture {
+    Ok(values)
+}
+
+/// The width, then the pixels as 0xAARRGGBB.
+fn picture_of(values: &[i32]) -> Option<HandlePicture> {
+    let (&width, pixels) = values.split_first().filter(|(width, _)| **width > 0)?;
+    Some(HandlePicture {
         width: width as u32,
         height: (pixels.len() / width as usize) as u32,
         bgra: pixels.iter().flat_map(|p| p.to_le_bytes()).collect(),
-    }))
+    })
 }
 
 #[unsafe(no_mangle)]

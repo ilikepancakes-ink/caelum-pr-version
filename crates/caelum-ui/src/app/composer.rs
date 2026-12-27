@@ -15,7 +15,8 @@ use crate::motion::{HoverFade, HoverFadeExt as _};
 use crate::theme::space;
 use crate::theme::{Palette, Type as _};
 use crate::widgets::{
-    Anchor, avatar, composer_field, icon_button_in, selectable_in_order, target_size,
+    Anchor, avatar, composer_field, icon_button_in, room_for_handles, selectable_in_order,
+    target_size,
 };
 use crate::zoom::px;
 
@@ -330,6 +331,7 @@ impl CaelumApp {
         } else {
             self.render_input_row(palette, window, cx)
         };
+        let handles = room_for_handles(&self.composer, keyboard, window, cx);
         div()
             .flex()
             .flex_col()
@@ -337,7 +339,7 @@ impl CaelumApp {
             .flex_none()
             .px_4()
             .pt_1()
-            .pb(px(16. + keyboard))
+            .pb(px(16. + handles + keyboard))
             .children(self.render_mentions(palette, cx))
             .child(
                 div()

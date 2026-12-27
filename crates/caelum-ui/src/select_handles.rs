@@ -2,7 +2,8 @@
 // Additional permission under AGPLv3 section 7: see LICENSE-EXCEPTION.md.
 
 //! The handles at the ends of text selected by touch: the system's own
-//! where the platform hands them out, else the ones gpui-base draws.
+//! where the platform hands them out, else the ones gpui-base draws. The
+//! system also has one for the caret.
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -18,24 +19,29 @@ pub struct HandlePicture {
     pub bgra: Vec<u8>,
 }
 
-/// Draws the system's handles for the start and the end of a selection, in
-/// the given color (0xRRGGBB).
-pub type DrawHandles = Rc<dyn Fn(u32) -> Option<[HandlePicture; 2]>>;
+/// Draws the system's handles for the start and the end of a selection and
+/// for the caret, in the given color (0xRRGGBB).
+pub type DrawHandles = Rc<dyn Fn(u32) -> Option<[HandlePicture; 3]>>;
 
-struct Handle {
-    image: Arc<RenderImage>,
-    width: f32,
-    height: f32,
+/// A picture ready to be painted.
+pub(crate) struct Picture {
+    pub(crate) image: Arc<RenderImage>,
+    pub(crate) width: f32,
+    pub(crate) height: f32,
 }
 
 struct SystemHandles {
     draw: DrawHandles,
     /// The color and the window's scale that `drawn` is for.
     drawn_for: Option<(u32, f32)>,
-    drawn: Option<[Handle; 2]>,
+    drawn: Option<[Picture; 3]>,
 }
 
 impl Global for SystemHandles {}
+
+/// How far below a handle a finger still takes it. Fingers land lower than
+/// they aim. With the picture, this makes a target of the usual size.
+const SLACK: Pixels = px(20.);
 
 /// Has every field use the handles that `draw` returns.
 pub(crate) fn use_system(draw: &DrawHandles, cx: &mut App) {
@@ -58,8 +64,13 @@ pub(crate) fn prepare(color: Hsla, window: &mut Window, cx: &mut App) {
     if handles.drawn_for == Some(wanted) {
         return;
     }
-    let drawn = (handles.draw)(wanted.0)
-        .and_then(|[start, end]| Some([Handle::new(start)?, Handle::new(end)?]));
+    let drawn = (handles.draw)(wanted.0).and_then(|[start, end, caret]| {
+        Some([
+            Picture::new(start)?,
+            Picture::new(end)?,
+            Picture::new(caret)?,
+        ])
+    });
     handles.drawn_for = Some(wanted);
     for old in std::mem::replace(&mut handles.drawn, drawn)
         .into_iter()
@@ -69,8 +80,8 @@ pub(crate) fn prepare(color: Hsla, window: &mut Window, cx: &mut App) {
     }
 }
 
-impl Handle {
-    fn new(picture: HandlePicture) -> Option<Self> {
+impl Picture {
+    pub(crate) fn new(picture: HandlePicture) -> Option<Self> {
         let HandlePicture {
             width,
             height,
@@ -87,14 +98,24 @@ impl Handle {
         })
     }
 
-    /// Where the handle goes: below the line, with its tip at the end of the
+    /// Where a handle goes: below the line, with its tip at the end of the
     /// selection. Android's own fields take the tip to be a quarter of the
     /// picture's width from its inner side.
-    fn bounds(&self, edge: SelectionEdge, caret: Bounds<Pixels>, scale: f32) -> Bounds<Pixels> {
+    fn handle_bounds(
+        &self,
+        edge: SelectionEdge,
+        caret: Bounds<Pixels>,
+        scale: f32,
+    ) -> Bounds<Pixels> {
         let tip = match edge {
             SelectionEdge::Start => self.width * 0.75,
             SelectionEdge::End => self.width * 0.25,
         };
+        self.below(caret, tip, scale)
+    }
+
+    /// Below the line, with the point `tip` pixels from the left at `caret`.
+    fn below(&self, caret: Bounds<Pixels>, tip: f32, scale: f32) -> Bounds<Pixels> {
         // On whole pixels, so that it stays sharp.
         let snap = |at: Pixels, back: f32| px((f32::from(at) * scale - back).round() / scale);
         Bounds::new(
@@ -104,12 +125,54 @@ impl Handle {
     }
 }
 
-fn system(edge: SelectionEdge, cx: &App) -> Option<&Handle> {
-    let [start, end] = cx.try_global::<SystemHandles>()?.drawn.as_ref()?;
+fn system(edge: SelectionEdge, cx: &App) -> Option<&Picture> {
+    let [start, end, _] = cx.try_global::<SystemHandles>()?.drawn.as_ref()?;
     Some(match edge {
         SelectionEdge::Start => start,
         SelectionEdge::End => end,
     })
+}
+
+/// Whether the system draws the handles.
+pub(crate) fn has_system(cx: &App) -> bool {
+    cx.has_global::<SystemHandles>()
+}
+
+fn insertion(cx: &App) -> Option<&Picture> {
+    let [_, _, caret] = cx.try_global::<SystemHandles>()?.drawn.as_ref()?;
+    Some(caret)
+}
+
+/// Where the handle of a caret on `line` goes, if the system has one.
+pub(crate) fn insertion_bounds(
+    line: Bounds<Pixels>,
+    window: &Window,
+    cx: &App,
+) -> Option<Bounds<Pixels>> {
+    let handle = insertion(cx)?;
+    Some(handle.below(line, handle.width / 2., window.scale_factor()))
+}
+
+/// Where a finger takes the caret's handle. Not on the line itself, where a
+/// second tap selects the word.
+pub(crate) fn insertion_target(
+    line: Bounds<Pixels>,
+    window: &Window,
+    cx: &App,
+) -> Option<Bounds<Pixels>> {
+    let mut target = insertion_bounds(line, window, cx)?;
+    let wider = (TouchHandle::HIT_SIZE - target.size.width).max(px(0.));
+    target.origin.x -= wider / 2.;
+    target.size.width += wider;
+    target.size.height += SLACK;
+    Some(target)
+}
+
+/// Paints the caret's handle below `line`.
+pub(crate) fn paint_insertion(line: Bounds<Pixels>, window: &mut Window, cx: &App) {
+    if let (Some(handle), Some(bounds)) = (insertion(cx), insertion_bounds(line, window, cx)) {
+        paint_picture(handle, bounds, window);
+    }
 }
 
 /// Paints the handle for `edge` at the caret line box `caret`.
@@ -123,7 +186,11 @@ pub(crate) fn paint(
     let Some(handle) = system(edge, cx) else {
         return TouchHandle::paint(edge, caret, color, window);
     };
-    let bounds = handle.bounds(edge, caret, window.scale_factor());
+    let bounds = handle.handle_bounds(edge, caret, window.scale_factor());
+    paint_picture(handle, bounds, window);
+}
+
+fn paint_picture(handle: &Picture, bounds: Bounds<Pixels>, window: &mut Window) {
     if let Err(e) = window.paint_image(
         bounds,
         bounds,
@@ -150,7 +217,9 @@ pub(crate) fn hit_bounds(
         point(caret.left() - TouchHandle::HIT_SIZE / 2., caret.top()),
         size(TouchHandle::HIT_SIZE, caret.size.height),
     );
-    line.union(&handle.bounds(edge, caret, window.scale_factor()))
+    let mut target = line.union(&handle.handle_bounds(edge, caret, window.scale_factor()));
+    target.size.height += SLACK;
+    target
 }
 
 /// How far the handles reach above and below the selected lines.
@@ -189,7 +258,7 @@ mod tests {
                 height: 40,
                 bgra: vec![255; 40 * 40 * 4],
             };
-            Some([picture(), picture()])
+            Some([picture(), picture(), picture()])
         });
         let window = cx.add_window(|_, _| Empty);
         let mut cx = VisualTestContext::from_window(window.into(), cx);
@@ -212,11 +281,12 @@ mod tests {
             let side = px(40. / scale);
             assert_eq!(extent(window, cx), (px(0.), side));
             for (edge, inner) in [(SelectionEdge::Start, 0.75), (SelectionEdge::End, 0.25)] {
-                let bounds = system(edge, cx).unwrap().bounds(edge, caret, scale);
+                let bounds = system(edge, cx).unwrap().handle_bounds(edge, caret, scale);
                 assert_eq!(bounds.top(), caret.bottom());
                 assert_eq!(bounds.left(), caret.left() - side * inner);
                 let target = hit_bounds(edge, caret, window, cx);
                 assert!(target.contains(&bounds.center()) && target.contains(&caret.center()));
+                assert_eq!(target.bottom(), bounds.bottom() + SLACK);
             }
         });
     }

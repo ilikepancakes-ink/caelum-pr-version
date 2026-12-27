@@ -917,8 +917,8 @@ pub fn radio_row(
         )
 }
 
-/// The handles to drag the ends of a selection made by touch with. Put this
-/// after the field itself, beside which it takes no room.
+/// The handles to drag the ends of a selection made by touch with, and the
+/// system's caret and its handle where it has them. Put this after the field itself, beside which it takes no room.
 pub fn touch_handles<M: InputModeKind>(
     state: &Entity<InputBaseState<M>>,
     palette: &Palette,
@@ -929,15 +929,19 @@ pub fn touch_handles<M: InputModeKind>(
     gpui::canvas(
         move |_, window, cx| {
             crate::select_handles::prepare(color, window, cx);
-            handle_targets(&laid_out, window, cx)
+            let insertion = crate::insertion::prepaint(&laid_out, window, cx);
+            let ends = handle_targets(&laid_out, window, cx)
                 .into_iter()
                 .map(|(edge, bounds)| {
                     let hitbox = window.insert_hitbox(bounds, gpui::HitboxBehavior::BlockMouse);
                     (edge, hitbox)
                 })
-                .collect::<Vec<_>>()
+                .collect::<Vec<_>>();
+            (insertion, ends)
         },
-        move |_, hitboxes, window, cx| {
+        move |_, (insertion, hitboxes), window, cx| {
+            crate::caret::paint(&state, color, window, cx);
+            crate::insertion::paint(&state, insertion, window, cx);
             // The field was painted by now, so its ends are this frame's.
             for (edge, end) in handle_ends(&state, window, cx) {
                 let selection = state.read(cx).touch_selection();
@@ -949,7 +953,11 @@ pub fn touch_handles<M: InputModeKind>(
             if let Some(loupe) = &loupe {
                 let selection = state.read(cx).touch_selection();
                 let scale = window.scale_factor();
-                loupe.update(cx, |loupe, _| loupe.follow(selection, scale));
+                let caret = crate::insertion::dragged(&state, window, cx);
+                loupe.update(cx, |loupe, _| match caret {
+                    Some((line, finger)) => loupe.follow_caret(line, finger, scale),
+                    None => loupe.follow(selection, scale),
+                });
                 magnify_long_press(&state, loupe, window);
             }
             let loupe = loupe.map(|loupe| loupe.downgrade());
@@ -984,6 +992,16 @@ pub fn touch_handles<M: InputModeKind>(
             let state = state.downgrade();
             window.on_mouse_event(move |event: &TouchDragEvent, phase, _, cx| {
                 if phase.bubble() && event.phase != TouchPhase::Started {
+                    if let Some(field) = state.upgrade()
+                        && crate::insertion::follow(&field, event, cx)
+                    {
+                        if let Some(loupe) = &loupe
+                            && !crate::insertion::dragging(field.entity_id(), cx)
+                        {
+                            loupe.update(cx, |loupe, _| loupe.release()).ok();
+                        }
+                        return;
+                    }
                     let dragging = state
                         .update(cx, |s, cx| {
                             match event.phase {
@@ -1038,6 +1056,21 @@ fn magnify_long_press<M: InputModeKind>(
             state.update(cx, |_, cx| cx.notify());
         }
     });
+}
+
+/// How much higher than usual a field right above the on-screen keyboard
+/// goes while its text has handles. They hang out below it, and a finger
+/// that lands on the keyboard is the keyboard's.
+pub fn room_for_handles<M: InputModeKind>(
+    field: &Entity<InputBaseState<M>>,
+    keyboard: f32,
+    window: &Window,
+    cx: &App,
+) -> f32 {
+    match keyboard > 0. && !handle_ends(field, window, cx).is_empty() {
+        true => 16.,
+        false => 0.,
+    }
 }
 
 /// The ends of a field's touch selection that get a handle: none while the
@@ -1574,6 +1607,10 @@ mod tests {
         };
         assert_eq!(selected(&mut cx), "alpha");
         assert!(magnified.borrow().is_empty(), "the finger did not move");
+        cx.update(|window, cx| {
+            assert_eq!(room_for_handles(&input, 0., window, cx), 0.);
+            assert!(room_for_handles(&input, 300., window, cx) > 0.);
+        });
         let end = input.read_with(&cx, |input, _| input.touch_selection().unwrap().end());
         // By the knob, below the line, to past the end of the text.
         let knob = point(end.left() + px(3.), end.bottom() + px(5.));

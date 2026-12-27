@@ -6,7 +6,7 @@
 
 use std::rc::Rc;
 
-use gpui::{App, Entity, Global, Pixels, Point, Window, point, px};
+use gpui::{App, Bounds, Entity, Global, Pixels, Point, Window, point, px};
 use gpui_base::input::{InputBaseState, InputModeKind};
 use gpui_base::{SelectionEdge, TouchSelectionSnapshot};
 
@@ -107,6 +107,19 @@ impl Loupe {
                 center: center.map(|p| f32::from(p) * scale),
                 line_height: f32::from(line_height) * scale,
             });
+        self.show(now);
+    }
+
+    /// Has the magnifier show the caret at `line`, which `finger` drags.
+    pub(crate) fn follow_caret(&mut self, line: Bounds<Pixels>, finger: Point<Pixels>, scale: f32) {
+        let x = finger.x.max(line.left() - REACH).min(line.left() + REACH);
+        self.show(Some(Magnified {
+            center: point(x, line.center().y).map(|p| f32::from(p) * scale),
+            line_height: f32::from(line.size.height) * scale,
+        }));
+    }
+
+    fn show(&mut self, now: Option<Magnified>) {
         if self.shown != now {
             self.shown = now;
             (self.magnify)(now);

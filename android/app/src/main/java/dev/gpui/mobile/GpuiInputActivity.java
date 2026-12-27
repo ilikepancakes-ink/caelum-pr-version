@@ -196,28 +196,61 @@ public class GpuiInputActivity extends NativeActivity {
     }
 
     /**
-     * The theme's handle for the start or the end of selected text, in the given color:
-     * its width, then its pixels row by row. Null if the theme has none.
+     * The theme's handle for the start (0) or the end (1) of selected text or for the caret
+     * (2), in the given color: its width, then its pixels row by row. Null if the theme has
+     * none.
      */
-    public int[] caelumSelectHandle(boolean start, int color) {
+    public int[] caelumSelectHandle(int which, int color) {
         TypedArray style = obtainStyledAttributes(new int[] {
-                start ? android.R.attr.textSelectHandleLeft : android.R.attr.textSelectHandleRight});
+                which == 0 ? android.R.attr.textSelectHandleLeft
+                        : which == 1 ? android.R.attr.textSelectHandleRight
+                        : android.R.attr.textSelectHandle});
         Drawable handle = style.getDrawable(0);
         style.recycle();
         if (handle == null) return null;
         int width = handle.getIntrinsicWidth();
         int height = handle.getIntrinsicHeight();
         if (width <= 0 || height <= 0) return null;
-        handle = handle.mutate();
-        handle.setTint(color);
-        handle.setBounds(0, 0, width, height);
-        Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-        handle.draw(new Canvas(bitmap));
         int[] drawn = new int[1 + width * height];
         drawn[0] = width;
-        bitmap.getPixels(drawn, 1, width, 0, 0, width, height);
-        bitmap.recycle();
+        drawTinted(handle, color, width, height, drawn, 1);
         return drawn;
+    }
+
+    /**
+     * The theme's caret in the given color, for a line of the given height: how far the line
+     * is from the picture's left and from its top, the picture's width, then its pixels row
+     * by row. Null if the theme has none.
+     */
+    public int[] caelumCaret(int color, int line) {
+        TypedArray style = obtainStyledAttributes(null,
+                new int[] {android.R.attr.textCursorDrawable}, android.R.attr.editTextStyle, 0);
+        Drawable caret = style.getDrawable(0);
+        style.recycle();
+        if (caret == null || line <= 0) return null;
+        // As Android's fields do it: the padding goes around the line.
+        Rect padding = new Rect();
+        caret.getPadding(padding);
+        int width = caret.getIntrinsicWidth();
+        int height = padding.top + line + padding.bottom;
+        if (width <= 0) return null;
+        int[] drawn = new int[3 + width * height];
+        drawn[0] = padding.left;
+        drawn[1] = padding.top;
+        drawn[2] = width;
+        drawTinted(caret, color, width, height, drawn, 3);
+        return drawn;
+    }
+
+    private static void drawTinted(Drawable drawable, int color, int width, int height,
+                                   int[] pixels, int offset) {
+        drawable = drawable.mutate();
+        drawable.setTint(color);
+        drawable.setBounds(0, 0, width, height);
+        Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+        drawable.draw(new Canvas(bitmap));
+        bitmap.getPixels(pixels, offset, width, 0, 0, width, height);
+        bitmap.recycle();
     }
 
     // As magnified as in Android's own text fields.

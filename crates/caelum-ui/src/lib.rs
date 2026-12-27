@@ -10,11 +10,13 @@
 
 mod about;
 mod app;
+pub mod caret;
 mod drafts;
 mod errors;
 mod icons;
 mod images;
 pub mod ime;
+mod insertion;
 mod keys;
 mod layout;
 mod login;
@@ -161,8 +163,11 @@ pub struct PlatformHooks {
     /// Shows the system's menu to cut, copy and paste beside text selected
     /// by touch.
     pub edit_menu: Option<ime::ShowEditMenu>,
-    /// Draws the system's handles for the ends of text selected by touch.
+    /// Draws the system's handles for the ends of text selected by touch and
+    /// for the caret.
     pub select_handles: Option<select_handles::DrawHandles>,
+    /// Draws the system's caret for text fields.
+    pub caret: Option<caret::DrawCaret>,
     /// Shows the system's magnifier over text being selected by touch.
     pub magnify: Option<magnifier::Magnify>,
     /// Opens a web page in the browser, where GPUI's `open_url` cannot.

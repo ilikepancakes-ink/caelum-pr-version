@@ -130,7 +130,7 @@ impl MenuOwner {
         window: &Window,
         cx: &App,
     ) -> bool {
-        let now = selected(input.read(cx), window, cx);
+        let now = selected(input, window, cx);
         if *self.shown.borrow() != now {
             *self.shown.borrow_mut() = now;
             let scale = window.scale_factor();
@@ -173,10 +173,16 @@ impl MenuOwner {
 }
 
 fn selected<M: InputModeKind>(
-    state: &InputBaseState<M>,
+    input: &Entity<InputBaseState<M>>,
     window: &Window,
     cx: &App,
 ) -> Option<Selected> {
+    let state = input.read(cx);
+    if let Some(bounds) = crate::insertion::menu(input.entity_id(), state, window, cx) {
+        // Only to paste: text that is all selected from here would have no
+        // handles.
+        return Some((bounds, false, false));
+    }
     let selection = state
         .touch_selection()
         .filter(|s| s.is_menu_open() && state.focus_handle(cx).is_focused(window))?;
@@ -212,6 +218,7 @@ fn pick<M: InputModeKind>(
         EditMenuAction::Closed => {}
     }
     input.update(cx, |state, cx| state.close_edit_menu(cx));
+    crate::insertion::close_menu(input, cx);
 }
 
 impl PlatformHooks {
@@ -224,6 +231,9 @@ impl PlatformHooks {
     ) {
         if let Some(draw) = &self.select_handles {
             crate::select_handles::use_system(draw, cx);
+        }
+        if let Some(draw) = &self.caret {
+            crate::caret::use_system(draw, input, cx);
         }
         if let Some(magnify) = &self.magnify {
             crate::magnifier::use_system(magnify, cx);
@@ -265,8 +275,10 @@ impl PlatformHooks {
                 };
                 let state = input.read(cx);
                 // Restarting the keyboard at every step of a finger that
-                // selects would make it stutter: once it lifts will do.
-                if state.touch_selection().is_some_and(|s| !s.is_menu_open()) {
+                // selects or moves the caret would make it stutter: once it lifts will do.
+                if state.touch_selection().is_some_and(|s| !s.is_menu_open())
+                    || crate::insertion::dragging(input.entity_id(), cx)
+                {
                     return;
                 }
                 if state.focus_handle(cx).is_focused(window)

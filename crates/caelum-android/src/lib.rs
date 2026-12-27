@@ -670,6 +670,7 @@ mod android {
             ime: Some(Rc::new(crate::ime::connect)),
             edit_menu: Some(Rc::new(crate::ime::show_edit_menu)),
             select_handles: Some(Rc::new(crate::ime::draw_select_handles)),
+            caret: Some(Rc::new(crate::ime::draw_caret)),
             magnify: Some(Rc::new(crate::ime::magnify)),
             open_url: Some(Arc::new(|url: &str| {
                 if let Err(e) = open_url(url) {
