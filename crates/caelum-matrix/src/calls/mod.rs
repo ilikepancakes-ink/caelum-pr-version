@@ -31,6 +31,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::error::SdkResult as _;
 use crate::push;
+use crate::strangers::Allowed;
 use legacy::Told;
 use presence::Presence;
 pub(crate) use record::{Records, events, rang, started};
@@ -131,6 +132,7 @@ impl Calls {
         events: EventSink,
         ringing: RingingCalls,
         rang: Vec<OwnedRoomId>,
+        allowed: watch::Receiver<Allowed>,
     ) -> Result<Self> {
         let own = client.user_id().context("no user id")?.to_owned();
         let device = client.device_id().context("no device id")?.to_string();
@@ -193,6 +195,7 @@ impl Calls {
             looking: HashMap::new(),
             ringing,
             rang,
+            allowed,
         };
         Ok(Self {
             asks,
@@ -312,6 +315,8 @@ struct Calling {
     ringing: RingingCalls,
     /// Those of the last run.
     rang: Vec<OwnedRoomId>,
+    /// Whose calls do not ring.
+    allowed: watch::Receiver<Allowed>,
 }
 
 impl Calling {
@@ -629,7 +634,10 @@ impl Calling {
             self.seen.pop_front();
         }
         self.seen.push_back(event.event_id.clone());
-        if self.client.is_user_ignored(&event.sender).await {
+        let chat = room.direct_targets_length() > 0;
+        if self.client.is_user_ignored(&event.sender).await
+            || !chat && self.allowed.borrow().shuns(&event.sender)
+        {
             return;
         }
         let rings = (notice || event.kind == legacy::INVITE) && between_two(&room).await;

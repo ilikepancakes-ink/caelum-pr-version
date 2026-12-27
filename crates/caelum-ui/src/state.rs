@@ -17,9 +17,9 @@ use caelum_core::{
     ConversationId, ConversationList, ConversationSecurity, Device, EncryptionCommand,
     EncryptionStatus, Features, IdentityChange, ImagePack, InviteRules, KeyTrust, LinkedAddress,
     LoginRequest, MediaCommand, MediaPreviews, Member, Message, MessageCommand, MessageKind,
-    MessageState, Notification, NotifyLevel, OwnPresence, PackChange, PreviewSource, PreviewedLink,
-    Protocol, PushEndpoint, ResetAuth, RoomCommand, Runtime, SessionEnd, SignInCode, SignInQr,
-    Space, SpaceChild, Standing, StartMode, Storage, ThreadCommand, Timeline, Timelines,
+    MessageState, Notification, NotifyLevel, OwnPresence, PackChange, PolicyList, PreviewSource,
+    PreviewedLink, Protocol, PushEndpoint, ResetAuth, RoomCommand, Runtime, SessionEnd, SignInCode,
+    SignInQr, Space, SpaceChild, Standing, StartMode, Storage, ThreadCommand, Timeline, Timelines,
     VerificationPeer, VerificationStage, account_channels,
 };
 use gpui::{Context, EventEmitter, Task};
@@ -232,6 +232,9 @@ pub struct Account {
     /// Whose invitations the user takes, for accounts that can refuse them
     /// (Matrix).
     pub invite_rules: Option<InviteRules>,
+    /// The lists the user follows of people, servers and rooms to keep away
+    /// from; `None` where there are none to follow.
+    pub policy_lists: Option<Vec<PolicyList>>,
     /// Which pictures show before the user asks for them, for accounts that
     /// can choose (Matrix).
     pub media_previews: Option<MediaPreviews>,
@@ -1107,6 +1110,7 @@ impl ChatState {
             loads_history: false,
             verified_only: false,
             invite_rules: None,
+            policy_lists: None,
             media_previews: None,
             notify_defaults: None,
             unread_threads: HashSet::new(),
@@ -3132,6 +3136,15 @@ impl ChatState {
         }
     }
 
+    /// Whether the user follows the policy list in a room, where it is there
+    /// to be one.
+    pub fn follows_list(&self, room: &ConversationId) -> Option<bool> {
+        let account = self.active()?;
+        account.conversations.get(room).filter(|c| c.policy_list)?;
+        let mut lists = account.policy_lists.as_ref()?.iter();
+        Some(lists.any(|list| list.id == *room))
+    }
+
     /// Whether the user can read the room shown in the dialog without joining
     /// it.
     pub fn can_visit(&self, preview: &caelum_core::RoomPreview) -> bool {
@@ -3638,6 +3651,7 @@ impl ChatState {
             loads_history: false,
             verified_only: false,
             invite_rules: None,
+            policy_lists: None,
             media_previews: None,
             notify_defaults: None,
             unread_threads: HashSet::new(),

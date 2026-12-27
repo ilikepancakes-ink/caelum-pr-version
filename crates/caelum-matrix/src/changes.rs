@@ -6,6 +6,7 @@
 
 use caelum_core::{ChangeKind, ChangedMember, RoomChange};
 use matrix_sdk::ruma::events::StateEventContentChange as Change;
+use matrix_sdk::ruma::events::policy::rule::{PolicyRuleEventContent, Recommendation};
 use matrix_sdk::ruma::events::room::history_visibility::HistoryVisibility;
 use matrix_sdk::ruma::events::room::join_rules::JoinRule;
 use matrix_sdk::ruma::events::room::power_levels::RoomPowerLevelsEventContent;
@@ -290,9 +291,24 @@ fn room(state: &State) -> Option<(ChangeKind, String)> {
             prev_content: Some(_),
             ..
         }) => "changed which servers can take part".to_owned(),
+        State::PolicyRuleUser(Change::Original { content, .. }) => banned(&content.0),
+        State::PolicyRuleServer(Change::Original { content, .. }) => banned(&content.0),
+        State::PolicyRuleRoom(Change::Original { content, .. }) => banned(&content.0),
         _ => return None,
     };
     Some((ChangeKind::Room, did))
+}
+
+/// What a rule of a policy list does.
+fn banned(rule: &PolicyRuleEventContent) -> String {
+    let entity = &rule.entity;
+    match (&rule.recommendation, rule.reason.trim()) {
+        (Recommendation::Ban, "") => format!("put {entity} on the list"),
+        (Recommendation::Ban, reason) => {
+            format!("put {entity} on the list: {}", shortened(reason))
+        }
+        _ => format!("changed the rule about {entity}"),
+    }
 }
 
 /// `text` cut to a length that a line of the timeline takes.

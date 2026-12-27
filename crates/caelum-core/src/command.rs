@@ -787,6 +787,13 @@ pub enum AccountCommand {
         from: Option<String>,
         refuse: bool,
     },
+    /// Follow a [list](crate::PolicyList) of people, servers and rooms to
+    /// keep away from, by the address of its room, which the user joins; or
+    /// no longer follow it. Answered by `PolicyLists`.
+    FollowPolicyList {
+        list: String,
+        follow: bool,
+    },
     /// Choose which pictures show before the user asks for them; answered by
     /// `MediaPreviews`.
     SetMediaPreviews(MediaPreviews),

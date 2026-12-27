@@ -492,6 +492,9 @@ pub enum AccountEvent {
     /// Who may invite the user. Never sent for accounts that take all
     /// invitations.
     InviteRules(InviteRules),
+    /// The lists the user follows of people, servers and rooms to keep away
+    /// from. Never sent for accounts that have none to follow.
+    PolicyLists(Vec<PolicyList>),
     /// Which pictures show before the user asks for them. Never sent for
     /// accounts that cannot choose.
     MediaPreviews(MediaPreviews),

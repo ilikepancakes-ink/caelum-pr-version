@@ -38,6 +38,7 @@ mod packs;
 mod past;
 mod people;
 mod permissions;
+mod policies;
 mod poll;
 mod preview;
 mod push;
@@ -48,6 +49,7 @@ mod register;
 mod reset;
 mod retention;
 mod search;
+mod sieve;
 mod space_order;
 mod spaces;
 mod spoiler;
@@ -1071,6 +1073,7 @@ impl Session {
                             own,
                             notified,
                             notifier,
+                            allowed,
                         ));
                         return;
                     }
@@ -1092,7 +1095,13 @@ impl Session {
         let uploads = uploads::Uploads::resume(client.clone(), ctx.events.clone()).await;
         let live_locations = live_location::LiveLocations::resume(client.clone(), &ctx);
         let (ringing, rang) = caelum_core::RingingCalls::load(&ctx.storage, &ctx.account);
-        let calls = calls::Calls::start(client.clone(), ctx.events.clone(), ringing, rang)?;
+        let calls = calls::Calls::start(
+            client.clone(),
+            ctx.events.clone(),
+            ringing,
+            rang,
+            allowed.clone(),
+        )?;
         let while_away = while_away::Keeper::start(client.clone(), ctx.events.clone());
         let client_for_retention = client.clone();
         let retention_check = Arc::new(tokio::sync::Notify::new());
@@ -1828,6 +1837,11 @@ impl Session {
             .ok_or_else(|| anyhow!("unknown room {room_id}"))
     }
 
+    /// What of a room's messages the user gets to see.
+    pub(crate) fn sieve(&self, room: &Room) -> sieve::Sieve {
+        sieve::Sieve::new(room, &self.retention, &self.allowed)
+    }
+
     async fn timeline(&mut self, id: &ConversationId) -> Result<Arc<Timeline>> {
         if !self.timelines.contains_key(id) {
             self.open(id.clone()).await?;
@@ -1872,7 +1886,7 @@ impl Session {
         let events = self.ctx.events.clone();
         let conversation = id.clone();
         let fetcher = timeline.clone();
-        let mut retention = self.retention.clone();
+        let mut sieve = self.sieve(&room);
         let mut waiting = self.uploads.waiting();
         let task = caelum_core::rt::spawn(async move {
             // Dropping the guard (when the task ends) stops typing updates.
@@ -1893,7 +1907,7 @@ impl Session {
             };
             let mut about_calls = box_stream(calls::events(&room).await);
             name_readers(&room, &items, &shown.own.user, &mut shown.readers).await;
-            events.send(shown.reset(&items, &retention.borrow(), &waiting.borrow()));
+            events.send(shown.reset(&items, &sieve, &waiting.borrow()));
             fetch_replies(&fetcher, &items, &mut fetched);
             loop {
                 tokio::select! {
@@ -1903,22 +1917,21 @@ impl Session {
                             diff.apply(&mut items);
                         }
                         name_readers(&room, &items, &shown.own.user, &mut shown.readers).await;
-                        if !events.send(shown.reset(&items, &retention.borrow(), &waiting.borrow())) {
+                        if !events.send(shown.reset(&items, &sieve, &waiting.borrow())) {
                             break;
                         }
                         fetch_replies(&fetcher, &items, &mut fetched);
                     }
-                    // Messages expired.
-                    Ok(()) = retention.changed() => {
-                        let current = retention.borrow_and_update().clone();
-                        if !events.send(shown.reset(&items, &current, &waiting.borrow())) {
+                    // Messages expired, or someone is banned.
+                    Some(()) = sieve.changed() => {
+                        if !events.send(shown.reset(&items, &sieve, &waiting.borrow())) {
                             break;
                         }
                     }
                     // A file is uploaded, or about to be.
                     Ok(()) = waiting.changed() => {
                         let current = waiting.borrow_and_update().clone();
-                        if !events.send(shown.reset(&items, &retention.borrow(), &current)) {
+                        if !events.send(shown.reset(&items, &sieve, &current)) {
                             break;
                         }
                     }
@@ -1928,7 +1941,7 @@ impl Session {
                         for event in &came {
                             news |= shown.calls.learn(event);
                         }
-                        if news && !events.send(shown.reset(&items, &retention.borrow(), &waiting.borrow())) {
+                        if news && !events.send(shown.reset(&items, &sieve, &waiting.borrow())) {
                             break;
                         }
                     }
@@ -2265,7 +2278,7 @@ impl Session {
         let events = self.ctx.events.clone();
         let fetcher = timeline.clone();
         let (id, first) = (conversation.clone(), root.clone());
-        let mut retention = self.retention.clone();
+        let mut sieve = self.sieve(&room);
         let mut waiting = self.uploads.waiting();
         // In a room the user is not in, the SDK knows nobody's name.
         let names = self.visit_to(&conversation).map(visit::OpenVisit::names);
@@ -2278,7 +2291,7 @@ impl Session {
             let mut fetched = HashSet::new();
             let mut converted = convert::Converted::default();
             let mut send = |items: &Vector<Arc<TimelineItem>>,
-                            retention: &retention::Retention,
+                            sieve: &sieve::Sieve,
                             waiting: &uploads::Waiting| {
                 let items: Vec<Arc<TimelineItem>> = items.iter().cloned().collect();
                 let mut messages = convert::messages(&items, &own, &HashMap::new(), &mut converted);
@@ -2287,14 +2300,14 @@ impl Session {
                     names.apply(&mut messages);
                 }
                 waiting.mark(&items, &mut messages);
-                retention.keep_current(&mut messages);
+                sieve.keep(&mut messages);
                 events.send(TimelineEvent::ThreadReset {
                     conversation: id.clone(),
                     root: first.clone(),
                     messages,
                 })
             };
-            send(&items, &retention.borrow(), &waiting.borrow());
+            send(&items, &sieve, &waiting.borrow());
             fetch_replies(&fetcher, &items, &mut fetched);
             loop {
                 tokio::select! {
@@ -2303,27 +2316,26 @@ impl Session {
                         for diff in diffs {
                             diff.apply(&mut items);
                         }
-                        if !send(&items, &retention.borrow(), &waiting.borrow()) {
+                        if !send(&items, &sieve, &waiting.borrow()) {
                             break;
                         }
                         fetch_replies(&fetcher, &items, &mut fetched);
                     }
                     Ok(()) = named.changed() => {
-                        if !send(&items, &retention.borrow(), &waiting.borrow()) {
+                        if !send(&items, &sieve, &waiting.borrow()) {
                             break;
                         }
                     }
-                    // Messages expired.
-                    Ok(()) = retention.changed() => {
-                        let current = retention.borrow_and_update().clone();
-                        if !send(&items, &current, &waiting.borrow()) {
+                    // Messages expired, or someone is banned.
+                    Some(()) = sieve.changed() => {
+                        if !send(&items, &sieve, &waiting.borrow()) {
                             break;
                         }
                     }
                     // A file is uploaded, or about to be.
                     Ok(()) = waiting.changed() => {
                         let current = waiting.borrow_and_update().clone();
-                        if !send(&items, &retention.borrow(), &current) {
+                        if !send(&items, &sieve, &current) {
                             break;
                         }
                     }
@@ -2360,12 +2372,14 @@ impl Session {
         };
         let (notifier, notified) = (self.notifier.clone(), self.notified.clone());
         let started_ms = self.started_ms;
+        let allowed = self.allowed.clone();
         caelum_core::rt::spawn(async move {
             if !notify::follows_threads(&room.client()).await {
                 return;
             }
             let own = room.own_user_id();
-            for (id, reply) in notify::thread_replies(&room, &replies, own, started_ms).await {
+            let replies = notify::thread_replies(&room, &replies, own, started_ms, &allowed);
+            for (id, reply) in replies.await {
                 if notified.first_time(&id) {
                     notifier.send(&room.client(), reply);
                 }
@@ -2381,6 +2395,7 @@ impl Session {
                 since_ms,
                 self.notified.clone(),
                 self.notifier.clone(),
+                self.allowed.clone(),
             ));
         }
     }
@@ -2456,7 +2471,10 @@ fn conversations(
         .filter(|room| {
             let invite = invites.get(room.room_id());
             room.state() != RoomState::Invited
-                || !allowed.refuses(invite.and_then(|invite| invite.inviter_address.as_deref()))
+                || !allowed.refuses(
+                    room.room_id(),
+                    invite.and_then(|invite| invite.inviter_address.as_deref()),
+                )
         })
         .map(|room| {
             let direct = convert::direct_peer(room);
@@ -2472,6 +2490,7 @@ fn conversations(
             if conversation.invite.is_some() && !allowed.pictures_of_invites() {
                 conversation.avatar = None;
             }
+            conversation.policy_list = policies::is_list(room.room_type().as_ref());
             unread.include(room.room_id(), &mut conversation);
             conversation.notify = levels.get(room.room_id()).copied().unwrap_or_default();
             if let Some(kept) = kept.get(room.room_id()) {
@@ -2937,14 +2956,14 @@ impl Shown {
     fn reset(
         &mut self,
         items: &Vector<Arc<TimelineItem>>,
-        retention: &retention::Retention,
+        sieve: &sieve::Sieve,
         waiting: &uploads::Waiting,
     ) -> TimelineEvent {
         let items: Vec<Arc<TimelineItem>> = items.iter().cloned().collect();
         let mut messages = convert::messages(&items, &self.own, &self.readers, &mut self.converted);
         self.calls.tell(&mut messages, caelum_core::now_ms());
         waiting.mark(&items, &mut messages);
-        retention.keep_current(&mut messages);
+        sieve.keep(&mut messages);
         TimelineEvent::TimelineReset {
             conversation: self.conversation.clone(),
             messages,

@@ -26,8 +26,10 @@ use matrix_sdk::ruma::serde::Raw;
 use matrix_sdk::ruma::{EventId, OwnedEventId, OwnedRoomId, OwnedUserId};
 use matrix_sdk::{Client, Room};
 use serde::Deserialize;
+use tokio::sync::watch;
 
 use crate::notify;
+use crate::strangers::Allowed;
 
 /// The app ID of the pushers Anemo sets: its Android application ID, or
 /// the web app's.
@@ -230,6 +232,7 @@ pub async fn notify_pushed(
     own: OwnedUserId,
     notified: Notified,
     notifier: notify::Notifier,
+    allowed: watch::Receiver<Allowed>,
 ) {
     for attempt in 1..=FETCH_ATTEMPTS {
         let last = attempt == FETCH_ATTEMPTS;
@@ -262,7 +265,8 @@ pub async fn notify_pushed(
             return;
         }
         let told = notify::Told::by(actions);
-        let described = notify::describe_event(event.raw(), told, &room, &own, i64::MIN).await;
+        let described =
+            notify::describe_event(event.raw(), told, &room, &own, i64::MIN, &allowed).await;
         if let Some(notification) = described
             && notified.first_time(&event_id)
         {

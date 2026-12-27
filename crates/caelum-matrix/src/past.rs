@@ -52,7 +52,7 @@ impl Session {
     pub(crate) fn open_past(&mut self, conversation: ConversationId, from_ms: i64) -> Result<()> {
         let room = self.room(&conversation)?;
         let events = self.ctx.events.clone();
-        let mut retention = self.retention.clone();
+        let mut sieve = self.sieve(&room);
         // In a room the user is not in, the SDK knows nobody's name.
         let names = self.visit_to(&conversation).map(OpenVisit::names);
         let visiting = names.is_some();
@@ -85,7 +85,7 @@ impl Session {
                     names.look_up(&room, &messages);
                     names.apply(&mut messages);
                 }
-                retention.borrow_and_update().keep_current(&mut messages);
+                sieve.keep(&mut messages);
                 let conversation = id.clone();
                 if !events.send(TimelineEvent::PastReset {
                     conversation,
@@ -103,8 +103,8 @@ impl Session {
                         }
                     }
                     Ok(()) = named.changed() => {}
-                    // Messages expired.
-                    Ok(()) = retention.changed() => {}
+                    // Messages expired, or someone is banned.
+                    Some(()) = sieve.changed() => {}
                 }
             }
         });

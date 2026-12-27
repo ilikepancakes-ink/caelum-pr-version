@@ -15,7 +15,7 @@ use crate::zoom::px;
 use caelum_core::{
     AccountCommand, AccountId, Alert, BackendCommand, Device, DeviceTrust, EncryptionCommand,
     InviteRules, LinkedAddress, MediaPreviews, NotifyAbout, NotifyDefaults, NotifyLevel,
-    OwnPresence, Presence, Protocol, ResetAuth, ShowPictures,
+    OwnPresence, PolicyList, Presence, Protocol, ResetAuth, ShowPictures,
 };
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, EventEmitter, FontWeight, IntoElement,
@@ -134,6 +134,8 @@ pub struct SettingsPanel {
     keyword: Entity<InputState>,
     /// A person or a server to take no invitations from.
     refused: Entity<InputState>,
+    /// The address of a list to follow.
+    policy_list: Entity<InputState>,
     /// An email address or phone number to link to the account, the code
     /// sent to it, and the password that confirms it.
     address: Entity<InputState>,
@@ -145,6 +147,23 @@ pub struct SettingsPanel {
 }
 
 impl EventEmitter<SettingsEvent> for SettingsPanel {}
+
+/// How many a list bans, as "12 people, 3 servers".
+fn banned_by(list: &PolicyList) -> String {
+    let counts = [
+        (list.people, "person", "people"),
+        (list.servers, "server", "servers"),
+        (list.rooms, "room", "rooms"),
+    ];
+    let counts = counts.into_iter().filter(|(count, ..)| *count > 0);
+    let counts: Vec<_> = counts
+        .map(|(count, one, more)| format!("{count} {}", if count == 1 { one } else { more }))
+        .collect();
+    match counts.is_empty() {
+        true => "Bans nobody so far".to_owned(),
+        false => counts.join(", "),
+    }
+}
 
 impl SettingsPanel {
     pub fn new(
@@ -169,11 +188,12 @@ impl SettingsPanel {
         });
         let keyword = cx.new(|cx| InputState::new(window, cx).placeholder("A word or a name"));
         let refused = cx.new(|cx| InputState::new(window, cx).placeholder("@someone:example.org"));
+        let policy_list = cx.new(|cx| InputState::new(window, cx).placeholder("#list:example.org"));
         let address =
             cx.new(|cx| InputState::new(window, cx).placeholder("you@example.org or +44 …"));
         let address_code = cx.new(|cx| InputState::new(window, cx));
         let address_password = cx.new(|cx| InputState::new(window, cx).masked(true));
-        for input in [&address, &address_code, &refused] {
+        for input in [&address, &address_code, &refused, &policy_list] {
             hooks.bind_input(input, crate::ime::Field::Address, window, cx);
         }
         for input in [&name, &status, &device_name, &keyword] {
@@ -255,6 +275,15 @@ impl SettingsPanel {
                 |this, _, event: &InputEvent, window, cx| {
                     if let InputEvent::PressEnter { .. } = event {
                         this.refuse_invites(window, cx);
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &policy_list,
+                window,
+                |this, _, event: &InputEvent, window, cx| {
+                    if let InputEvent::PressEnter { .. } = event {
+                        this.follow_list(window, cx);
                     }
                 },
             ),
@@ -341,6 +370,7 @@ impl SettingsPanel {
             recovery_key,
             keyword,
             refused,
+            policy_list,
             address,
             address_code,
             address_password,
@@ -388,6 +418,7 @@ impl SettingsPanel {
             &self.delete_password,
             &self.keyword,
             &self.refused,
+            &self.policy_list,
             &self.address,
             &self.address_code,
             &self.address_password,
@@ -497,6 +528,17 @@ impl SettingsPanel {
             .update(cx, |input, cx| input.set_value("", window, cx));
     }
 
+    /// Follows the list in the room typed.
+    fn follow_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let list = self.policy_list.read(cx).value().trim().to_owned();
+        if list.is_empty() {
+            return;
+        }
+        self.send(AccountCommand::FollowPolicyList { list, follow: true }, cx);
+        self.policy_list
+            .update(cx, |input, cx| input.set_value("", window, cx));
+    }
+
     /// Has the server send a message to the address typed.
     fn add_address(&mut self, cx: &mut Context<Self>) {
         let typed = self.address.read(cx).value().to_string();
@@ -547,6 +589,14 @@ impl SettingsPanel {
         self.refused
             .update(cx, |input, cx| input.set_value(from, window, cx));
         self.refuse_invites(window, cx);
+    }
+
+    #[cfg(test)]
+    pub fn try_list(&mut self, list: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let list = list.to_owned();
+        self.policy_list
+            .update(cx, |input, cx| input.set_value(list, window, cx));
+        self.follow_list(window, cx);
     }
 
     #[cfg(test)]
@@ -2773,6 +2823,93 @@ impl SettingsPanel {
             })
     }
 
+    /// The lists of people, servers and rooms the user keeps away from.
+    fn render_policy_lists(
+        &self,
+        lists: &[PolicyList],
+        palette: &Palette,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> gpui::Div {
+        let followed = lists.iter().map(|list| {
+            let id = list.id.0.clone();
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .py_1()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .truncate()
+                                .t_small()
+                                .text_color(palette.foreground)
+                                .child(list.name.clone()),
+                        )
+                        .child(
+                            div()
+                                .t_meta()
+                                .text_color(palette.muted_foreground)
+                                .child(banned_by(list)),
+                        ),
+                )
+                .child(button(
+                    gpui::ElementId::Name(format!("unfollow-{id}").into()),
+                    "Stop following",
+                    ButtonKind::Outline,
+                    palette,
+                    cx.listener(move |this, _, _, cx| {
+                        let command = AccountCommand::FollowPolicyList {
+                            list: id.clone(),
+                            follow: false,
+                        };
+                        this.send(command, cx);
+                    }),
+                ))
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(div().t_small().text_color(palette.muted_foreground).child(
+                "Some communities keep lists of spammers and abusers. What those on a list you \
+                 follow write in rooms does not show, and they cannot invite you. Chats you have \
+                 with one of them stay as they are. A list is a room, which you join to follow it.",
+            ))
+            .child(
+                div()
+                    .flex()
+                    .items_end()
+                    .gap_2()
+                    .child(div().flex_1().min_w_0().child(text_field(
+                        "policy-list",
+                        "Address of a list",
+                        &self.policy_list,
+                        palette,
+                        window,
+                        cx,
+                    )))
+                    .child(
+                        button(
+                            "policy-list-submit",
+                            "Follow",
+                            ButtonKind::Secondary,
+                            palette,
+                            cx.listener(|this, _, window, cx| this.follow_list(window, cx)),
+                        )
+                        .min_w(px(crate::widgets::FIELD_ACTION_WIDTH)),
+                    ),
+            )
+            .when(!lists.is_empty(), |d| {
+                d.child(div().flex().flex_col().gap_1().children(followed))
+            })
+    }
+
     /// Which pictures show before the user asks for them.
     fn render_pictures(
         &self,
@@ -2955,6 +3092,10 @@ impl SettingsPanel {
                     },
                     self.render_ignored(account, palette, cx),
                 ));
+                if let Some(lists) = &account.policy_lists {
+                    let content = self.render_policy_lists(lists, palette, window, cx);
+                    sections.push(("Lists of people to keep away from", content));
+                }
             }
             Page::Sessions => {
                 sections.push((

@@ -355,6 +355,7 @@ pub async fn thread_replies(
     replies: &[Raw<AnySyncTimelineEvent>],
     own: &UserId,
     started_ms: i64,
+    allowed: &watch::Receiver<Allowed>,
 ) -> Vec<(OwnedEventId, Notification)> {
     let mut described = Vec::new();
     for raw in replies {
@@ -371,7 +372,7 @@ pub async fn thread_replies(
         let told = Told::by(&actions);
         let since = started_ms - CATCH_UP_GRACE_MS;
         if let Some(id) = raw.get_field("event_id").ok().flatten()
-            && let Some(notification) = describe_event(raw, told, room, own, since).await
+            && let Some(notification) = describe_event(raw, told, room, own, since, allowed).await
         {
             described.push((id, notification));
         }
@@ -425,7 +426,15 @@ pub async fn describe(
     let id = ConversationId(room.room_id().to_string());
     match &notification.event {
         RawAnySyncOrStrippedTimelineEvent::Sync(raw) => {
-            describe_event(raw, told, room, own, started_ms - CATCH_UP_GRACE_MS).await
+            describe_event(
+                raw,
+                told,
+                room,
+                own,
+                started_ms - CATCH_UP_GRACE_MS,
+                allowed,
+            )
+            .await
         }
         RawAnySyncOrStrippedTimelineEvent::Stripped(raw) => {
             let AnyStrippedStateEvent::RoomMember(member) = raw.deserialize().ok()? else {
@@ -434,7 +443,9 @@ pub async fn describe(
             if member.content.membership != MembershipState::Invite
                 || member.state_key != own
                 || room.state() != RoomState::Invited
-                || allowed.borrow().refuses(Some(member.sender.as_str()))
+                || allowed
+                    .borrow()
+                    .refuses(room.room_id(), Some(member.sender.as_str()))
                 || !known_invites.first_time(room.room_id())
             {
                 return None;
@@ -454,16 +465,22 @@ pub async fn describe(
 
 /// What the user should be told about a room event that notifies, as `told`
 /// by the push rules: `None` for their own events, edits, events sent
-/// before `since_ms`, and kinds of event with nothing worth saying.
+/// before `since_ms` or by people who are not `allowed`, and kinds of event
+/// with nothing worth saying.
 pub async fn describe_event(
     raw: &Raw<AnySyncTimelineEvent>,
     told: Told,
     room: &Room,
     own: &UserId,
     since_ms: i64,
+    allowed: &watch::Receiver<Allowed>,
 ) -> Option<Notification> {
     let event = raw.deserialize().ok()?;
     if event.sender() == own || i64::from(event.origin_server_ts().0) < since_ms {
+        return None;
+    }
+    let direct = room.direct_targets_length() > 0;
+    if !direct && allowed.borrow().shuns(event.sender()) {
         return None;
     }
     // One that still rings does so by itself (see `calls`).
@@ -476,7 +493,6 @@ pub async fn describe_event(
         None => event_text(&event, raw)?,
     };
     let (sender, mut avatar) = member_profile(room, event.sender()).await;
-    let direct = room.direct_targets_length() > 0;
     if !direct && crate::strangers::hides_pictures_in(room).await {
         avatar = room.avatar_url().map(|url| url.to_string());
     }

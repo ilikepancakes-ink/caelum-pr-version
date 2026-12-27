@@ -48,6 +48,9 @@ spec features and MSCs one by one.
   down (MSC4155, MSC4380). Pictures in public rooms, or in all of them, can
   wait until you ask for them, custom emoji and people's profile pictures
   included; each room can differ (MSC4278).
+- Follow lists of people, servers and rooms to keep away from, which others
+  keep in a room (moderation policy lists). Those on them cannot invite or
+  notify you, and their messages in rooms do not show.
 - Links to people, rooms and messages (`matrix:` and `https://matrix.to`) open
   in Anemo, those of other apps too where the system knows `matrix:` links:
   on Linux after `scripts/install-linux.sh anemo`, and on Windows once Anemo

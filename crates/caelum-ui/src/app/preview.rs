@@ -143,6 +143,12 @@ impl CaelumApp {
                             .join_rule
                             .map(|rule| fact(Icon::DoorOpen, who_can_join(rule).to_owned())),
                     )
+                    .children(
+                        preview
+                            .warning
+                            .clone()
+                            .map(|warning| fact(Icon::ShieldAlert, warning)),
+                    )
                     .when(preview.world_readable, |d| {
                         d.child(fact(
                             Icon::Eye,

@@ -2462,6 +2462,7 @@ fn a_link_to_a_room_shows_it_first_unless_the_user_is_in_it(cx: &mut TestAppCont
                     },
                     join_rule: Some(JoinRule::Public),
                     world_readable: false,
+                    warning: None,
                 }),
             };
             chat.apply_test_event(id.clone(), BackendEvent::Room(event), cx);
@@ -2612,6 +2613,7 @@ fn a_room_is_shown_before_it_is_joined(cx: &mut TestAppContext) {
             },
             join_rule: Some(JoinRule::Public),
             world_readable: true,
+            ..Default::default()
         };
         chat.update(cx, |chat, cx| {
             let event = RoomEvent::RoomPreview {
@@ -2652,6 +2654,7 @@ fn a_room_can_be_read_before_it_is_joined(cx: &mut TestAppContext) {
         },
         join_rule: Some(JoinRule::Public),
         world_readable,
+        warning: None,
     };
     let apply = |cx: &mut VisualTestContext, event| {
         chat.update(cx, |chat, cx| {
@@ -2784,6 +2787,57 @@ fn a_room_read_without_joining_is_gone_once_closed(cx: &mut TestAppContext) {
         assert!(account.timelines.get(&cats).is_none());
     });
     assert_eq!(sections(&mut cx), ["Direct messages", "Rooms"]);
+}
+
+#[gpui::test]
+fn the_room_of_a_list_offers_to_follow_it(cx: &mut TestAppContext) {
+    use caelum_core::{AccountCommand, AccountEvent, ConversationDetails, PolicyList};
+    let (mut cx, app, chat, rx, _dir, id) = chat_fixture(cx);
+    let list = ConversationId("!list:example.org".into());
+    let offers = |cx: &mut VisualTestContext, followed: &[&ConversationId]| {
+        let followed = followed.iter().map(|id| PolicyList {
+            id: (*id).clone(),
+            name: "Pests".into(),
+            people: 1,
+            ..Default::default()
+        });
+        let followed = AccountEvent::PolicyLists(followed.collect());
+        chat.update(cx, |chat, cx| {
+            chat.apply_test_event(id.clone(), BackendEvent::Account(followed), cx)
+        });
+        cx.run_until_parked();
+        draw(cx);
+        cx.debug_bounds("follow-list")
+    };
+    let mut room = Conversation::new(list.0.clone(), "Pests", ConversationKind::Group);
+    room.policy_list = true;
+    let details = |room: &str| {
+        RoomEvent::Details(Box::new(ConversationDetails {
+            conversation: ConversationId(room.into()),
+            room: Some(Default::default()),
+            ..Default::default()
+        }))
+    };
+    chat.update(&mut cx, |chat, cx| {
+        for event in [
+            RoomEvent::ConversationUpserted(room),
+            details(&list.0),
+            details("!a:example.org"),
+        ] {
+            chat.apply_test_event(id.clone(), BackendEvent::Room(event), cx);
+        }
+    });
+    assert!(offers(&mut cx, &[]).is_none(), "an ordinary room");
+    app.update(&mut cx, |app, cx| app.open_conversation(list.clone(), cx));
+    let follow = offers(&mut cx, &[]).expect("a button to follow it");
+    while rx.try_recv().is_ok() {}
+    cx.simulate_click(follow.center(), gpui::Modifiers::default());
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(BackendCommand::Account(AccountCommand::FollowPolicyList { list: followed, follow: true }))
+            if followed == list.0
+    ));
+    assert!(offers(&mut cx, &[&list]).is_none(), "followed already");
 }
 
 #[gpui::test]
@@ -4738,6 +4792,17 @@ fn invitations_are_blocked_from_the_settings(cx: &mut TestAppContext) {
         rx.try_recv(),
         Ok(BackendCommand::Account(AccountCommand::RefuseInvites { from: Some(from), refuse: true }))
             if from == "spam.example"
+    ));
+    assert!(rx.try_recv().is_err());
+    for typed in ["", " #pests:example.org "] {
+        panel.update_in(&mut cx, |panel, window, cx| {
+            panel.try_list(typed, window, cx)
+        });
+    }
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(BackendCommand::Account(AccountCommand::FollowPolicyList { list, follow: true }))
+            if list == "#pests:example.org"
     ));
     assert!(rx.try_recv().is_err());
 }

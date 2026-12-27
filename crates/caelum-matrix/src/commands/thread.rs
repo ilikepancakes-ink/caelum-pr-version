@@ -38,10 +38,10 @@ impl Session {
                 {
                     list.more();
                 } else {
-                    self.thread_list = Some(threads::List::start(
-                        self.room(&conversation)?,
-                        self.ctx.events.clone(),
-                    ));
+                    let room = self.room(&conversation)?;
+                    let sieve = self.sieve(&room);
+                    let events = self.ctx.events.clone();
+                    self.thread_list = Some(threads::List::start(room, events, sieve));
                 }
             }
             ThreadCommand::OpenThread { conversation, root } => {

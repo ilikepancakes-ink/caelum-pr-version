@@ -3956,6 +3956,189 @@ async fn strangers_cannot_invite_or_show_pictures_where_the_user_forbids_it() {
 
 /// Waits for a notification from `room`, failing on any with the text
 /// `unwanted`.
+async fn expect_lists(anemo: &Anemo, what: &str, wanted: &[(&str, [usize; 3])]) {
+    anemo
+        .expect(what, |e| match e {
+            BackendEvent::Account(AccountEvent::PolicyLists(lists)) => {
+                let lists = lists.iter();
+                let lists: Vec<_> = lists
+                    .map(|l| (l.name.as_str(), [l.people, l.servers, l.rooms]))
+                    .collect();
+                (lists == wanted).then_some(())
+            }
+            _ => None,
+        })
+        .await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs CAELUM_TEST_HOMESERVER"]
+async fn lists_say_whom_to_keep_away_from() {
+    let hs = homeserver();
+    let (user, friend, pest) = (unique("user"), unique("friend"), unique("pest"));
+    for name in [&user, &friend, &pest] {
+        register(&hs, name).await;
+    }
+    let friend = OtherDevice::sign_in(&hs, &friend).await.client;
+    let pest = OtherDevice::sign_in(&hs, &pest).await.client;
+    let pest_id = pest.user_id().unwrap().to_owned();
+    let own_id = format!("@{user}:{}", pest_id.server_name());
+    let public = |name: &str| {
+        let mut request = create_room::v3::Request::new();
+        request.preset = Some(create_room::v3::RoomPreset::PublicChat);
+        request.name = Some(name.into());
+        request
+    };
+    let mut request = public("Pests");
+    let mut made_as = create_room::v3::CreationContent::new();
+    made_as.room_type = Some(matrix_sdk::ruma::room::RoomType::Policy);
+    request.creation_content = Some(matrix_sdk::ruma::serde::Raw::new(&made_as).unwrap());
+    let list = friend.create_room(request).await.unwrap();
+    let rule = async |kind: &str, key: &str, content: serde_json::Value| {
+        let kind = format!("m.policy.rule.{kind}");
+        list.send_state_event_raw(&kind, key, content)
+            .await
+            .unwrap();
+    };
+    let ban = |entity: &str, reason: &str| serde_json::json!({ "entity": entity, "recommendation": "m.ban", "reason": reason });
+    rule("user", "pest", ban(pest_id.as_str(), "spam")).await;
+    let square = friend.create_room(public("Square")).await.unwrap();
+    let id = ConversationId(square.room_id().to_string());
+    let theirs = pest.join_room_by_id(square.room_id()).await.unwrap();
+    let say = async |room: &matrix_sdk::Room, body: &str| {
+        let own = own_id.as_str().try_into().unwrap();
+        let content =
+            RoomMessageEventContent::text_plain(body).add_mentions(Mentions::with_user_ids([own]));
+        room.send(content).await.unwrap();
+    };
+    say(&theirs, "Buy this").await;
+    say(&square, "Hello").await;
+
+    let anemo = Anemo::sign_in(&hs, &user);
+    expect_lists(&anemo, "no lists", &[]).await;
+    anemo.handle.send(RoomCommand::Join {
+        target: id.0.clone(),
+        via: Vec::new(),
+    });
+    assert_eq!(anemo.ready("the square").await, id);
+    let joined = |c: &caelum_core::Conversation| c.joined();
+    expect_listed(&anemo, "the square", &id, Some(&joined)).await;
+    for command in [
+        ConversationCommand::OpenConversation(id.clone()),
+        ConversationCommand::LoadOlder(id.clone()),
+    ] {
+        anemo.handle.send(command);
+    }
+    let shows = async |what: &str, wanted: &[&str]| {
+        expect_timeline(&anemo, what, &id, |messages| {
+            let texts = messages.iter().filter(|m| m.kind == MessageKind::Text);
+            let texts: Vec<_> = texts.map(|m| m.body.as_str()).collect();
+            (texts == wanted).then_some(())
+        })
+        .await
+    };
+    shows("everyone's messages", &["Buy this", "Hello"]).await;
+
+    // Only the room of a list can be followed.
+    let follow = |list: &str, follow| {
+        anemo.handle.send(AccountCommand::FollowPolicyList {
+            list: list.to_owned(),
+            follow,
+        })
+    };
+    let other = friend.create_room(public("Other")).await.unwrap();
+    follow(other.room_id().as_str(), true);
+    let error = anemo
+        .expect("that it is no list", |e| match e {
+            BackendEvent::Error(message) => Some(message.clone()),
+            _ => None,
+        })
+        .await;
+    assert!(error.contains("no list in that room"), "{error}");
+    let members = matrix_sdk::RoomMemberships::JOIN;
+    assert_eq!(other.members(members).await.unwrap().len(), 1);
+
+    follow(list.room_id().as_str(), true);
+    expect_lists(&anemo, "the list", &[("Pests", [1, 0, 0])]).await;
+    let is_list = |c: &caelum_core::Conversation| c.joined() && c.policy_list;
+    let list_id = ConversationId(list.room_id().to_string());
+    expect_listed(&anemo, "the room of the list", &list_id, Some(&is_list)).await;
+    shows("the others' messages", &["Hello"]).await;
+
+    // What they do later is kept away too.
+    say(&theirs, "Buy that").await;
+    let mut invitation = create_room::v3::Request::new();
+    invitation.invite = vec![own_id.as_str().try_into().unwrap()];
+    let theirs_too = pest.create_room(invitation.clone()).await.unwrap();
+    let unwanted = ConversationId(theirs_too.room_id().to_string());
+    say(&square, "Are you there?").await;
+    let told = expect_notification(&anemo, "the friend's", &id, Some("Buy that")).await;
+    assert_eq!(told.text, "Are you there?");
+    let wanted = friend.create_room(invitation).await.unwrap();
+    let wanted = ConversationId(wanted.room_id().to_string());
+    anemo
+        .expect("only the friend's invitation", |e| match e {
+            BackendEvent::Room(RoomEvent::ConversationsReset(list)) => {
+                assert!(list.iter().all(|c| c.id != unwanted));
+                list.iter().any(|c| c.id == wanted).then_some(())
+            }
+            _ => None,
+        })
+        .await;
+
+    // The list grows, and the sync brings it.
+    rule("room", "other", ban(other.room_id().as_str(), "worse spam")).await;
+    expect_lists(&anemo, "one more rule", &[("Pests", [1, 0, 1])]).await;
+    anemo.handle.send(RoomCommand::PreviewRoom {
+        target: other.room_id().to_string(),
+        via: Vec::new(),
+    });
+    let warning = anemo
+        .expect("the warning", |e| match e {
+            BackendEvent::Room(RoomEvent::RoomPreview { result, .. }) => {
+                Some(result.as_ref().unwrap().warning.clone())
+            }
+            _ => None,
+        })
+        .await;
+    assert!(warning.is_some_and(|w| w.contains("worse spam")));
+
+    // It holds from the start of the next session on.
+    let (dir, account) = anemo.stop_keeping_data().await;
+    let anemo = Anemo::restore(dir, account);
+    let first = anemo
+        .expect("what it knew", |e| match e {
+            BackendEvent::Account(AccountEvent::PolicyLists(lists)) => Some(lists.len()),
+            _ => None,
+        })
+        .await;
+    assert_eq!(first, 1);
+    for command in [
+        ConversationCommand::OpenConversation(id.clone()),
+        ConversationCommand::LoadOlder(id.clone()),
+    ] {
+        anemo.handle.send(command);
+    }
+    let shows = async |what: &str, wanted: &[&str]| {
+        expect_timeline(&anemo, what, &id, |messages| {
+            let texts = messages.iter().filter(|m| m.kind == MessageKind::Text);
+            let texts: Vec<_> = texts.map(|m| m.body.as_str()).collect();
+            (texts == wanted).then_some(())
+        })
+        .await
+    };
+    shows("the others' messages again", &["Hello", "Are you there?"]).await;
+    rule("user", "pest", serde_json::json!({})).await;
+    expect_lists(&anemo, "a rule taken back", &[("Pests", [0, 0, 1])]).await;
+    let all = ["Buy this", "Hello", "Buy that", "Are you there?"];
+    shows("everyone's messages again", &all).await;
+    anemo.handle.send(AccountCommand::FollowPolicyList {
+        list: list_id.0,
+        follow: false,
+    });
+    expect_lists(&anemo, "no lists again", &[]).await;
+}
+
 async fn expect_notification(
     anemo: &Anemo,
     what: &str,

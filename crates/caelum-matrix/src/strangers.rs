@@ -6,6 +6,7 @@
 //! is in the account data, so it holds on the user's other devices too.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use anyhow::{Context as _, Result, bail};
 use caelum_core::{AccountEvent, EventSink, InviteRules, MediaPreviews, ShowPictures};
@@ -21,12 +22,13 @@ use matrix_sdk::ruma::events::media_preview_config::{
     UnstableMediaPreviewConfigEventContent,
 };
 use matrix_sdk::ruma::events::room::join_rules::JoinRule;
-use matrix_sdk::ruma::{ServerName, UserId};
+use matrix_sdk::ruma::{RoomId, ServerName, UserId};
 use matrix_sdk::{Client, Room};
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
 use crate::error::SdkResult as _;
+use crate::policies::{self, Followed};
 
 /// How a server says that it refuses all invitations if asked, before the
 /// version of the specification that has it.
@@ -80,8 +82,8 @@ impl Default for InviteFiltersEventContent {
 
 impl InviteFiltersEventContent {
     /// Whether the user does not want invitations from `inviter`. The first
-    /// list that has them, or their server, decides.
-    fn refuses(&self, inviter: &UserId) -> bool {
+    /// list that has them, or their server, decides, if any does.
+    fn refuses(&self, inviter: &UserId) -> Option<bool> {
         let user = inviter.as_str();
         let server = inviter.server_name().host();
         let has = |list: &[String], what: &str| list.iter().any(|pattern| matches(pattern, what));
@@ -93,11 +95,9 @@ impl InviteFiltersEventContent {
             (&self.ignored_servers, server, true),
             (&self.blocked_servers, server, true),
         ];
-        self.enabled
-            && lists
-                .into_iter()
-                .find(|(list, what, _)| has(list, what))
-                .is_some_and(|(_, _, refused)| refused)
+        let mut lists = lists.into_iter().filter(|_| self.enabled);
+        let (_, _, refused) = lists.find(|(list, what, _)| has(list, what))?;
+        Some(refused)
     }
 
     /// Refuses invitations from a person or a server, or takes them again.
@@ -150,7 +150,7 @@ impl InviteFiltersEventContent {
 
 /// Whether `text` fits a pattern in which `*` stands for any text and `?` for
 /// any character.
-fn matches(pattern: &str, text: &str) -> bool {
+pub(crate) fn matches(pattern: &str, text: &str) -> bool {
     let pattern: Vec<char> = pattern.chars().collect();
     let text: Vec<char> = text.chars().collect();
     let (mut p, mut t) = (0, 0);
@@ -187,14 +187,29 @@ pub(crate) struct Allowed {
     /// The server can do that.
     can_refuse_all: bool,
     previews: MediaPreviews,
+    /// The lists of people, servers and rooms to keep away from.
+    lists: Arc<Followed>,
 }
 
 impl Allowed {
-    /// Whether an invitation from this address stays out of sight.
-    pub(crate) fn refuses(&self, inviter: Option<&str>) -> bool {
-        inviter
-            .and_then(|inviter| <&UserId>::try_from(inviter).ok())
-            .is_some_and(|inviter| self.filters.refuses(inviter))
+    /// Whether an invitation to `room` from this address stays out of sight.
+    pub(crate) fn refuses(&self, room: &RoomId, inviter: Option<&str>) -> bool {
+        let inviter = inviter.and_then(|inviter| <&UserId>::try_from(inviter).ok());
+        self.lists.bans_room(room.as_str())
+            || inviter.is_some_and(|inviter| {
+                // Whom the user takes invitations from by name comes first.
+                let chosen = self.filters.refuses(inviter);
+                chosen.unwrap_or_else(|| self.lists.bans(inviter))
+            })
+    }
+
+    /// Whether what someone does in rooms stays out of sight.
+    pub(crate) fn shuns(&self, user: &UserId) -> bool {
+        self.lists.bans(user)
+    }
+
+    pub(crate) fn lists(&self) -> &Followed {
+        &self.lists
     }
 
     /// Whether the pictures of rooms the user is invited to show.
@@ -340,8 +355,11 @@ pub(crate) async fn follow(client: &Client, events: EventSink) -> watch::Receive
             None
         }
     };
+    let mut lists = policies::follow(client).await;
+    allowed.lists = lists.borrow_and_update().clone();
     events.send(AccountEvent::InviteRules(allowed.rules()));
     events.send(AccountEvent::MediaPreviews(allowed.previews));
+    events.send(AccountEvent::PolicyLists(allowed.lists.describe()));
     let (tx, rx) = watch::channel(allowed);
     let client = client.clone();
     caelum_core::rt::spawn(async move {
@@ -366,6 +384,11 @@ pub(crate) async fn follow(client: &Client, events: EventSink) -> watch::Receive
                 }
                 Some(content) = pictures.next() => {
                     tx.send_modify(|allowed| allowed.previews = previews(&content));
+                }
+                Ok(()) = lists.changed() => {
+                    let followed = lists.borrow_and_update().clone();
+                    events.send(AccountEvent::PolicyLists(followed.describe()));
+                    tx.send_modify(|allowed| allowed.lists = followed);
                 }
             }
             let allowed = tx.borrow();
@@ -470,7 +493,7 @@ mod tests {
     use super::*;
 
     fn refuses(filters: &InviteFiltersEventContent, inviter: &str) -> bool {
-        filters.refuses(<&UserId>::try_from(inviter).unwrap())
+        filters.refuses(<&UserId>::try_from(inviter).unwrap()) == Some(true)
     }
 
     #[test]
@@ -501,6 +524,32 @@ mod tests {
         };
         assert!(!refuses(&off, "@pest:good.example"));
         assert!(off.refused().is_empty());
+    }
+
+    #[test]
+    fn whom_the_user_names_comes_before_the_lists() {
+        let banned = [
+            ("server", "spam.example"),
+            ("user", "@pest:good.example"),
+            ("room", "!den:good.example"),
+        ];
+        let filters = r#"{ "allowed_users": ["@friend:spam.example"] }"#;
+        let allowed = Allowed {
+            filters: serde_json::from_str(filters).unwrap(),
+            lists: Arc::new(policies::tests::banning(&banned)),
+            ..Default::default()
+        };
+        for (room, inviter, refused) in [
+            ("!a:good.example", "@friend:spam.example", false),
+            ("!a:good.example", "@someone:spam.example", true),
+            ("!a:good.example", "@pest:good.example", true),
+            ("!a:good.example", "@someone:good.example", false),
+            ("!den:good.example", "@friend:spam.example", true),
+        ] {
+            let room = <&RoomId>::try_from(room).unwrap();
+            let refuses = allowed.refuses(room, Some(inviter));
+            assert_eq!(refuses, refused, "{inviter} to {room}");
+        }
     }
 
     #[test]

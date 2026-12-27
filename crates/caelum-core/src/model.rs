@@ -429,6 +429,8 @@ pub struct Conversation {
     /// The user reads it without being in it (Matrix): it is open, but not one
     /// of theirs, and gone once they close it.
     pub visit: Option<Visit>,
+    /// It is there to be a [list](PolicyList) the user can follow (Matrix).
+    pub policy_list: bool,
     /// Pictures others send here show once the user asks for them (Matrix,
     /// as [`MediaPreviews`] says, or `pictures`).
     pub hides_pictures: bool,
@@ -473,6 +475,18 @@ pub struct InviteRules {
     /// The people and servers whose invitations do not show, by address. May
     /// be patterns, with `*` and `?`.
     pub refused: Vec<String>,
+}
+
+/// A list the user follows of people, servers and rooms to keep away from
+/// (Matrix moderation policy lists): the room that has it, and how many of
+/// each it bans.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PolicyList {
+    pub id: ConversationId,
+    pub name: String,
+    pub people: usize,
+    pub servers: usize,
+    pub rooms: usize,
 }
 
 /// Where pictures show by themselves.
@@ -919,6 +933,7 @@ impl Conversation {
             time_zone: None,
             knocked: false,
             visit: None,
+            policy_list: false,
             hides_pictures: false,
             pictures: None,
             from_server: false,
@@ -1014,6 +1029,9 @@ pub struct RoomPreview {
     pub join_rule: Option<JoinRule>,
     /// Anyone may read its messages.
     pub world_readable: bool,
+    /// Why the user may not want to join it, from the [lists](PolicyList)
+    /// they follow.
+    pub warning: Option<String>,
 }
 
 /// What a link points at, as a message shows it under its text.

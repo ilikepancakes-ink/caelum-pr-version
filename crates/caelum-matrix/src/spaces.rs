@@ -30,6 +30,7 @@ use tokio::sync::mpsc;
 
 use crate::Session;
 use crate::error::SdkResult as _;
+use crate::policies;
 use crate::space_order::{self, Entry};
 use crate::topic;
 
@@ -278,16 +279,38 @@ impl Session {
         let client = self.client.clone();
         let events = self.ctx.events.clone();
         let via = self.via(target.trim(), via);
+        let allowed = self.allowed.clone();
         caelum_core::rt::spawn(async move {
             let result = match <&RoomOrAliasId>::try_from(target.trim()) {
                 Ok(room) => client
                     .get_room_preview(room, via)
                     .await
-                    .map(preview)
+                    .map(|found| {
+                        let mut preview = preview(found);
+                        let id = Some(preview.room.id.0.as_str());
+                        let names = [id, preview.room.alias.as_deref(), Some(target.trim())];
+                        preview.warning = allowed
+                            .borrow()
+                            .lists()
+                            .warning(names.into_iter().flatten());
+                        preview
+                    })
                     .map_err(|e| e.to_string()),
                 Err(_) => Err("That is not a room ID or alias.".to_owned()),
             };
             events.send(RoomEvent::RoomPreview { target, result });
+        });
+    }
+
+    /// Follows a policy list, or no longer. Its rules can take a while to
+    /// load, so nothing waits for them.
+    pub(crate) fn follow_policy_list(&self, list: String, follow: bool) {
+        let (client, events) = (self.client.clone(), self.ctx.events.clone());
+        let via = self.via(list.trim(), &[]);
+        caelum_core::rt::spawn(async move {
+            if let Err(e) = policies::set_followed(&client, &list, &via, follow).await {
+                events.error(format!("{e:#}"));
+            }
         });
     }
 
@@ -384,6 +407,7 @@ fn preview(room: SdkPreview) -> RoomPreview {
             _ => JoinRule::Other,
         }),
         world_readable: room.is_world_readable == Some(true),
+        warning: None,
     }
 }
 

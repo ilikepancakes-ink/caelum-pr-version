@@ -196,13 +196,13 @@ impl Session {
         let room = self.room(&conversation)?;
         let own = self.client.user_id().context("no user id")?.to_owned();
         let events = self.ctx.events.clone();
-        let retention = self.retention.borrow().clone();
+        let sieve = self.sieve(&room);
         let note = self.history.borrow().note(room.room_id());
         let note = note.unwrap_or_else(|| self.index_reach.borrow().note().to_owned());
         caelum_core::rt::spawn(async move {
             let (messages, error) = match search::search(&room, &query, &own).await {
                 Ok(mut messages) => {
-                    retention.keep_current(&mut messages);
+                    sieve.keep(&mut messages);
                     (messages, None)
                 }
                 Err(e) => (Vec::new(), Some(format!("{e:#}"))),
@@ -229,12 +229,12 @@ impl Session {
         let room = self.room(&conversation)?;
         let own = self.client.user_id().context("no user id")?.to_owned();
         let events = self.ctx.events.clone();
-        let retention = self.retention.clone();
+        let sieve = self.sieve(&room);
         self.searching_further = Some(caelum_core::rt::spawn(async move {
             let mut last = search::Progress::default();
             let send = |progress: search::Progress, done, error| {
                 let mut messages = progress.messages;
-                retention.borrow().keep_current(&mut messages);
+                sieve.keep(&mut messages);
                 events.send(TimelineEvent::SearchedFurther {
                     conversation: conversation.clone(),
                     query: query.clone(),

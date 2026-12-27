@@ -23,6 +23,7 @@ use tokio::sync::mpsc;
 
 use crate::convert;
 use crate::error::SdkResult as _;
+use crate::sieve::Sieve;
 
 pub struct List {
     pub conversation: ConversationId,
@@ -37,7 +38,7 @@ impl Drop for List {
 }
 
 impl List {
-    pub fn start(room: Room, events: EventSink) -> Self {
+    pub fn start(room: Room, events: EventSink, mut sieve: Sieve) -> Self {
         let conversation = ConversationId(room.room_id().to_string());
         let id = conversation.clone();
         let (pages, mut requests) = mpsc::channel(1);
@@ -48,13 +49,18 @@ impl List {
                 let error = tokio::select! {
                     Some(()) = requests.recv() => service.paginate().await.err().map(|e| e.to_string()),
                     Some(_) = updates.next() => None,
+                    Some(()) = sieve.changed() => None,
                     else => break,
                 };
                 let more = !matches!(
                     service.pagination_state(),
                     ThreadListPaginationState::Idle { end_reached: true }
                 );
-                let entries = service.items().iter().map(convert::thread_entry).collect();
+                let items = service.items();
+                let items = items
+                    .iter()
+                    .filter(|item| !sieve.shuns(item.root_event.sender.as_str()));
+                let entries = items.map(convert::thread_entry).collect();
                 if !events.send(TimelineEvent::ThreadList {
                     conversation: id.clone(),
                     entries,

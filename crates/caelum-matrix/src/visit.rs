@@ -98,7 +98,7 @@ impl Session {
         }
         let hides_pictures = self.allowed.borrow().hides_pictures(false, None);
         let events = self.ctx.events.clone();
-        let retention = self.retention.clone();
+        let sieve = self.sieve(&room);
         let in_front = self.in_front.subscribe();
         let names = Names::default();
         let place = Arc::new(OnceLock::new());
@@ -125,7 +125,7 @@ impl Session {
             )));
             events.send(RoomEvent::ConversationReady(id.clone()));
             tokio::select! {
-                () = show(id, timeline.clone(), known, retention, events) => {}
+                () = show(id, timeline.clone(), known, sieve, events) => {}
                 () = keep_up(timeline, in_front) => {}
             }
         });
@@ -220,7 +220,7 @@ async fn show(
     conversation: ConversationId,
     timeline: Arc<Timeline>,
     names: Names,
-    mut retention: watch::Receiver<crate::retention::Retention>,
+    mut sieve: crate::sieve::Sieve,
     events: caelum_core::EventSink,
 ) {
     let own = convert::Own::of(timeline.room());
@@ -233,7 +233,7 @@ async fn show(
         let mut messages = convert::messages(&shown, &own, &HashMap::new(), &mut converted);
         names.look_up(timeline.room(), &messages);
         names.apply(&mut messages);
-        retention.borrow_and_update().keep_current(&mut messages);
+        sieve.keep(&mut messages);
         events.send(TimelineEvent::TimelineReset {
             conversation: conversation.clone(),
             messages,
@@ -247,8 +247,8 @@ async fn show(
                 }
             }
             Ok(()) = named.changed() => {}
-            // Messages expired.
-            Ok(()) = retention.changed() => {}
+            // Messages expired, or someone is banned.
+            Some(()) = sieve.changed() => {}
         }
     }
 }

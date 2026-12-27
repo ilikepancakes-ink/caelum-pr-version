@@ -45,6 +45,7 @@ impl Session {
             | AccountCommand::SetLoadsHistory(_)
             | AccountCommand::SetVerifiedOnly(_)
             | AccountCommand::RefuseInvites { .. }
+            | AccountCommand::FollowPolicyList { .. }
             | AccountCommand::SetMediaPreviews(_)
             | AccountCommand::SetNotifyDefault { .. }
             | AccountCommand::SetKeyword { .. }

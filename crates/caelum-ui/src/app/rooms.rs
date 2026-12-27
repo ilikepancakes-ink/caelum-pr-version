@@ -1287,6 +1287,34 @@ impl CaelumApp {
                 .into_any_element(),
             );
         }
+        let open = self.chat.read(cx).active_conversation.clone();
+        let list = open.filter(|open| self.chat.read(cx).follows_list(open) == Some(false));
+        if let Some(list) = list {
+            let follow = button(
+                "follow-list",
+                "Follow it",
+                ButtonKind::Secondary,
+                palette,
+                cx.listener(move |this, _, _, cx| {
+                    let command = caelum_core::AccountCommand::FollowPolicyList {
+                        list: list.0.clone(),
+                        follow: true,
+                    };
+                    this.chat.read(cx).send_active(command);
+                }),
+            );
+            banners.push(
+                notice(
+                    Tone::Info,
+                    Icon::ShieldAlert,
+                    "This room is a list of people, servers and rooms to keep away from. Follow \
+                     it to not see them.",
+                    vec![follow.into_any_element()],
+                    palette,
+                )
+                .into_any_element(),
+            );
+        }
         let pinned = self.chat.read(cx).open_pinned();
         let latest = settings
             .pinned

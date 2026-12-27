@@ -45,6 +45,9 @@ impl Session {
             AccountCommand::RefuseInvites { from, refuse } => {
                 strangers::refuse_invites(&self.client, from.as_deref(), refuse).await?
             }
+            AccountCommand::FollowPolicyList { list, follow } => {
+                self.follow_policy_list(list, follow)
+            }
             AccountCommand::SetMediaPreviews(chosen) => {
                 strangers::set_previews(&self.client, chosen).await?
             }

@@ -22,6 +22,9 @@ use matrix_sdk::ruma::events::AnySyncTimelineEvent;
 use matrix_sdk::ruma::events::receipt::{ReceiptThread, ReceiptType};
 use matrix_sdk::ruma::{OwnedEventId, OwnedRoomId, UInt, UserId};
 
+use tokio::sync::watch;
+
+use crate::strangers::Allowed;
 use crate::{notify, push};
 
 /// The file in the account's directory with the time of the latest event
@@ -121,6 +124,7 @@ pub async fn notify_missed(
     since_ms: i64,
     notified: push::Notified,
     notifier: notify::Notifier,
+    allowed: watch::Receiver<Allowed>,
 ) {
     let own = room.own_user_id().to_owned();
     let mut missed = match unread_since(&room, since_ms, &own).await {
@@ -152,7 +156,7 @@ pub async fn notify_missed(
         }
         let told = notify::Told::by(&actions);
         if let Some(notification) =
-            notify::describe_event(event.raw(), told, &room, &own, since_ms).await
+            notify::describe_event(event.raw(), told, &room, &own, since_ms, &allowed).await
         {
             found.push((id, notification));
             if found.len() == NOTIFIED {

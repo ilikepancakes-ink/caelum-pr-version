@@ -766,6 +766,7 @@ impl ChatState {
             AccountEvent::VerifiedOnly(on) => account.verified_only = on,
             AccountEvent::Standing(standing) => account.standing = standing,
             AccountEvent::InviteRules(rules) => account.invite_rules = Some(rules),
+            AccountEvent::PolicyLists(lists) => account.policy_lists = Some(lists),
             AccountEvent::MediaPreviews(chosen) => account.media_previews = Some(chosen),
             AccountEvent::AccountPage(page) => account.account_page = Some(page),
             AccountEvent::OpenPage(url) => account.open_page = Some(url),
