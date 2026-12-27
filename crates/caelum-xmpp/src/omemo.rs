@@ -26,7 +26,8 @@ use caelum_core::{
 use caelum_omemo::{Omemo, Trust, Version, cache_key, xml as oxml};
 use tokio_xmpp::jid::{BareJid, Jid};
 use tokio_xmpp::minidom::Element;
-use tokio_xmpp::minidom::rxml::xml_ncname;
+use tokio_xmpp::minidom::rxml::{self, xml_ncname};
+use tokio_xmpp::minidom::tree_builder::TreeBuilder;
 use tokio_xmpp::parsers::iq::Iq;
 use tokio_xmpp::parsers::message::{Lang, Message as XmppMessage, Thread};
 use tokio_xmpp::parsers::ns;
@@ -323,6 +324,21 @@ fn sce_envelope(stanza: &XmppMessage, body: &str, from: &BareJid, to: &BareJid) 
     String::from(&envelope)
 }
 
+/// Reads a decrypted SCE envelope. XML parsers take only short attributes
+/// unless told otherwise, but Vireo has sent thumbnails that are longer.
+fn parse_envelope(envelope: &str) -> Option<Element> {
+    let options = rxml::Options {
+        max_token_length: crate::sharing::ATTRIBUTE_LIMIT,
+        ..Default::default()
+    };
+    let mut reader = rxml::RawReader::with_options(envelope.as_bytes(), options);
+    let mut tree = TreeBuilder::new();
+    while tree.root.is_none() {
+        tree.process_event(reader.read().ok()??).ok()?;
+    }
+    tree.root
+}
+
 /// Puts a decrypted SCE envelope's content into `message`, after checking
 /// its affixes: `from` must name the sender, and `to` the recipient (or
 /// the room). Returns why not, if not.
@@ -331,9 +347,7 @@ fn open_envelope(
     envelope: &str,
     sender: Option<&BareJid>,
 ) -> Result<(), &'static str> {
-    let envelope: Element = envelope
-        .parse()
-        .map_err(|_| "its encrypted content is not valid XML")?;
+    let envelope = parse_envelope(envelope).ok_or("its encrypted content is not valid XML")?;
     if !envelope.is("envelope", NS_SCE) {
         return Err("its encrypted content is not an SCE envelope");
     }
@@ -1175,13 +1189,12 @@ impl Session {
     /// other encrypted content) becomes the plaintext, or the body becomes
     /// a note on why it cannot be read, as for one encrypted in another way.
     /// `sender` is the real address of who sent it, unknown for room
-    /// occupants whose address is hidden. After messages that are
-    /// `archived`, [`Self::save_omemo_history`] is due.
+    /// occupants whose address is hidden. [`Self::save_omemo_history`] is due
+    /// after it, at the latest with the next tick.
     pub(crate) async fn decrypt_incoming(
         &mut self,
         message: &mut XmppMessage,
         sender: Option<&BareJid>,
-        archived: bool,
     ) -> Incoming {
         let is_encrypted =
             |p: &Element| p.is("encrypted", oxml::NS) || p.is("encrypted", oxml::NS_2);
@@ -1253,13 +1266,7 @@ impl Session {
             .position(|e| e.keys.iter().any(|k| k.rid == own_device))
             .unwrap_or(0);
         let encrypted = parsed.swap_remove(index);
-        let key = cache_key(&encrypted);
-        let result = if archived {
-            omemo.decrypt_archived(sender.as_str(), &encrypted)
-        } else {
-            omemo.decrypt(sender.as_str(), &encrypted)
-        };
-        match result {
+        match omemo.decrypt_and_remember(sender.as_str(), &encrypted) {
             Ok(decrypted) => {
                 if decrypted.republish
                     && let Err(e) = self.publish_bundles().await
@@ -1269,9 +1276,6 @@ impl Session {
                 self.notify_security(sender);
                 match decrypted.plaintext {
                     Some(plaintext) => {
-                        if let (Some(key), Some(omemo)) = (key, self.e2e.omemo.as_mut()) {
-                            omemo.remember(key, plaintext.clone());
-                        }
                         show_plaintext(message, decrypted.version, plaintext, Some(sender))
                     }
                     None => Incoming::KeysOnly,
@@ -1303,8 +1307,8 @@ impl Session {
     }
 
     /// Writes what is new in the cache of decrypted bodies, then what
-    /// archived messages changed in the state: only with the bodies kept
-    /// may the keys that read them go.
+    /// reading them changed in the state: only with the bodies kept may the
+    /// keys that read them go.
     pub(crate) fn save_omemo_history(&mut self) {
         if let Some(omemo) = self.e2e.omemo.as_mut() {
             if let Err(e) = omemo.save_history() {
@@ -1542,6 +1546,23 @@ mod tests {
             open_envelope(&mut elsewhere, &envelope, Some(&bare("romeo@montague.lit"))).is_err()
         );
         assert!(open_envelope(&mut incoming, "<body>not sce</body>", None).is_err());
+    }
+
+    #[test]
+    fn envelopes_with_long_attributes_open() {
+        // As older versions of Vireo send the thumbnail of a picture.
+        let uri = format!("data:image/jpeg;base64,{}", "A".repeat(22_000));
+        let mut outgoing = message("romeo@montague.lit/phone", "juliet@capulet.lit", false);
+        outgoing.payloads.push(
+            Element::builder("file-sharing", crate::sharing::NS_SHARING)
+                .attr(xml_ncname!("id").into(), uri.as_str())
+                .build(),
+        );
+        let romeo = bare("romeo@montague.lit");
+        let envelope = sce_envelope(&outgoing, "a link", &romeo, &bare("juliet@capulet.lit"));
+        let mut incoming = message("romeo@montague.lit/phone", "juliet@capulet.lit", false);
+        open_envelope(&mut incoming, &envelope, Some(&romeo)).unwrap();
+        assert_eq!(incoming.payloads[0].attr("id"), Some(uri.as_str()));
     }
 
     #[test]

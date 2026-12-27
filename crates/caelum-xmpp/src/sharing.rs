@@ -33,9 +33,15 @@ const NS_THUMBNAIL: &str = "urn:xmpp:thumbs:1";
 /// The sizes of the thumbnails to send, in pixels each way, of which the
 /// first goes that is no larger than [`THUMBNAIL_BYTES`].
 const THUMBNAIL_SIZES: [u32; 3] = [256, 160, 96];
-const THUMBNAIL_BYTES: usize = 16 * 1024;
+/// As a `data:` address in base64 it has to stay within the 8192 bytes that
+/// the XML parser of Vireo, and of others, takes for an attribute: a longer
+/// one makes the whole message, or in the clear the stream, unreadable.
+const THUMBNAIL_BYTES: usize = 6000;
 /// The largest thumbnail to read from a message, encoded.
 const THUMBNAIL_LIMIT: usize = 256 * 1024;
+/// The longest attribute to read in an encrypted message: such a thumbnail,
+/// with what comes before it in its address.
+pub const ATTRIBUTE_LIMIT: usize = THUMBNAIL_LIMIT + 1024;
 /// Message Attaching (XEP-0367).
 pub const NS_ATTACHING: &str = "urn:xmpp:message-attaching:1";
 /// Names the file in its message, which holds one when Vireo sends it.
@@ -576,6 +582,16 @@ mod tests {
         assert_eq!(attachment.dimensions, Some((4, 3)));
         assert!(attachment.has_thumbnail);
         assert_eq!(**received.described.thumbnail.unwrap(), *b"small");
+    }
+
+    #[test]
+    fn the_largest_thumbnail_fits_what_xml_parsers_take() {
+        let mut share = share(None);
+        let made = share.thumbnail.as_mut().unwrap();
+        made.data = vec![7; THUMBNAIL_BYTES];
+        // By the parser of XMPP streams, and of envelopes in earlier versions.
+        let file: Element = String::from(&share.file(None)).parse().unwrap();
+        assert_eq!(*held_thumbnail(&file).unwrap(), [7; THUMBNAIL_BYTES]);
     }
 
     #[test]

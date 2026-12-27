@@ -388,7 +388,7 @@ pub struct Omemo {
     state: State,
     history: History,
     /// The state changed since it was last written; see
-    /// [`Omemo::decrypt_archived`].
+    /// [`Omemo::decrypt_and_remember`].
     unsaved: bool,
     files: Option<Files>,
 }
@@ -440,17 +440,25 @@ impl Omemo {
     /// Writes the keys and sessions. Call after every change that must
     /// survive a crash; [`Omemo::encrypt`] and [`Omemo::decrypt`] call it
     /// themselves.
+    ///
+    /// Bodies not written yet go first: the state written here no longer has
+    /// the keys that read them.
     pub fn save(&mut self) -> Result<(), Error> {
         let Some(files) = &self.files else {
             return Ok(());
         };
+        // The state must be written even so: message keys that were used to
+        // encrypt may not be used again.
+        if let Err(e) = self.history.save(files) {
+            log::warn!("saving OMEMO history: {e}");
+        }
         let json = serde_json::to_vec(&self.state).map_err(|e| Error::Storage(e.to_string()))?;
         write_sealed(files, STATE_FILE, &json)?;
         self.unsaved = false;
         Ok(())
     }
 
-    /// Writes the state if [`Omemo::decrypt_archived`] left changes to write.
+    /// Writes the state if [`Omemo::decrypt_and_remember`] left changes to write.
     pub fn save_unsaved(&mut self) -> Result<(), Error> {
         if self.unsaved { self.save() } else { Ok(()) }
     }
@@ -753,12 +761,14 @@ impl Omemo {
         self.decrypt_with(sender, encrypted, true)
     }
 
-    /// As [`Omemo::decrypt`], for a message the server's archive keeps:
-    /// leaves writing the state to [`Omemo::save_unsaved`], which goes after
+    /// As [`Omemo::decrypt`], for a message of a conversation: remembers its
+    /// body by its [`cache_key`], and leaves writing both that and the state
+    /// to [`Omemo::save_history`] and [`Omemo::save_unsaved`], which go after
     /// the last of several, or to the next change that is written at once.
-    /// Were the app to end before, the state on disk could still decrypt
-    /// the messages when they are loaded again.
-    pub fn decrypt_archived(
+    /// The state on disk is never ahead of the bodies there: were the app to
+    /// end before, one or the other could still read the message when it is
+    /// loaded again.
+    pub fn decrypt_and_remember(
         &mut self,
         sender: &str,
         encrypted: &Encrypted,
@@ -827,24 +837,24 @@ impl Omemo {
             None => false,
         };
         self.unsaved = true;
+        let plaintext = match (&encrypted.payload, version) {
+            (Some(payload), Version::Legacy) => {
+                Some(payload::open(&key_material, &encrypted.iv, payload))
+            }
+            (Some(payload), Version::Two) => Some(payload::open_2(&key_material, payload)),
+            (None, _) => None,
+        }
+        .map(|bytes| String::from_utf8(bytes?).map_err(|_| Error::Payload))
+        .transpose();
+        if !save && let (Some(key), Ok(Some(body))) = (cache_key(encrypted), &plaintext) {
+            self.remember(key, body.clone());
+        }
         // New pre keys are published next, so they are kept before that.
         if save || republish {
             self.save()?;
         }
-
-        let plaintext = match (&encrypted.payload, version) {
-            (Some(payload), Version::Legacy) => {
-                Some(payload::open(&key_material, &encrypted.iv, payload)?)
-            }
-            (Some(payload), Version::Two) => Some(payload::open_2(&key_material, payload)?),
-            (None, _) => None,
-        };
-        let plaintext = match plaintext {
-            Some(bytes) => Some(String::from_utf8(bytes).map_err(|_| Error::Payload)?),
-            None => None,
-        };
         Ok(Decrypted {
-            plaintext,
+            plaintext: plaintext?,
             version,
             device: device_id,
             trust,
@@ -1246,7 +1256,7 @@ mod tests {
     }
 
     #[test]
-    fn archived_messages_are_saved_together() {
+    fn messages_are_saved_together() {
         let dir = tempfile::tempdir().unwrap();
         let key = [42u8; 32];
         let mut bob = Omemo::in_memory();
@@ -1270,7 +1280,7 @@ mod tests {
         let state = || std::fs::read(dir.path().join(STATE_FILE)).unwrap();
         let before = state();
         for message in &sent {
-            alice.decrypt_archived(BOB, message).unwrap();
+            alice.decrypt_and_remember(BOB, message).unwrap();
         }
         assert_eq!(state(), before, "not written with each message");
         // Had the app ended here, the messages could be read again.
@@ -1279,6 +1289,44 @@ mod tests {
         alice.save_unsaved().unwrap();
         let mut later = Omemo::open(dir.path(), key).unwrap();
         assert!(later.decrypt(BOB, &sent[1]).is_err(), "already read");
+    }
+
+    #[test]
+    fn a_message_stays_readable_when_the_app_ends_at_any_moment() {
+        for version in Version::ALL {
+            let dir = tempfile::tempdir().unwrap();
+            let key = [42u8; 32];
+            let mut alice = Omemo::in_memory();
+            let mut bob = Omemo::open(dir.path(), key).unwrap();
+            introduce(&mut alice, &mut bob, version);
+            let to_bob = alice.recipients(&[BOB]);
+            let mut send = |body: &str| {
+                alice
+                    .encrypt(version, &to_bob, Some(body.as_bytes()))
+                    .unwrap()
+            };
+            // As the app reads it when it comes again.
+            let read = |message: &Encrypted| {
+                let mut bob = Omemo::open(dir.path(), key).unwrap();
+                match bob.cached(&cache_key(message).unwrap()) {
+                    Some(body) => body.to_owned(),
+                    None => bob.decrypt(ALICE, message).unwrap().plaintext.unwrap(),
+                }
+            };
+
+            // The first uses up a pre key, which is written at once.
+            let first = send("first");
+            assert!(bob.decrypt_and_remember(ALICE, &first).unwrap().republish);
+            assert_eq!(read(&first), "first");
+
+            // The next is not written by itself, but may be by anything else.
+            let mut bob = Omemo::open(dir.path(), key).unwrap();
+            let second = send("second");
+            bob.decrypt_and_remember(ALICE, &second).unwrap();
+            assert_eq!(read(&second), "second");
+            bob.set_encryption("carol@example.org", true).unwrap();
+            assert_eq!(read(&second), "second");
+        }
     }
 
     #[test]

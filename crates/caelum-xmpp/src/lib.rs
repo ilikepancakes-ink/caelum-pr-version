@@ -970,7 +970,7 @@ impl Session {
         let archived = archive_query.is_some() || missed.is_some();
         let sender = self.real_sender(&unwrapped.message, archived);
         let incoming = self
-            .decrypt_incoming(&mut unwrapped.message, sender.as_ref(), archived)
+            .decrypt_incoming(&mut unwrapped.message, sender.as_ref())
             .await;
         if incoming == Incoming::KeysOnly {
             return Ok(());

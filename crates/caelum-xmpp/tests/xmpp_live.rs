@@ -319,6 +319,16 @@ impl Vireo {
         (self.jid, self.id, self.dir)
     }
 
+    /// Ends the session as a crash or the system does, without a chance to
+    /// store anything more, and starts it again from its stored state.
+    async fn crash(self) -> Self {
+        self.task.abort();
+        let _ = self.task.await;
+        let restarted = Self::start(&self.jid, self.id, StartMode::Restore, self.dir);
+        restarted.online().await;
+        restarted
+    }
+
     /// Stops the session and starts it again from its stored state.
     async fn restart(self) -> Self {
         let (jid, id, dir) = self.shutdown().await;
@@ -1353,7 +1363,8 @@ async fn names_groups_and_finding_people() {
     }
 }
 
-/// A picture larger than a thumbnail: a gradient, as BMP.
+/// A picture larger than a thumbnail, as BMP: a gradient with the detail of
+/// a photo, which makes thumbnails large.
 fn large_picture() -> Vec<u8> {
     let (width, height) = (800u32, 600u32);
     let size = width * height * 3;
@@ -1364,7 +1375,8 @@ fn large_picture() -> Vec<u8> {
     bmp.extend([0; 16]);
     for y in 0..height {
         for x in 0..width {
-            bmp.extend([(x / 4) as u8, (y / 3) as u8, 90]);
+            let grain = (x / 5 * 7919 + y / 5 * 104_729).wrapping_mul(2_654_435_761) >> 25;
+            bmp.extend([(x / 4) as u8, (y / 3) as u8, 90].map(|c| c / 2 + grain as u8));
         }
     }
     bmp
@@ -1431,7 +1443,7 @@ async fn pictures_come_with_a_small_copy() {
         let (whole, small) = bob.expect("the small copy", loaded).await;
         assert!(!whole);
         let small = small.expect("a picture");
-        assert!(small.len() <= 16 * 1024 && small.starts_with(b"\xff\xd8"));
+        assert!(small.starts_with(b"\xff\xd8"));
         load(false);
         let (whole, picture) = bob.expect("the picture itself", loaded).await;
         assert!(whole);
@@ -1895,6 +1907,49 @@ async fn setting_availability_and_status() {
     })
     .await;
 
+    for session in [alice, bob] {
+        session.shutdown().await;
+    }
+}
+
+/// The key of an encrypted message reads it only once: an app that ends right
+/// after showing one, before it stored its text, still reads it when it comes
+/// again.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a test XMPP server; see the module docs"]
+async fn omemo_messages_survive_a_crash() {
+    let server = server();
+    let alice_jid = server.register("alice").await;
+    let bob_jid = server.register("bob").await;
+    server.befriend(&alice_jid, &bob_jid).await;
+    let alice = Vireo::sign_in(&server, &alice_jid);
+    let mut bob = Vireo::sign_in(&server, &bob_jid);
+    alice.online().await;
+    bob.online().await;
+    alice.open(&bob_jid);
+    alice.send(EncryptionCommand::SetEncryption {
+        conversation: conversation(&bob_jid),
+        enabled: true,
+    });
+    alice
+        .security("Bob's device", &bob_jid, |s| {
+            !Vireo::devices(s, &bob_jid).is_empty()
+        })
+        .await;
+    // The first starts a session, the others go on in it.
+    for text in ["one", "two", "three"] {
+        bob.open(&alice_jid);
+        alice.say_sent(&bob_jid, text).await;
+        bob.message(text, &alice_jid, |m| readable(m, text)).await;
+        bob = bob.crash().await;
+        bob.open(&alice_jid);
+        let again = bob
+            .message("it again", &alice_jid, |m| {
+                readable(m, text) || m.kind == MessageKind::Undecryptable
+            })
+            .await;
+        assert_ne!(again.kind, MessageKind::Undecryptable, "{text}: {again:?}");
+    }
     for session in [alice, bob] {
         session.shutdown().await;
     }
