@@ -277,7 +277,7 @@ impl CaelumApp {
             .is_focused(window);
         let ring = palette.ring;
         let has_query = !self.fields.search.read(cx).value().trim().is_empty();
-        let account = self.chat.read(cx).active();
+        let chat = self.chat.read(cx);
         let results = search
             .messages
             .iter()
@@ -285,7 +285,7 @@ impl CaelumApp {
             .map(|(ix, message)| {
                 let tap = message.clone();
                 let text = message.open_text();
-                let image = account.and_then(|a| a.avatar_image(message.sender_avatar.as_deref()));
+                let image = chat.sender_picture(message);
                 Button::new(("search-result", ix))
                     .accessibility_label(format!(
                         "{}: {}. Show in the conversation",

@@ -401,8 +401,11 @@ pub struct Conversation {
     /// them in (Matrix knock).
     pub knocked: bool,
     /// Pictures others send here show once the user asks for them (Matrix,
-    /// as [`MediaPreviews`] says).
+    /// as [`MediaPreviews`] says, or `pictures`).
     pub hides_pictures: bool,
+    /// Whether they show here by themselves, where the user chose that for
+    /// this conversation.
+    pub pictures: Option<ShowPictures>,
     /// The user's server writes to them here (Matrix `m.server_notice`
     /// tag, which the server sets).
     pub from_server: bool,
@@ -879,6 +882,7 @@ impl Conversation {
             status: None,
             knocked: false,
             hides_pictures: false,
+            pictures: None,
             from_server: false,
         }
     }
@@ -1113,6 +1117,13 @@ pub struct Reaction {
     pub own: bool,
 }
 
+impl Reaction {
+    /// Whether it is a custom emoji: a picture, which `key` loads.
+    pub fn is_picture(&self) -> bool {
+        self.key.starts_with("mxc://")
+    }
+}
+
 /// The message a reply answers, as shown above the reply.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReplyPreview {
@@ -1323,6 +1334,11 @@ impl Message {
             0 => Some(self.clone()),
             further => self.further_files().nth(further - 1),
         }
+    }
+
+    /// The reactions that are pictures, whose keys load them (Matrix).
+    pub fn custom_reactions(&self) -> impl Iterator<Item = &Reaction> {
+        self.reactions.iter().filter(|r| r.is_picture())
     }
 
     /// The place this message shares: its own, or the `geo:` address that

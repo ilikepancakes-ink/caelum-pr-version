@@ -319,21 +319,54 @@ impl Account {
     }
 
     /// Asks for the pictures `messages` show: their senders' and readers',
-    /// and the custom emoji in their text and reactions.
-    fn request_pictures(&mut self, messages: &[Message]) {
+    /// and the custom emoji in their text and reactions. Where pictures
+    /// wait for the user, only for the user's own.
+    fn request_pictures(&mut self, conversation: &ConversationId, messages: &[Message]) {
+        let (pictures, people) = (
+            !self.hides_pictures(conversation),
+            !self.hides_people(conversation),
+        );
         self.request_avatars(messages.iter().flat_map(|m| {
             let readers = m.read_by.iter().filter_map(|r| r.avatar.as_ref());
-            m.sender_avatar.iter().chain(readers)
+            let sender = m.sender_avatar.iter().filter(move |_| people || m.own);
+            sender.chain(readers.filter(move |_| people))
         }));
         self.request_images(messages.iter().flat_map(|m| {
             let text = m.formatted.iter().flat_map(|rich| rich.emoticon_keys());
-            let reactions = m
-                .reactions
-                .iter()
-                .map(|r| &r.key)
-                .filter(|key| key.starts_with("mxc://"));
-            text.chain(reactions)
+            text.filter(move |_| pictures || m.own).chain(
+                m.custom_reactions()
+                    .filter(move |r| pictures || r.own)
+                    .map(|r| &r.key),
+            )
         }));
+    }
+
+    /// Whether pictures wait for the user in a conversation.
+    pub fn hides_pictures(&self, conversation: &ConversationId) -> bool {
+        self.conversations
+            .get(conversation)
+            .is_some_and(|c| c.hides_pictures)
+    }
+
+    /// Whether initials stand for the people in a conversation, who are
+    /// strangers where pictures wait. In a direct chat it is someone the
+    /// user picked.
+    pub fn hides_people(&self, conversation: &ConversationId) -> bool {
+        self.conversations
+            .get(conversation)
+            .is_some_and(|c| c.hides_pictures && c.kind == caelum_core::ConversationKind::Group)
+    }
+
+    /// The picture of someone in a conversation by its `key`, as
+    /// [`Self::avatar_image`], where people's pictures show.
+    pub fn picture_in(
+        &self,
+        conversation: &ConversationId,
+        person: &str,
+        key: Option<&str>,
+    ) -> Option<Picture> {
+        let shows = person == self.user_id || !self.hides_people(conversation);
+        self.avatar_image(key.filter(|_| shows))
     }
 }
 
@@ -597,6 +630,9 @@ pub struct ChatState {
     after_joining: Option<String>,
     /// Image previews of the open conversation's messages, by message id.
     previews: HashMap<String, Preview>,
+    /// The messages of the open conversation whose custom emoji, and the
+    /// picture of the page they link to, the user asked for where such wait.
+    asked_pictures: HashSet<String>,
     /// How far attachments of the open conversation have downloaded, by
     /// message id: bytes received, and the size where known.
     downloads: HashMap<String, (u64, Option<u64>)>,
@@ -731,6 +767,7 @@ impl ChatState {
             message_when_open: None,
             after_joining: None,
             previews: HashMap::new(),
+            asked_pictures: HashSet::new(),
             downloads: HashMap::new(),
             saving: HashMap::new(),
             notified: HashSet::new(),
@@ -1132,6 +1169,7 @@ impl ChatState {
         });
         self.marked_read = None;
         self.previews.clear();
+        self.asked_pictures.clear();
         self.downloads.clear();
         cx.emit(ChatEvent::TimelineChanged(
             account_id.clone(),
@@ -1178,6 +1216,7 @@ impl ChatState {
             self.send_to_open(ThreadCommand::CloseThread);
             self.marked_read = None;
             self.previews.clear();
+            self.asked_pictures.clear();
             self.downloads.clear();
             cx.emit(ChatEvent::TimelineChanged(
                 account_id.clone(),
@@ -1793,6 +1832,7 @@ impl ChatState {
         self.before_page = None;
         self.marked_read = None;
         self.previews.clear();
+        self.asked_pictures.clear();
         self.downloads.clear();
         self.search = None;
         cx.notify();
@@ -2160,10 +2200,7 @@ impl ChatState {
         let Some(timeline) = self.active_timeline() else {
             return;
         };
-        let hides = account
-            .conversations
-            .get(conversation)
-            .is_some_and(|c| c.hides_pictures);
+        let hides = account.hides_pictures(conversation);
         let videos = account.protocol.capabilities().video_thumbnails;
         let wanted = |m: &Message| {
             m.attachment.as_ref().is_some_and(|a| match a.kind {
@@ -2205,7 +2242,7 @@ impl ChatState {
 
     /// The open conversation, and whether it hides pictures until the user
     /// asks for them.
-    fn hides_pictures(&self) -> Option<(AccountId, ConversationId, bool)> {
+    fn open_hides_pictures(&self) -> Option<(AccountId, ConversationId, bool)> {
         let account = self.active()?;
         let id = self.active_conversation.as_ref()?;
         let hides = account.conversations.get(id)?.hides_pictures;
@@ -2215,13 +2252,69 @@ impl ChatState {
     /// Shows or hides the pictures of the open conversation, if whether it
     /// hides them is not what it was `before`.
     fn follow_hidden_pictures(&mut self, before: Option<(AccountId, ConversationId, bool)>) {
-        let now = self.hides_pictures();
+        let now = self.open_hides_pictures();
         if let Some((account, conversation, hides)) = now
             && before.is_some_and(|(a, c, hid)| a == account && c == conversation && hid != hides)
         {
             self.previews.clear();
+            self.asked_pictures.clear();
+            let messages = self.active_timeline().map(|t| t.messages().to_vec());
+            if let Some(own) = self.account_mut(&account) {
+                own.request_pictures(&conversation, &messages.unwrap_or_default());
+            }
             self.request_previews(&account, &conversation);
         }
+    }
+
+    /// The picture of someone in the open conversation, by its key.
+    pub fn person_picture(&self, person: &str, key: Option<&str>) -> Option<Picture> {
+        self.active()?
+            .picture_in(self.active_conversation.as_ref()?, person, key)
+    }
+
+    /// The picture of who sent a message of the open conversation.
+    pub fn sender_picture(&self, message: &Message) -> Option<Picture> {
+        self.person_picture(&message.sender_id, message.sender_avatar.as_deref())
+    }
+
+    /// Whether the custom emoji in a message's text show as their pictures,
+    /// or as their names until the user asks for them. So does the picture
+    /// of the page it links to, or an offer to show that.
+    pub fn shows_pictures_of(&self, message: &Message) -> bool {
+        message.own
+            || self.asked_pictures.contains(&message.id)
+            || self
+                .open_hides_pictures()
+                .is_none_or(|(_, _, hides)| !hides)
+    }
+
+    /// Whether a message of the open conversation has custom emoji that wait
+    /// for the user.
+    pub fn hides_emoji_of(&self, message: &Message) -> bool {
+        let hides = self
+            .open_hides_pictures()
+            .is_some_and(|(_, _, hides)| hides)
+            && !self.asked_pictures.contains(&message.id);
+        let mut text = message.formatted.iter().flat_map(|r| r.emoticon_keys());
+        hides
+            && (!message.own && text.next().is_some()
+                || message.custom_reactions().any(|reaction| !reaction.own))
+    }
+
+    /// Shows the custom emoji of a message and the picture of the page it
+    /// links to, which waited for that.
+    pub fn show_pictures_of(&mut self, message: &Message) {
+        self.asked_pictures.insert(message.id.clone());
+        let Some(account) = self
+            .active_account
+            .clone()
+            .and_then(|id| self.account_mut(&id))
+        else {
+            return;
+        };
+        let text = message.formatted.iter().flat_map(|r| r.emoticon_keys());
+        let reactions = message.custom_reactions().map(|reaction| &reaction.key);
+        account.request_images(text.chain(reactions));
     }
 
     /// Shows a picture that was hidden.

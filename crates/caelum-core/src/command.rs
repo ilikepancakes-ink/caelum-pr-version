@@ -185,6 +185,12 @@ pub enum ConversationCommand {
         conversation: ConversationId,
         unread: bool,
     },
+    /// Choose whether pictures show by themselves in a conversation, or let
+    /// the account's `MediaPreviews` decide again.
+    SetShowPictures {
+        conversation: ConversationId,
+        show: Option<ShowPictures>,
+    },
     /// Put a conversation in a group, or take it out.
     SetTag {
         conversation: ConversationId,

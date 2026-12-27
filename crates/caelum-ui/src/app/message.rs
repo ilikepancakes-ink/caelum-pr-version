@@ -255,10 +255,7 @@ impl CaelumApp {
                 .w(px(gutter))
                 .debug_selector(|| format!("msg-picture-{}", message.id))
                 .child(avatar_or_image(
-                    self.chat
-                        .read(cx)
-                        .active()
-                        .and_then(|a| a.avatar_image(message.sender_avatar.as_deref())),
+                    self.chat.read(cx).sender_picture(message),
                     &message.sender_id,
                     &message.sender_name,
                     gutter,
@@ -418,10 +415,13 @@ impl CaelumApp {
             link: palette.brand,
             code: palette.muted,
         };
-        // The loaded pictures of custom emoji.
+        // The loaded pictures of custom emoji; their names stand for those
+        // that wait for the user.
         let pictures: crate::rich::Pictures = {
             let chat = self.chat.read(cx);
+            let shows = chat.shows_pictures_of(message);
             rich.emoticon_keys()
+                .filter(|_| shows)
                 .filter_map(|key| {
                     let picture = chat.active()?.avatar_image(Some(key))?;
                     Some((key.clone(), picture))
@@ -749,7 +749,7 @@ impl CaelumApp {
                 .when(!first, |d| d.ml(px(-OVERLAP)))
                 .child(child)
         };
-        let account = self.chat.read(cx).active();
+        let chat = self.chat.read(cx);
         let more = readers.len().saturating_sub(SHOWN);
         let names = match readers.as_slice() {
             [one] => one.name.clone(),
@@ -771,7 +771,7 @@ impl CaelumApp {
             ),
         };
         let pictures = readers.iter().take(SHOWN).enumerate().map(|(i, reader)| {
-            let image = account.and_then(|a| a.avatar_image(reader.avatar.as_deref()));
+            let image = chat.person_picture(&reader.id, reader.avatar.as_deref());
             ringed(
                 avatar_or_image(image, &reader.id, &reader.name, SIDE, palette),
                 i == 0,
@@ -1178,6 +1178,7 @@ impl CaelumApp {
             .w_full();
         let chat = self.chat.read(cx);
         let account = chat.active();
+        let shows = !chat.hides_emoji_of(message);
         // What custom emoji are called, from the packs of the conversation.
         let shortcode = |key: &str| {
             chat.image_packs()
@@ -1190,7 +1191,7 @@ impl CaelumApp {
             .reactions
             .iter()
             .map(|reaction| {
-                if !reaction.key.starts_with("mxc://") {
+                if !reaction.is_picture() {
                     return (
                         reaction.key.clone().into_any_element(),
                         reaction.key.clone(),
@@ -1198,7 +1199,8 @@ impl CaelumApp {
                 }
                 let name = shortcode(&reaction.key).unwrap_or_else(|| "Custom emoji".into());
                 let label = name.clone();
-                let shown = match account.and_then(|a| a.avatar_image(Some(&reaction.key))) {
+                let key = (shows || reaction.own).then_some(&*reaction.key);
+                let shown = match account.and_then(|a| a.avatar_image(key)) {
                     Some(picture) => picture
                         .contain(EMOTICON_REACTION, EMOTICON_REACTION)
                         .into_any_element(),

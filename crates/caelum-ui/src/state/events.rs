@@ -22,7 +22,7 @@ impl ChatState {
         match event {
             BackendEvent::Timeline(event) => self.apply_timeline(id, event, cx),
             BackendEvent::Room(event) => {
-                let before = self.hides_pictures();
+                let before = self.open_hides_pictures();
                 self.apply_room(id, event, cx);
                 self.follow_hidden_pictures(before);
             }
@@ -129,7 +129,7 @@ impl ChatState {
                 conversation,
                 messages,
             } => {
-                account.request_pictures(&messages);
+                account.request_pictures(&conversation, &messages);
                 account
                     .timelines
                     .entry(conversation.clone())
@@ -142,7 +142,7 @@ impl ChatState {
                 conversation,
                 messages,
             } => {
-                account.request_pictures(&messages);
+                account.request_pictures(&conversation, &messages);
                 account
                     .timelines
                     .entry(conversation.clone())
@@ -196,7 +196,7 @@ impl ChatState {
                 messages,
             } => {
                 let open = is_active && active_conversation.as_ref() == Some(&conversation);
-                account.request_pictures(&messages);
+                account.request_pictures(&conversation, &messages);
                 if let Some(thread) = self.thread.as_mut().filter(|t| open && t.root == root) {
                     thread.timeline.reset(messages);
                     self.show_receipts_in_thread(&id, &conversation);
@@ -262,7 +262,7 @@ impl ChatState {
                 from_ms,
                 messages,
             } => {
-                account.request_pictures(&messages);
+                account.request_pictures(&conversation, &messages);
                 self.past_reset(id, conversation, from_ms, messages, cx);
             }
             TimelineEvent::PastFailed {

@@ -10,8 +10,8 @@ use crate::layout::{Edge as _, header, word_chip_row};
 use crate::theme::space;
 use crate::zoom::px;
 use caelum_core::{
-    Conversation, ConversationDetails, ConversationKind, IdentityTrust, NotifyLevel, Protocol,
-    ReportTarget, RoomSettings,
+    Conversation, ConversationCommand, ConversationDetails, ConversationKind, IdentityTrust,
+    NotifyLevel, Protocol, ReportTarget, RoomSettings, ShowPictures,
 };
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -197,6 +197,44 @@ impl CaelumApp {
         choices
     }
 
+    /// Whether pictures show by themselves in the conversation, as
+    /// [`Self::notify_choices`].
+    fn picture_choices(
+        &self,
+        conversation: &Conversation,
+        palette: &Palette,
+        cx: &Context<Self>,
+    ) -> gpui::Div {
+        let hidden = match conversation.kind {
+            ConversationKind::Group => {
+                "A picture shows once you ask for it, and people show by their initials"
+            }
+            ConversationKind::Direct => "A picture shows once you ask for it",
+        };
+        let choices = [
+            (None, "Default", "Follows your account’s privacy settings"),
+            (
+                Some(ShowPictures::Always),
+                "Show",
+                "Pictures load as you read",
+            ),
+            (Some(ShowPictures::Never), "Hide", hidden),
+        ];
+        choices
+            .into_iter()
+            .fold(radio_list(), |list, (show, label, meaning)| {
+                let chosen = conversation.pictures == show;
+                let id = gpui::ElementId::Name(format!("pictures-{label}").into());
+                let row = radio_row(id, label, meaning, chosen, palette);
+                list.child(row.on_click(cx.listener(move |this, _, _, cx| {
+                    this.command(cx, |conversation| ConversationCommand::SetShowPictures {
+                        conversation,
+                        show,
+                    });
+                })))
+            })
+    }
+
     /// The details of a conversation.
     pub(super) fn render_info(
         &self,
@@ -212,6 +250,11 @@ impl CaelumApp {
         let notifications = info
             .section("Notifications".into())
             .child(self.notify_choices(conversation, info.protocol, palette, cx));
+        let chosen = self.chat.read(cx).active().and_then(|a| a.media_previews);
+        let pictures = (chosen.is_some() && !conversation.pending()).then(|| {
+            info.section("Pictures".into())
+                .child(self.picture_choices(conversation, palette, cx))
+        });
         // Contacts are in the roster's groups; rooms are not in it.
         let grouped = can.groups_rooms || info.details.is_some_and(|d| d.can_remove);
         let organize = (grouped && !conversation.pending()).then(|| {
@@ -258,6 +301,7 @@ impl CaelumApp {
                     .children(self.render_common_rooms(info, cx))
                     .children(organize)
                     .child(notifications)
+                    .children(pictures)
                     .children(pinned)
                     .children(self.render_own_name(info, window, cx))
                     .children(self.render_danger(info, cx))

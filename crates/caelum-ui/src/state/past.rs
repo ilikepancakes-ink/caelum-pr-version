@@ -70,6 +70,7 @@ impl ChatState {
         };
         self.marked_read = None;
         self.previews.clear();
+        self.asked_pictures.clear();
         self.downloads.clear();
         self.request_previews(&account, &conversation);
         cx.emit(ChatEvent::TimelineChanged(account, conversation));

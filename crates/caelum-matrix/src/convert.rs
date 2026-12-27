@@ -10,7 +10,7 @@ use caelum_core::markup::Rich;
 use caelum_core::{
     Attachment, AttachmentKind, CallRecord, Conversation, ConversationKind, Doubt, IdentityTrust,
     Invite, Location, Message, MessageKind, MessageState, PeerIdentity, Poll, PollAnswer, Reaction,
-    Reader, ReplyPreview, ThreadSummary, WAVEFORM_MAX,
+    Reader, ReplyPreview, ShowPictures, ThreadSummary, WAVEFORM_MAX,
 };
 use matrix_sdk::encryption::identities::UserIdentity;
 use matrix_sdk::media::{MediaFormat, MediaRequestParameters, MediaThumbnailSettings};
@@ -143,16 +143,20 @@ pub fn conversation(
     c
 }
 
-/// A room's tags that [`conversation`] does not read.
+/// What the user's account keeps about a room that [`conversation`] does
+/// not read.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Tags {
-    /// The user's own groups it is in: `u.*`, by name.
-    pub own: Vec<String>,
-    /// The server sends its notices there.
+pub struct Kept {
+    /// The user's own groups it is in: its `u.*` tags, by name.
+    pub groups: Vec<String>,
+    /// The server sends its notices there, as another tag says.
     pub server_notices: bool,
+    /// Whether pictures show there by themselves.
+    pub pictures: Option<ShowPictures>,
 }
 
-pub async fn tags(room: &Room) -> Tags {
+pub async fn kept(room: &Room) -> Kept {
+    let pictures = crate::strangers::room_previews(room).await;
     use matrix_sdk::ruma::events::tag::TagName;
     match room.tags().await {
         Ok(Some(tags)) => {
@@ -165,15 +169,20 @@ pub async fn tags(room: &Room) -> Tags {
                 .filter(|name| !name.trim().is_empty())
                 .collect();
             names.sort();
-            Tags {
-                own: names,
+            Kept {
+                groups: names,
                 server_notices: tags.contains_key(&TagName::ServerNotice),
+                pictures,
             }
         }
-        Ok(None) => Tags::default(),
-        Err(e) => {
-            log::debug!("tags of {}: {e}", room.room_id());
-            Tags::default()
+        none => {
+            if let Err(e) = none {
+                log::debug!("tags of {}: {e}", room.room_id());
+            }
+            Kept {
+                pictures,
+                ..Default::default()
+            }
         }
     }
 }

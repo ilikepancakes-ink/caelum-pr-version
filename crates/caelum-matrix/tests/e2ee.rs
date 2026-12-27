@@ -2933,6 +2933,21 @@ async fn strangers_cannot_invite_or_show_pictures_where_the_user_forbids_it() {
             })
             .await;
     }
+
+    // A room can be told apart from the rest, and follow it again.
+    for (show, hidden) in [
+        (Some(ShowPictures::Never), true),
+        (Some(ShowPictures::Always), false),
+        (None, false),
+    ] {
+        anemo.handle.send(ConversationCommand::SetShowPictures {
+            conversation: room.clone(),
+            show,
+        });
+        let chosen =
+            |c: &caelum_core::Conversation| c.pictures == show && c.hides_pictures == hidden;
+        expect_listed(&anemo, "the room's own choice", &room, Some(&chosen)).await;
+    }
 }
 
 /// Waits for a notification from `room`, failing on any with the text

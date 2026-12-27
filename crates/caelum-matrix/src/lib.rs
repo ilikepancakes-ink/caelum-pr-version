@@ -89,10 +89,13 @@ use matrix_sdk::media::MediaRequestParameters;
 use matrix_sdk::ruma::api::client::receipt::create_receipt::v3::ReceiptType;
 use matrix_sdk::ruma::api::client::session::logout_all;
 use matrix_sdk::ruma::events::key::verification::request::ToDeviceKeyVerificationRequestEvent;
+use matrix_sdk::ruma::events::media_preview_config::MediaPreviewConfigEventContent;
 use matrix_sdk::ruma::events::room::message::{
     MessageType, OriginalSyncRoomMessageEvent, RoomMessageEventContentWithoutRelation,
 };
-use matrix_sdk::ruma::events::{AnySyncMessageLikeEvent, AnySyncTimelineEvent};
+use matrix_sdk::ruma::events::{
+    AnySyncMessageLikeEvent, AnySyncTimelineEvent, RoomAccountDataEvent,
+};
 use matrix_sdk::ruma::serde::Raw;
 use matrix_sdk::ruma::{DeviceId, OwnedEventId, OwnedRoomId, OwnedUserId, RoomId, UInt, UserId};
 use matrix_sdk::send_queue::RoomSendQueueUpdate;
@@ -870,9 +873,10 @@ struct Session {
         mpsc::UnboundedSender<Vec<PresenceFound>>,
         mpsc::UnboundedReceiver<Vec<PresenceFound>>,
     ),
-    /// Rooms whose tags changed.
-    tags_changed: mpsc::UnboundedReceiver<OwnedRoomId>,
-    tags_handler: EventHandlerHandle,
+    /// Rooms of which the account keeps something else now: their tags, or
+    /// whether pictures show there.
+    kept_changed: mpsc::UnboundedReceiver<OwnedRoomId>,
+    kept_handlers: [EventHandlerHandle; 2],
     /// How long rooms keep messages, and which have expired.
     retention: tokio::sync::watch::Receiver<retention::Retention>,
     /// Files whose messages went out before them.
@@ -1062,20 +1066,29 @@ impl Session {
         let missed = missed::Missed::load(ctx.storage.account_dir(&ctx.account).ok());
         // The SDK reads only a room's favourite and low priority tags
         // without being asked; the user's own groups are read when the tags
-        // change.
-        let (tags_tx, tags_changed) = mpsc::unbounded_channel();
+        // change, and so is whether pictures show in it.
+        let (kept_tx, kept_changed) = mpsc::unbounded_channel();
         let uploads = uploads::Uploads::resume(client.clone(), ctx.events.clone()).await;
         let live_locations = live_location::LiveLocations::resume(client.clone(), &ctx);
         let (ringing, rang) = caelum_core::RingingCalls::load(&ctx.storage, &ctx.account);
         let calls = calls::Calls::start(client.clone(), ctx.events.clone(), ringing, rang)?;
         let client_for_retention = client.clone();
         let retention_check = Arc::new(tokio::sync::Notify::new());
-        let tags_handler = client.add_event_handler(
-            move |_: matrix_sdk::ruma::events::tag::TagEvent, room: Room| {
-                let _ = tags_tx.send(room.room_id().to_owned());
-                async {}
-            },
-        );
+        let previews_tx = kept_tx.clone();
+        let kept_handlers = [
+            client.add_event_handler(
+                move |_: matrix_sdk::ruma::events::tag::TagEvent, room: Room| {
+                    let _ = kept_tx.send(room.room_id().to_owned());
+                    async {}
+                },
+            ),
+            client.add_event_handler(
+                move |_: RoomAccountDataEvent<MediaPreviewConfigEventContent>, room: Room| {
+                    let _ = previews_tx.send(room.room_id().to_owned());
+                    async {}
+                },
+            ),
+        ];
         Ok(Self {
             client,
             ctx,
@@ -1107,8 +1120,8 @@ impl Session {
             default_room_version: Default::default(),
             directory: None,
             presence_found: mpsc::unbounded_channel(),
-            tags_changed,
-            tags_handler,
+            kept_changed,
+            kept_handlers,
             uploads,
             live_locations,
             calls,
@@ -1255,9 +1268,9 @@ impl Session {
         // rooms it is told to watch, and updates the room list when it does.
         let mut previews = convert::Previews::default();
         let mut watched: HashSet<OwnedRoomId> = HashSet::new();
-        // The user's own groups of each room, read for rooms not seen yet
-        // and when a room's tags change.
-        let mut tags: HashMap<OwnedRoomId, convert::Tags> = HashMap::new();
+        // The user's own groups of each room and the like, read for rooms not
+        // seen yet and when they change.
+        let mut kept: HashMap<OwnedRoomId, convert::Kept> = HashMap::new();
         // The availability of direct chat peers, fetched now and then.
         let mut presence: HashMap<OwnedUserId, (caelum_core::Presence, Option<String>)> =
             HashMap::new();
@@ -1329,7 +1342,7 @@ impl Session {
                 }
                 Some(change) = unread.changes.next(), if !unread.changes.is_empty() => {
                     if unread.apply(&self.client, change).await {
-                        events.send(RoomEvent::ConversationsReset(conversations(&rooms, &invites, &peers, &levels, &unread, &previews, &tags, &presence, &self.allowed.borrow())));
+                        events.send(RoomEvent::ConversationsReset(conversations(&rooms, &invites, &peers, &levels, &unread, &previews, &kept, &presence, &self.allowed.borrow())));
                     }
                 }
                 diffs = room_stream.next() => {
@@ -1368,8 +1381,8 @@ impl Session {
                     let listed: Vec<Room> = rooms.iter().map(|room| (**room).clone()).collect();
                     previews.refresh(&listed).await;
                     for room in &listed {
-                        if !tags.contains_key(room.room_id()) {
-                            tags.insert(room.room_id().to_owned(), convert::tags(room).await);
+                        if !kept.contains_key(room.room_id()) {
+                            kept.insert(room.room_id().to_owned(), convert::kept(room).await);
                         }
                     }
                     // New direct chat peers have their availability asked at
@@ -1382,7 +1395,7 @@ impl Session {
                     if !new_peers.is_empty() {
                         account::poll_presence(self.client.clone(), new_peers, self.presence_found.0.clone());
                     }
-                    if !events.send(RoomEvent::ConversationsReset(conversations(&rooms, &invites, &peers, &levels, &unread, &previews, &tags, &presence, &self.allowed.borrow()))) {
+                    if !events.send(RoomEvent::ConversationsReset(conversations(&rooms, &invites, &peers, &levels, &unread, &previews, &kept, &presence, &self.allowed.borrow()))) {
                         break;
                     }
                     // A name, topic or power level of an open room may have
@@ -1395,7 +1408,7 @@ impl Session {
                     }
                 }
                 Ok(()) = self.allowed.changed() => {
-                    events.send(RoomEvent::ConversationsReset(conversations(&rooms, &invites, &peers, &levels, &unread, &previews, &tags, &presence, &self.allowed.borrow())));
+                    events.send(RoomEvent::ConversationsReset(conversations(&rooms, &invites, &peers, &levels, &unread, &previews, &kept, &presence, &self.allowed.borrow())));
                 }
                 changed = rule_changes.recv(), if rules_open => {
                     if let Err(tokio::sync::broadcast::error::RecvError::Closed) = changed {
@@ -1405,7 +1418,7 @@ impl Session {
                     let listed: Vec<OwnedRoomId> = rooms.iter().map(|r| r.room_id().to_owned()).collect();
                     levels = notify::levels(&self.notify_settings, &listed).await;
                     self.send_notify_defaults().await;
-                    events.send(RoomEvent::ConversationsReset(conversations(&rooms, &invites, &peers, &levels, &unread, &previews, &tags, &presence, &self.allowed.borrow())));
+                    events.send(RoomEvent::ConversationsReset(conversations(&rooms, &invites, &peers, &levels, &unread, &previews, &kept, &presence, &self.allowed.borrow())));
                 }
                 Some(updates) = identity_updates.next() => {
                     let mut listed = false;
@@ -1416,7 +1429,7 @@ impl Session {
                         }
                     }
                     if listed {
-                        events.send(RoomEvent::ConversationsReset(conversations(&rooms, &invites, &peers, &levels, &unread, &previews, &tags, &presence, &self.allowed.borrow())));
+                        events.send(RoomEvent::ConversationsReset(conversations(&rooms, &invites, &peers, &levels, &unread, &previews, &kept, &presence, &self.allowed.borrow())));
                     }
                 }
                 state = loading.next(), if !loaded => {
@@ -1478,10 +1491,10 @@ impl Session {
                 }
                 Some(request) = self.incoming.recv() => self.follow(request).await,
                 Ok(()) = self.calls.rooms.changed() => self.update_subscriptions().await,
-                Some(room_id) = self.tags_changed.recv() => {
+                Some(room_id) = self.kept_changed.recv() => {
                     if let Some(room) = self.client.get_room(&room_id) {
-                        tags.insert(room_id, convert::tags(&room).await);
-                        events.send(RoomEvent::ConversationsReset(conversations(&rooms, &invites, &peers, &levels, &unread, &previews, &tags, &presence, &self.allowed.borrow())));
+                        kept.insert(room_id, convert::kept(&room).await);
+                        events.send(RoomEvent::ConversationsReset(conversations(&rooms, &invites, &peers, &levels, &unread, &previews, &kept, &presence, &self.allowed.borrow())));
                     }
                 }
                 Some(results) = self.presence_found.1.recv() => {
@@ -1493,7 +1506,7 @@ impl Session {
                         };
                     }
                     if changed {
-                        events.send(RoomEvent::ConversationsReset(conversations(&rooms, &invites, &peers, &levels, &unread, &previews, &tags, &presence, &self.allowed.borrow())));
+                        events.send(RoomEvent::ConversationsReset(conversations(&rooms, &invites, &peers, &levels, &unread, &previews, &kept, &presence, &self.allowed.borrow())));
                     }
                 }
                 _ = presence_poll.tick() => {
@@ -1995,7 +2008,9 @@ impl Session {
         for handler in &self.incoming_handlers {
             self.client.remove_event_handler(handler.clone());
         }
-        self.client.remove_event_handler(self.tags_handler.clone());
+        for handler in &self.kept_handlers {
+            self.client.remove_event_handler(handler.clone());
+        }
         self.close_timelines();
         self.stop_sync().await;
         if let Err(e) = self.client.logout().await {
@@ -2023,7 +2038,9 @@ impl Session {
         for handler in &self.incoming_handlers {
             self.client.remove_event_handler(handler.clone());
         }
-        self.client.remove_event_handler(self.tags_handler.clone());
+        for handler in &self.kept_handlers {
+            self.client.remove_event_handler(handler.clone());
+        }
         self.close_timelines();
         self.stop_sync().await;
     }
@@ -2359,7 +2376,7 @@ fn conversations(
     levels: &HashMap<OwnedRoomId, NotifyLevel>,
     unread: &threads::Unread,
     previews: &convert::Previews,
-    tags: &HashMap<OwnedRoomId, convert::Tags>,
+    kept: &HashMap<OwnedRoomId, convert::Kept>,
     presence: &HashMap<OwnedUserId, (caelum_core::Presence, Option<String>)>,
     allowed: &strangers::Allowed,
 ) -> Vec<Conversation> {
@@ -2384,13 +2401,15 @@ fn conversations(
             if conversation.invite.is_some() && !allowed.pictures_of_invites() {
                 conversation.avatar = None;
             }
-            conversation.hides_pictures = allowed.hides_pictures(room.is_public());
             unread.include(room.room_id(), &mut conversation);
             conversation.notify = levels.get(room.room_id()).copied().unwrap_or_default();
-            if let Some(tags) = tags.get(room.room_id()) {
-                conversation.tags = tags.own.clone();
-                conversation.from_server = tags.server_notices;
+            if let Some(kept) = kept.get(room.room_id()) {
+                conversation.tags = kept.groups.clone();
+                conversation.from_server = kept.server_notices;
+                conversation.pictures = kept.pictures;
             }
+            conversation.hides_pictures =
+                allowed.hides_pictures(strangers::is_private(room), conversation.pictures);
             if let Some((available, status)) = direct.and_then(|user| presence.get(&user)) {
                 conversation.presence = Some(*available);
                 conversation.status = status.clone();

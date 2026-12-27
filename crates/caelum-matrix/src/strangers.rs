@@ -10,7 +10,6 @@ use std::collections::BTreeMap;
 use anyhow::{Context as _, Result, bail};
 use caelum_core::{AccountEvent, EventSink, InviteRules, MediaPreviews, ShowPictures};
 use futures_util::StreamExt as _;
-use matrix_sdk::Client;
 use matrix_sdk::ruma::api::{FeatureFlag, MatrixVersion};
 use matrix_sdk::ruma::events::GlobalAccountDataEvent;
 use matrix_sdk::ruma::events::invite_permission_config::{
@@ -19,8 +18,11 @@ use matrix_sdk::ruma::events::invite_permission_config::{
 use matrix_sdk::ruma::events::macros::EventContent;
 use matrix_sdk::ruma::events::media_preview_config::{
     InviteAvatars, MediaPreviewConfigEventContent, MediaPreviews as Previews,
+    UnstableMediaPreviewConfigEventContent,
 };
+use matrix_sdk::ruma::events::room::join_rules::JoinRule;
 use matrix_sdk::ruma::{ServerName, UserId};
+use matrix_sdk::{Client, Room};
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
@@ -200,12 +202,12 @@ impl Allowed {
         self.previews.of_invites
     }
 
-    /// Whether pictures wait for the user in a room that anyone can join, if
-    /// `public`, or in one of which that is not known yet.
-    pub(crate) fn hides_pictures(&self, public: Option<bool>) -> bool {
-        match self.previews.show {
+    /// Whether pictures wait for the user in a room for which they chose
+    /// `here`, if anything.
+    pub(crate) fn hides_pictures(&self, private: bool, here: Option<ShowPictures>) -> bool {
+        match here.unwrap_or(self.previews.show) {
             ShowPictures::Always => false,
-            ShowPictures::InPrivateRooms => public != Some(false),
+            ShowPictures::InPrivateRooms => !private,
             ShowPictures::Never => true,
         }
     }
@@ -218,14 +220,94 @@ impl Allowed {
     }
 }
 
+/// Whether a room counts as private for its pictures: none that the user
+/// cannot tell anyone may join.
+pub(crate) fn is_private(room: &Room) -> bool {
+    matches!(
+        room.join_rule(),
+        Some(
+            JoinRule::Invite
+                | JoinRule::Knock
+                | JoinRule::Restricted(_)
+                | JoinRule::KnockRestricted(_)
+        )
+    )
+}
+
+/// What a client chose. One not known here is taken for the strictest, as
+/// the specification asks.
+fn shows(chosen: &Previews) -> ShowPictures {
+    match chosen {
+        Previews::On => ShowPictures::Always,
+        Previews::Private => ShowPictures::InPrivateRooms,
+        _ => ShowPictures::Never,
+    }
+}
+
 fn previews(content: &MediaPreviewConfigEventContent) -> MediaPreviews {
     MediaPreviews {
-        show: match content.media_previews {
-            Some(Previews::Off) => ShowPictures::Never,
-            Some(Previews::Private) => ShowPictures::InPrivateRooms,
-            _ => ShowPictures::Always,
-        },
-        of_invites: content.invite_avatars != Some(InviteAvatars::Off),
+        show: content
+            .media_previews
+            .as_ref()
+            .map(shows)
+            .unwrap_or_default(),
+        of_invites: matches!(content.invite_avatars, None | Some(InviteAvatars::On)),
+    }
+}
+
+/// Whether pictures wait for the user in a room, as the store has it: for
+/// where nothing follows what the user allows.
+pub(crate) async fn hides_pictures_in(room: &Room) -> bool {
+    let kept = room
+        .client()
+        .account()
+        .get_media_preview_config_event_content()
+        .await;
+    let allowed = Allowed {
+        previews: kept
+            .ok()
+            .flatten()
+            .as_ref()
+            .map(previews)
+            .unwrap_or_default(),
+        ..Default::default()
+    };
+    allowed.hides_pictures(is_private(room), room_previews(room).await)
+}
+
+/// Whether pictures show in a room, where the user chose that for it.
+pub(crate) async fn room_previews(room: &Room) -> Option<ShowPictures> {
+    let kept = room
+        .account_data_static::<MediaPreviewConfigEventContent>()
+        .await;
+    match kept {
+        Ok(kept) => {
+            let content = kept?.deserialize().ok()?.content;
+            content.media_previews.as_ref().map(shows)
+        }
+        Err(e) => {
+            log::debug!("which pictures show in {}: {e}", room.room_id());
+            None
+        }
+    }
+}
+
+/// Chooses whether pictures show in a room, or lets the choice for all
+/// rooms count there again.
+pub(crate) async fn set_room_previews(room: &Room, show: Option<ShowPictures>) -> Result<()> {
+    let content = MediaPreviewConfigEventContent::new().media_previews(show.map(policy));
+    room.set_account_data(content)
+        .await
+        .into_anyhow()
+        .context("changing which pictures show here")?;
+    Ok(())
+}
+
+fn policy(show: ShowPictures) -> Previews {
+    match show {
+        ShowPictures::Always => Previews::On,
+        ShowPictures::InPrivateRooms => Previews::Private,
+        ShowPictures::Never => Previews::Off,
     }
 }
 
@@ -348,27 +430,39 @@ pub(crate) async fn refuse_invites(
 
 /// Chooses which pictures show before the user asks for them.
 pub(crate) async fn set_previews(client: &Client, chosen: MediaPreviews) -> Result<()> {
+    let changing = "changing which pictures show";
     let account = client.account();
-    let show = match chosen.show {
-        ShowPictures::Always => Previews::On,
-        ShowPictures::InPrivateRooms => Previews::Private,
-        ShowPictures::Never => Previews::Off,
-    };
-    let invites = match chosen.of_invites {
+    // As the server has it, with what other clients keep there.
+    let kept = account.fetch_media_preview_config_event_content().await;
+    let mut content = kept.into_anyhow().context(changing)?.unwrap_or_default();
+    content.media_previews = Some(policy(chosen.show));
+    content.invite_avatars = Some(match chosen.of_invites {
         true => InviteAvatars::On,
         false => InviteAvatars::Off,
-    };
-    // One after the other: each keeps what the other set.
-    account
-        .set_media_previews_display_policy(show)
+    });
+    // Other clients write it under its unstable name still, and read the
+    // stable one first.
+    let stable = account
+        .fetch_account_data_static::<MediaPreviewConfigEventContent>()
         .await
         .into_anyhow()
-        .context("changing which pictures show")?;
+        .context(changing)?
+        .is_some();
     account
-        .set_invite_avatars_display_policy(invites)
+        .set_account_data(UnstableMediaPreviewConfigEventContent::from(
+            content.clone(),
+        ))
         .await
         .into_anyhow()
-        .context("changing which pictures show")
+        .context(changing)?;
+    if stable {
+        account
+            .set_account_data(content)
+            .await
+            .into_anyhow()
+            .context(changing)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -426,6 +520,33 @@ mod tests {
         assert_eq!(written["blocked_users"], serde_json::json!([]));
         assert!(!refuses(&filters, "@a:c.example"));
         assert!(filters.set("not an address", true).is_err());
+    }
+
+    #[test]
+    fn a_rooms_own_choice_of_pictures_comes_first() {
+        let chosen = |config: serde_json::Value| {
+            let previews = previews(&serde_json::from_value(config).unwrap());
+            Allowed {
+                previews,
+                ..Default::default()
+            }
+        };
+        let hides = |allowed: &Allowed, here| {
+            [true, false].map(|private| allowed.hides_pictures(private, here))
+        };
+        let unset = chosen(serde_json::json!({}));
+        assert_eq!(hides(&unset, None), [false, false]);
+        assert_eq!(hides(&unset, Some(ShowPictures::Never)), [true, true]);
+        let private = chosen(serde_json::json!({ "media_previews": "private" }));
+        assert_eq!(hides(&private, None), [false, true]);
+        assert_eq!(hides(&private, Some(ShowPictures::Always)), [false, false]);
+        assert!(private.pictures_of_invites());
+        // What only later clients know hides them.
+        let later = chosen(serde_json::json!({
+            "media_previews": "friends", "invite_avatars": "friends",
+        }));
+        assert_eq!(hides(&later, None), [true, true]);
+        assert!(!later.pictures_of_invites());
     }
 
     #[test]

@@ -45,7 +45,8 @@ spec features and MSCs one by one.
 - Keep strangers out: decline an invitation and block its sender or their whole
   server from inviting you again, or have your server turn all invitations
   down (MSC4155, MSC4380). Pictures in public rooms, or in all of them, can
-  wait until you ask for them (MSC4278).
+  wait until you ask for them, custom emoji and people's profile pictures
+  included; each room can differ (MSC4278).
 - Links to people, rooms and messages (`matrix:` and `https://matrix.to`) open
   in Anemo, those of other apps too where the system knows `matrix:` links:
   on Linux after `scripts/install-linux.sh anemo`, and on Windows once Anemo

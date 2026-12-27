@@ -190,7 +190,14 @@ impl CaelumApp {
                         }))
                 })
                 .child(avatar_or_image(
-                    account.and_then(|a| a.shown_avatar(member.avatar.as_deref())),
+                    account.and_then(|a| {
+                        let hidden = member.id != a.user_id
+                            && chat
+                                .active_conversation
+                                .as_ref()
+                                .is_some_and(|c| a.hides_people(c));
+                        a.shown_avatar(member.avatar.as_deref().filter(|_| !hidden))
+                    }),
                     &member.id,
                     &member.name,
                     32.,

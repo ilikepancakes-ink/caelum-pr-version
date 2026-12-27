@@ -2151,7 +2151,7 @@ fn pictures_wait_for_the_user_where_they_are_hidden(cx: &mut TestAppContext) {
         let list = |hides_pictures| {
             let mut room = Conversation::new("!room:example.org", "Room", ConversationKind::Group);
             room.hides_pictures = hides_pictures;
-            BackendEvent::Room(RoomEvent::ConversationsReset(vec![room]))
+            RoomEvent::ConversationsReset(vec![room]).into()
         };
         let picture = |id: &str, own| {
             let mut message = Message::text(id, "@ann:example.org", "", 1);
@@ -2194,5 +2194,77 @@ fn pictures_wait_for_the_user_where_they_are_hidden(cx: &mut TestAppContext) {
         assert!(asked().is_empty());
         chat.apply(id, list(false), cx);
         assert_eq!(asked(), ["theirs", "mine"]);
+    });
+}
+
+/// Custom emoji, and the pictures of people in a group chat, wait too.
+#[gpui::test]
+fn emoji_and_faces_wait_where_pictures_are_hidden(cx: &mut TestAppContext) {
+    use caelum_core::Reaction;
+    use caelum_core::markup::{Block, BlockKind, Rich, Span, Style};
+    let dir = tempfile::tempdir().unwrap();
+    let storage = Storage::new(dir.path(), false).unwrap();
+    let chat = cx.new(|cx| ChatState::new(storage, cx));
+    chat.update(cx, |chat, cx| {
+        let room = ConversationId("!room:example.org".into());
+        let list = |hides_pictures, kind| {
+            let mut room = Conversation::new("!room:example.org", "Room", kind);
+            room.hides_pictures = hides_pictures;
+            RoomEvent::ConversationsReset(vec![room]).into()
+        };
+        let mut message = Message::text("1", "@ann:example.org", ":wave:", 1);
+        message.sender_avatar = Some("mxc://example.org/ann".into());
+        let mut text = Block::new(BlockKind::Paragraph, ":wave:");
+        text.spans.push(Span {
+            range: 0..6,
+            style: Style::Emoticon("mxc://example.org/wave".into()),
+        });
+        message.formatted = Some(Rich { blocks: vec![text] });
+        message.reactions = ["mxc://example.org/theirs", "mxc://example.org/mine", "👍"]
+            .into_iter()
+            .map(|key| Reaction {
+                key: key.into(),
+                count: 1,
+                own: key.ends_with("mine"),
+            })
+            .collect();
+        let shown = TimelineEvent::TimelineReset {
+            conversation: room.clone(),
+            messages: vec![message.clone()],
+        };
+        let (id, commands) = chat.add_offline_account(
+            Protocol::Matrix,
+            "@me:example.org",
+            vec![list(true, ConversationKind::Group)],
+            cx,
+        );
+        chat.open_conversation(room.clone(), cx);
+        chat.apply(id.clone(), shown.into(), cx);
+        let asked = || {
+            let mut asked: Vec<String> = std::iter::from_fn(|| commands.try_recv().ok())
+                .filter_map(|c| match c {
+                    BackendCommand::Media(
+                        MediaCommand::FetchImage(key) | MediaCommand::FetchAvatar(key),
+                    ) => Some(key.trim_start_matches("mxc://example.org/").to_owned()),
+                    _ => None,
+                })
+                .collect();
+            asked.sort();
+            asked
+        };
+        assert_eq!(asked(), ["mine"]);
+        assert!(chat.hides_emoji_of(&message));
+        chat.show_pictures_of(&message);
+        assert_eq!(asked(), ["theirs", "wave"]);
+        assert!(!chat.hides_emoji_of(&message) && chat.shows_pictures_of(&message));
+
+        // Someone the user talks to alone is no stranger.
+        let hides = |chat: &ChatState| chat.active().unwrap().hides_people(&room);
+        assert!(hides(chat));
+        chat.apply(id.clone(), list(true, ConversationKind::Direct), cx);
+        assert!(!hides(chat));
+
+        chat.apply(id, list(false, ConversationKind::Group), cx);
+        assert_eq!(asked(), ["ann"]);
     });
 }

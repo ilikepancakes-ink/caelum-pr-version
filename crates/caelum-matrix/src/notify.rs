@@ -445,8 +445,11 @@ pub async fn describe_event(
         Some(call) => call.text(false),
         None => event_text(&event)?,
     };
-    let (sender, avatar) = member_profile(room, event.sender()).await;
+    let (sender, mut avatar) = member_profile(room, event.sender()).await;
     let direct = room.direct_targets_length() > 0;
+    if !direct && crate::strangers::hides_pictures_in(room).await {
+        avatar = room.avatar_url().map(|url| url.to_string());
+    }
     let title = room_name(room).unwrap_or_else(|| sender.clone());
     let mut notification = Notification::new(
         ConversationId(room.room_id().to_string()),

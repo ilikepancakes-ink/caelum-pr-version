@@ -70,6 +70,19 @@ impl CaelumApp {
             && self.selected.as_deref() == Some(id)
     }
 
+    /// Shows the custom emoji of a message, and the picture of the page it
+    /// links to.
+    pub(super) fn show_pictures_of(
+        &mut self,
+        message: &caelum_core::Message,
+        cx: &mut Context<Self>,
+    ) {
+        self.chat
+            .update(cx, |chat, _| chat.show_pictures_of(message));
+        self.messages.remeasure(|m| m.id == message.id);
+        cx.notify();
+    }
+
     pub(super) fn react(&mut self, id: String, key: String, cx: &mut Context<Self>) {
         self.chat
             .update(cx, |chat, _| chat.toggle_reaction(id.clone(), key));
@@ -290,6 +303,15 @@ impl CaelumApp {
                 self.menu_action(cx, move |_, _, cx| {
                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()))
                 }),
+            ));
+        }
+        if self.chat.read(cx).hides_emoji_of(&message) {
+            let message = message.clone();
+            items.push(MenuItem::action(
+                format!("show-emoji-{}", message.id),
+                Icon::Image,
+                "Show custom emoji",
+                self.menu_action(cx, move |this, _, cx| this.show_pictures_of(&message, cx)),
             ));
         }
         // A copy of a sent message, text or file, to another conversation.

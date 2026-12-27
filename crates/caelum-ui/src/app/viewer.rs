@@ -1503,9 +1503,7 @@ impl CaelumApp {
     ) -> gpui::Div {
         let white = gpui::white();
         let chat = self.chat.read(cx);
-        let image = chat
-            .active()
-            .and_then(|a| a.avatar_image(message.sender_avatar.as_deref()));
+        let image = chat.sender_picture(message);
         let sending = message.state == MessageState::Sending;
         let forwardable = !sending && message.state != MessageState::Failed;
         // Android has no dialog to ask where; it saves to the downloads.

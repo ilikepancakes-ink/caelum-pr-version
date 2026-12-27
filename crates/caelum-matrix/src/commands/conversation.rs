@@ -10,7 +10,9 @@ use caelum_core::{ConversationCommand, ConversationId, TimelineEvent};
 use matrix_sdk::{Room, RoomState};
 
 use crate::error::SdkResult as _;
-use crate::{Session, mark_notified_read, mention, notify, read_all, request_history, search};
+use crate::{
+    Session, mark_notified_read, mention, notify, read_all, request_history, search, strangers,
+};
 
 /// The room and those it was upgraded from, as far as they are known here.
 fn with_predecessors(room: &Room) -> impl Iterator<Item = Room> + use<> {
@@ -140,6 +142,9 @@ impl Session {
                     .await
                     .into_anyhow()
                     .context("marking the room")?;
+            }
+            ConversationCommand::SetShowPictures { conversation, show } => {
+                strangers::set_room_previews(&self.room(&conversation)?, show).await?
             }
             ConversationCommand::SetTag {
                 conversation,

@@ -2620,12 +2620,14 @@ impl SettingsPanel {
             (
                 ShowPictures::InPrivateRooms,
                 "Hide them in public rooms",
-                "In rooms anyone can join, a picture shows once you ask for it",
+                "In rooms anyone can join, a picture shows once you ask for it, and people show by \
+                 their initials",
             ),
             (
                 ShowPictures::Never,
                 "Hide them everywhere",
-                "Each picture shows once you ask for it",
+                "Each picture shows once you ask for it, and people in group chats show by their \
+                 initials",
             ),
         ] {
             let on = chosen.show == show;

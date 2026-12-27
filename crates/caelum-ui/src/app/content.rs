@@ -252,7 +252,9 @@ impl CaelumApp {
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         let url = message_link(message)?.to_owned();
-        let preview = self.chat.read(cx).link_preview(&url)?.clone();
+        let chat = self.chat.read(cx);
+        let preview = chat.link_preview(&url)?.clone();
+        let shows_picture = chat.shows_pictures_of(message);
         match preview {
             LinkPreview::Ready {
                 url,
@@ -262,7 +264,9 @@ impl CaelumApp {
                 image,
             } => {
                 let open = url.clone();
-                let has_text = title.is_some() || description.is_some();
+                let waits = image.is_some() && !shows_picture;
+                let image = image.filter(|_| shows_picture);
+                let has_text = title.is_some() || description.is_some() || waits;
                 let text = div()
                     .flex()
                     .flex_col()
@@ -288,6 +292,25 @@ impl CaelumApp {
                                 .opacity(0.85)
                                 .line_clamp(3)
                                 .child(description),
+                        )
+                    })
+                    .when(waits, |d| {
+                        let message = message.clone();
+                        d.child(
+                            div().flex().pt_1().child(
+                                action_chip(
+                                    format!("show-link-picture-{}", message.id),
+                                    "Show picture",
+                                    None,
+                                    palette,
+                                )
+                                .on_click(cx.listener(
+                                    move |this, _, _, cx| {
+                                        this.show_pictures_of(&message, cx);
+                                        cx.stop_propagation();
+                                    },
+                                )),
+                            ),
                         )
                     });
                 // With words to read, the picture is a thumbnail beside them,
