@@ -972,7 +972,17 @@ impl CaelumApp {
                         .child("A member with the right to invite can let them in."),
                 );
             }
-            return actions;
+            let earlier = settings
+                .filter(|_| can_invite && can.room_settings)
+                .and_then(super::info::people::earlier_messages);
+            return actions.children(earlier.map(|text| {
+                div()
+                    .w_full()
+                    .px_2()
+                    .t_meta()
+                    .text_color(palette.muted_foreground)
+                    .child(text)
+            }));
         }
         if member.membership == Membership::Banned {
             if let Some(settings) = settings.filter(|s| s.own_power >= s.ban_power) {

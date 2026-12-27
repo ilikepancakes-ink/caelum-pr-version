@@ -29,7 +29,7 @@ use crate::widgets::{
 };
 use crate::words::words;
 
-mod people;
+pub(super) mod people;
 
 /// The conversation whose details show, and how.
 #[derive(Clone, Copy)]

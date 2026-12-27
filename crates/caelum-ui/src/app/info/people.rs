@@ -6,7 +6,7 @@
 
 use std::ops::Range;
 
-use caelum_core::{Member, Membership, Protocol};
+use caelum_core::{HistoryVisibility, Member, Membership, Protocol, RoomSettings};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -247,9 +247,37 @@ impl CaelumApp {
                 },
             )
         });
+        let earlier = can
+            .room_settings
+            .then(|| info.room().and_then(earlier_messages))
+            .flatten()
+            .map(|text| {
+                div()
+                    .pt_2()
+                    .t_meta()
+                    .text_color(palette.muted_foreground)
+                    .child(text)
+            });
         std::iter::once(field.into_any_element())
+            .chain(earlier.map(|e| e.into_any_element()))
             .chain(matches.into_iter().flatten().map(|m| m.into_any_element()))
             .collect()
+    }
+}
+
+/// What someone let into a room can read of what was sent before, to say
+/// where the user invites them; nothing where that is only what is sent
+/// from then on.
+pub(in crate::app) fn earlier_messages(room: &RoomSettings) -> Option<&'static str> {
+    match room.history {
+        HistoryVisibility::Shared | HistoryVisibility::WorldReadable if room.encrypted => Some(
+            "They can read the messages sent here before they join: inviting them also sends \
+             them the keys to those.",
+        ),
+        HistoryVisibility::Shared | HistoryVisibility::WorldReadable => {
+            Some("They can read the messages sent here before they join.")
+        }
+        HistoryVisibility::Invited | HistoryVisibility::Joined => None,
     }
 }
 
@@ -367,6 +395,23 @@ mod tests {
         Member {
             membership,
             ..Member::new(id, name)
+        }
+    }
+
+    #[test]
+    fn inviting_says_when_earlier_messages_are_shared() {
+        let room = |history, encrypted| RoomSettings {
+            history,
+            encrypted,
+            ..Default::default()
+        };
+        let keys = |room: &RoomSettings| earlier_messages(room).map(|t| t.contains("keys"));
+        for open in [HistoryVisibility::Shared, HistoryVisibility::WorldReadable] {
+            assert_eq!(keys(&room(open, true)), Some(true));
+            assert_eq!(keys(&room(open, false)), Some(false));
+        }
+        for closed in [HistoryVisibility::Invited, HistoryVisibility::Joined] {
+            assert_eq!(keys(&room(closed, true)), None);
         }
     }
 
