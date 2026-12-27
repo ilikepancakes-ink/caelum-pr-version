@@ -129,6 +129,13 @@ jobs:
       - uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
         with:
           tool: wasm-bindgen@${{ steps.wasm-bindgen.outputs.version }}
+      # build-web.sh downloads them only when they are missing, and checks their
+      # hashes either way.
+      - name: Keep the web fonts
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/web-fonts
+          key: web-fonts-${{ hashFiles('scripts/build-web.sh') }}
       - run: scripts/build-web.sh anemo
       - run: scripts/build-web.sh vireo
 

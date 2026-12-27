@@ -79,11 +79,11 @@ for entry in "${fonts[@]}"; do
     read -r path sha256 <<<"$entry"
     file="$cache/$(basename "$path")"
     if ! echo "$sha256  $file" | sha256sum --check --status 2>/dev/null; then
-        curl -sSfL -o "$file" "$noto/$path"
+        curl -sSfL --retry 3 -o "$file" "$noto/$path"
         echo "$sha256  $file" | sha256sum --check --quiet
     fi
     cp "$file" "$out/fonts/"
 done
-[[ -f "$cache/LICENSE" ]] || curl -sSfL -o "$cache/LICENSE" "$noto/LICENSE"
+[[ -f "$cache/LICENSE" ]] || curl -sSfL --retry 3 -o "$cache/LICENSE" "$noto/LICENSE"
 cp "$cache/LICENSE" "$out/fonts/LICENSE"
 echo "Built $out ($(du -sh "$out" | cut -f1))"
