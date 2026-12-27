@@ -2098,6 +2098,24 @@ fn an_account_signs_in_again_as_the_same_device(cx: &mut TestAppContext) {
     assert_eq!(*seen.borrow(), ["no", "signed in"]);
 }
 
+/// The server may take the sign-in before the backend hears of it, so what
+/// came of it is to go too.
+#[gpui::test]
+fn a_cancelled_sign_in_is_signed_out_of(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let storage = Storage::new(dir.path(), false).unwrap();
+    let chat = cx.new(|cx| ChatState::new(storage, cx));
+    chat.update(cx, |chat, cx| {
+        let user = "@me:example.org";
+        let (id, commands) = chat.add_offline_account(Protocol::Matrix, user, vec![], cx);
+        chat.account_mut(&id).unwrap().signing_in = true;
+        while commands.try_recv().is_ok() {}
+        chat.cancel_sign_in(cx);
+        assert!(matches!(commands.try_recv(), Ok(BackendCommand::Logout)));
+        assert!(chat.accounts.is_empty());
+    });
+}
+
 #[gpui::test]
 fn a_new_device_takes_the_place_of_a_removed_one(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();

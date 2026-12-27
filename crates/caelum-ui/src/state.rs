@@ -961,7 +961,8 @@ impl ChatState {
             .collect();
         for id in pending {
             if let Some(account) = self.account(&id) {
-                account.send(BackendCommand::Shutdown);
+                // The server may have taken the sign-in already.
+                account.send(BackendCommand::Logout);
             }
             self.remove_account(&id, cx);
         }

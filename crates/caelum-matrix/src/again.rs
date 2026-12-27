@@ -27,8 +27,8 @@ pub(crate) fn end(rejected: &UnknownTokenErrorData) -> SessionEnd {
 /// with, or signs out or closes the app, which gives none.
 pub(crate) async fn wait(ctx: &BackendContext) -> Option<Client> {
     loop {
-        match ctx.commands.recv().await {
-            Ok(BackendCommand::SignInAgain(request)) => match as_before(ctx, &request).await {
+        match ctx.next_command().await {
+            Some(BackendCommand::SignInAgain(request)) => match as_before(ctx, &request).await {
                 Ok(client) => return Some(client),
                 Err(e) if e.is::<Cancelled>() => log::info!("signing in again: {e}"),
                 Err(e) => {
@@ -37,12 +37,12 @@ pub(crate) async fn wait(ctx: &BackendContext) -> Option<Client> {
                         .send(BackendEvent::LoginFailed(error::explain(&e)));
                 }
             },
-            Ok(BackendCommand::Logout) => {
+            Some(BackendCommand::Logout) => {
                 forget(ctx).await;
                 return None;
             }
-            Ok(BackendCommand::Shutdown) | Err(_) => return None,
-            Ok(other) => caelum_core::unsupported(caelum_core::Protocol::Matrix, &other),
+            Some(BackendCommand::Shutdown) | None => return None,
+            Some(other) => caelum_core::unsupported(caelum_core::Protocol::Matrix, &other),
         }
     }
 }

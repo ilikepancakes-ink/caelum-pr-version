@@ -72,7 +72,7 @@ use caelum_core::{
     StartMode, Storage, StoredAccount, VerificationPeer, VerificationStage, secret_keys,
 };
 use eyeball_im::Vector;
-use futures_util::StreamExt as _;
+use futures_util::{FutureExt as _, StreamExt as _};
 use matrix_sdk::authentication::matrix::MatrixSession;
 use matrix_sdk::authentication::oauth::OAuthSession;
 use matrix_sdk::authentication::oauth::registration::{
@@ -177,6 +177,10 @@ impl StoredSession {
     }
 }
 
+/// How long the server gets to answer a sign-in that was cancelled, to sign
+/// the device out again if it took it.
+const CANCELLED_ANSWER: Duration = Duration::from_secs(30);
+
 /// How a session came to its end.
 enum Ending {
     /// The app closes, or the user signed out.
@@ -213,6 +217,9 @@ pub async fn run(mut ctx: BackendContext) {
             log::error!("matrix login failed: {e:#}");
             events.send(BackendEvent::LoginFailed(error::explain(&e)));
             if !matches!(ctx.mode, StartMode::Restore) {
+                if e.is::<Cancelled>() {
+                    forget(&ctx).await;
+                }
                 return;
             }
             // An account that can't start can still be signed out of.
@@ -354,7 +361,8 @@ async fn sign_in(
     } else if request.browser || oauth_signup {
         sign_in_with_browser(client, ctx, request, device).await
     } else if request.register {
-        register::register(client, request).await
+        let registering = register::register(client, ctx, request);
+        unless_cancelled(client, ctx, device, registering).await
     } else {
         if let Some(asked) = &request.reset {
             reset::set_password(client, ctx, asked, &request.password).await?;
@@ -367,9 +375,40 @@ async fn sign_in(
         if let Some(device) = device {
             login = login.device_id(device.as_str());
         }
-        login.await.into_anyhow().context("login rejected")?;
-        Ok(())
+        let signing_in = async {
+            login.await.into_anyhow().context("login rejected")?;
+            Ok(())
+        };
+        unless_cancelled(client, ctx, device, signing_in).await
     }
+}
+
+/// Runs a sign-in that asks nothing of the user until it is done or they
+/// cancel it. The server may take what it was sent before that all the same:
+/// then the new device is signed out again.
+async fn unless_cancelled(
+    client: &Client,
+    ctx: &BackendContext,
+    device: Option<&DeviceId>,
+    signing_in: impl Future<Output = Result<()>>,
+) -> Result<()> {
+    // Nothing is sent yet.
+    if cancelled(ctx).now_or_never().is_some() {
+        bail!(Cancelled);
+    }
+    let mut signing_in = pin!(signing_in);
+    tokio::select! {
+        result = &mut signing_in => return result,
+        () = cancelled(ctx) => {}
+    }
+    // The device the account has here stays.
+    if device.is_none()
+        && let Ok(Ok(())) = caelum_core::rt::time::timeout(CANCELLED_ANSWER, signing_in).await
+        && let Err(e) = client.logout().await
+    {
+        log::warn!("signing out after the sign-in was cancelled: {e}");
+    }
+    bail!(Cancelled)
 }
 
 /// Signs in on the homeserver's web page (OAuth 2.0, MSC3861): registers
@@ -614,17 +653,20 @@ impl SendAgain {
     }
 }
 
-/// Resolves once the UI asks to stop the sign-in, or goes away.
+/// Resolves once the UI asks to stop the sign-in, or goes away. What else it
+/// asks meanwhile waits for the session.
 pub(crate) async fn cancelled(ctx: &BackendContext) {
     loop {
         match ctx.commands.recv().await {
             Ok(BackendCommand::CancelSignIn) | Err(_) => return,
-            Ok(BackendCommand::Shutdown | BackendCommand::Logout) => {
+            Ok(command @ (BackendCommand::Shutdown | BackendCommand::Logout)) => {
                 // Nothing the UI sends after this counts.
                 ctx.commands.close();
+                // An account that was signing in again has yet to follow it.
+                ctx.hold(command);
                 return;
             }
-            Ok(other) => caelum_core::unsupported(Protocol::Matrix, &other),
+            Ok(other) => ctx.hold(other),
         }
     }
 }
@@ -1466,8 +1508,8 @@ impl Session {
                     }
                     events.send(RoomEvent::Spaces(spaces::spaces(&self.client, space_filters.iter()).await));
                 }
-                command = self.ctx.commands.recv() => {
-                    let Ok(command) = command else { break };
+                command = self.ctx.next_command() => {
+                    let Some(command) = command else { break };
                     match command {
                         BackendCommand::Logout => {
                             self.logout().await;

@@ -9,9 +9,10 @@
 //! per-account channel and reads [`BackendEvent`]s, tagged with the account,
 //! from a single shared channel.
 
+use std::collections::VecDeque;
 use std::future::Future;
-use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
 
 use async_channel::{Receiver, Sender};
 
@@ -103,6 +104,8 @@ pub struct BackendContext {
     pub account: AccountId,
     pub mode: StartMode,
     pub commands: Receiver<BackendCommand>,
+    /// Commands put aside, which come before new ones.
+    held: Arc<Mutex<VecDeque<BackendCommand>>>,
     pub events: EventSink,
     pub storage: Storage,
     /// The platform can scan QR codes with a camera, so verifications may
@@ -110,6 +113,27 @@ pub struct BackendContext {
     pub can_scan_qr: Arc<AtomicBool>,
     /// Follows the device, to share where it goes, where the platform can.
     pub follow_location: Option<crate::LocationFollower>,
+}
+
+impl BackendContext {
+    /// Puts aside a command that came when there was no time for it, such as
+    /// during a sign-in, for [`Self::next_command`].
+    pub fn hold(&self, command: BackendCommand) {
+        let mut held = self.held.lock().unwrap_or_else(|e| e.into_inner());
+        held.push_back(command);
+    }
+
+    /// The next command: those put aside first. `None` once the UI is gone.
+    pub async fn next_command(&self) -> Option<BackendCommand> {
+        let held = {
+            let mut held = self.held.lock().unwrap_or_else(|e| e.into_inner());
+            held.pop_front()
+        };
+        match held {
+            Some(command) => Some(command),
+            None => self.commands.recv().await.ok(),
+        }
+    }
 }
 
 /// Owns the tokio runtime all backends run on. In the browser, backends
@@ -219,6 +243,7 @@ pub fn account_channels(
         account,
         mode,
         commands: cmd_rx,
+        held: Arc::default(),
         storage,
         can_scan_qr: Arc::default(),
         follow_location: None,
@@ -230,6 +255,25 @@ pub fn account_channels(
 mod tests {
     use super::*;
     use crate::EncryptionCommand;
+
+    #[test]
+    fn commands_put_aside_come_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = Storage::new(dir.path(), false).unwrap();
+        let id = AccountId::generate(crate::Protocol::Matrix);
+        let (tx, _events) = async_channel::unbounded();
+        let (handle, ctx) = account_channels(id, StartMode::Restore, tx, storage);
+        handle.send(BackendCommand::SignInDigits(3));
+        ctx.hold(BackendCommand::SignInDigits(1));
+        ctx.hold(BackendCommand::SignInDigits(2));
+        drop(handle);
+        let runtime = Runtime::new().unwrap();
+        let next = || runtime.block_on(ctx.next_command());
+        for expected in 1..=3 {
+            assert!(matches!(next(), Some(BackendCommand::SignInDigits(n)) if n == expected));
+        }
+        assert!(next().is_none());
+    }
 
     #[test]
     fn a_commands_name_leaves_out_what_it_holds() {

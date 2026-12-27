@@ -28,7 +28,11 @@ const MAX_STAGES: usize = 6;
 
 /// Creates an account with the user name and password of `request`, and
 /// signs in to it.
-pub(crate) async fn register(client: &Client, request: &LoginRequest) -> Result<()> {
+pub(crate) async fn register(
+    client: &Client,
+    ctx: &BackendContext,
+    request: &LoginRequest,
+) -> Result<()> {
     let user = request.user.trim();
     let localpart = user
         .strip_prefix('@')
@@ -55,6 +59,10 @@ pub(crate) async fn register(client: &Client, request: &LoginRequest) -> Result<
             Ok(_) => return Ok(()),
             Err(e) => {
                 if let Some(info) = e.as_uiaa_response() {
+                    // The next step may create the account.
+                    if ctx.commands.is_closed() {
+                        bail!(crate::Cancelled);
+                    }
                     register.auth = Some(next_stage(info, token)?);
                     continue;
                 }

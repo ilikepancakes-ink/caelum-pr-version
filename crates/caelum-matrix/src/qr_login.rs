@@ -176,7 +176,7 @@ pub async fn sign_in_showing(client: &Client, ctx: &BackendContext) -> Result<()
                         sender.send(code).await?;
                     }
                 }
-                Ok(other) => log::debug!("ignoring {other:?} while signing in"),
+                Ok(other) => ctx.hold(other),
             },
             Some(state) = progress.next() => {
                 match state {

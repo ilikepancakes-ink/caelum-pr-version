@@ -94,6 +94,7 @@ impl Anemo {
         }
     }
 
+    #[allow(dead_code)] // Not every test program stops it this way.
     pub async fn stop(self) {
         self.handle.send(BackendCommand::Shutdown);
         tokio::time::timeout(STEP, self.task)
