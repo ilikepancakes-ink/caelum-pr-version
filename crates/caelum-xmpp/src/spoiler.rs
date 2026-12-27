@@ -68,7 +68,8 @@ impl Text {
 }
 
 impl Written {
-    pub fn new(body: String) -> Self {
+    pub fn new(mut body: String) -> Self {
+        crate::xml::clean(&mut body);
         let (kind, text) = text_kind(body.clone());
         let Some((hint, secret)) = split_spoiler(&text) else {
             return Self {

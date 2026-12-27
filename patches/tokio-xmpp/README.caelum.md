@@ -91,6 +91,13 @@ One more keeps a long attribute from ending the stream:
   in them. The stream broke, resumed, got the same stanza again and broke
   again, without end.
 
+One more keeps text that XML cannot carry from breaking the stream:
+
+- `xmlstream/common.rs` leaves out the control characters that XML has no way
+  to write, in text and attributes. The writer refused them in the middle of
+  a stanza, so that the start of it went out and everything sent later
+  ended up inside.
+
 The changes touch `stanzastream/{mod,worker,connected,queue,stream_management}.rs`,
 `stanzastream/negotiation.rs`, `client/{mod,worker,login}.rs`, the new `client/sasl2.rs`, `xmlstream/{mod,xmpp,initiator,common}.rs`,
 `connect/{tls_common,dns,starttls}.rs`, `lib.rs`, the new `rt.rs` and `Cargo.toml`. Drop the patch once upstream

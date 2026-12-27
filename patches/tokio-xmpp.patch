@@ -2260,7 +2260,7 @@ index a214bf4..35b6687 100644
      loop {
          tokio::select! {
 diff --git a/src/xmlstream/common.rs b/src/xmlstream/common.rs
-index 47a5c10..5b40393 100644
+index 47a5c10..c356bd0 100644
 --- a/src/xmlstream/common.rs
 +++ b/src/xmlstream/common.rs
 @@ -17,10 +17,10 @@ use futures::{ready, Sink, SinkExt, Stream, StreamExt};
@@ -2278,7 +2278,7 @@ index 47a5c10..5b40393 100644
  
  use xso::{
      exports::rxml::{
-@@ -35,6 +35,20 @@ use super::capture::{log_enabled, log_recv, log_send, CaptureBufRead};
+@@ -35,6 +35,29 @@ use super::capture::{log_enabled, log_recv, log_send, CaptureBufRead};
  
  use xmpp_parsers::ns::STREAM as XML_STREAM_NS;
  
@@ -2296,10 +2296,19 @@ index 47a5c10..5b40393 100644
 +    })
 +}
 +
++/// Caelum patch: `text` without the characters XML cannot carry (XML 1.0
++/// §2.2), if it has any.
++fn without_forbidden(text: &str) -> Option<String> {
++    let forbidden = |c: char| {
++        matches!(c, '\0'..='\x1f' | '\u{fffe}' | '\u{ffff}') && !matches!(c, '\t' | '\n' | '\r')
++    };
++    text.contains(forbidden).then(|| text.replace(forbidden, ""))
++}
++
  /// Configuration for timeouts on an XML stream.
  ///
  /// The defaults are tuned toward common desktop/laptop use and may not hold
-@@ -122,13 +136,13 @@ struct TimeoutState {
+@@ -122,13 +145,13 @@ struct TimeoutState {
      // RawXmlStream, we really can't: box_stream for example needs it,
      // but also all the typestate around the initial stream setup needs
      // to be able to move the stream around.
@@ -2315,7 +2324,7 @@ index 47a5c10..5b40393 100644
              level: TimeoutLevel::Soft,
              timeouts,
          }
-@@ -251,7 +265,7 @@ impl<Io: AsyncBufRead + AsyncWrite> RawXmlStream<Io> {
+@@ -251,7 +274,7 @@ impl<Io: AsyncBufRead + AsyncWrite> RawXmlStream<Io> {
      }
  
      pub(super) fn new(io: Io, stream_ns: &'static str, timeouts: Timeouts) -> Self {
@@ -2324,7 +2333,7 @@ index 47a5c10..5b40393 100644
          let mut io = CaptureBufRead::wrap(io);
          if log_enabled() {
              io.enable_capture();
-@@ -275,7 +289,7 @@ impl<Io: AsyncBufRead + AsyncWrite> RawXmlStream<Io> {
+@@ -275,7 +298,7 @@ impl<Io: AsyncBufRead + AsyncWrite> RawXmlStream<Io> {
  
      pub(super) fn reset_state(self: Pin<&mut Self>) {
          let this = self.project();
@@ -2333,6 +2342,22 @@ index 47a5c10..5b40393 100644
          *this.lang_stack = XmlLangStack::new();
          *this.writer = Self::new_writer(this.stream_ns);
      }
+@@ -403,6 +426,15 @@ impl<Io: AsyncWrite> RawXmlStreamProj<'_, Io> {
+     }
+ 
+     fn start_send(&mut self, item: &xso::Item<'_>) -> io::Result<()> {
++        // Caelum patch: the writer refuses these characters, which would
++        // leave the stanza half written and break those after it.
++        let cleaned = match item {
++            Item::Text(text) => without_forbidden(text).map(|text| Item::Text(text.into())),
++            Item::Attribute(ns, name, value) => without_forbidden(value)
++                .map(|value| Item::Attribute(ns.clone(), name.clone(), value.into())),
++            _ => None,
++        };
++        let item = cleaned.as_ref().unwrap_or(item);
+         self.writer
+             .encode_into_bytes(item.as_rxml_item(), self.tx_buffer)
+             .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))
 diff --git a/src/xmlstream/initiator.rs b/src/xmlstream/initiator.rs
 index 24f8790..0aa91a2 100644
 --- a/src/xmlstream/initiator.rs

@@ -315,12 +315,13 @@ fn sce_envelope(stanza: &XmppMessage, body: &str, from: &BareJid, to: &BareJid) 
         )
         .append_all(stanza.thread.clone().map(Element::from))
         .build();
-    let envelope = Element::builder("envelope", NS_SCE)
+    let mut envelope = Element::builder("envelope", NS_SCE)
         .append(content)
         .append(Element::builder("rpad", NS_SCE).append(padding()).build())
         .append(jid_affix("to", to))
         .append(jid_affix("from", from))
         .build();
+    crate::xml::clean_element(&mut envelope);
     String::from(&envelope)
 }
 
@@ -1546,6 +1547,21 @@ mod tests {
             open_envelope(&mut elsewhere, &envelope, Some(&bare("romeo@montague.lit"))).is_err()
         );
         assert!(open_envelope(&mut incoming, "<body>not sce</body>", None).is_err());
+    }
+
+    #[test]
+    fn envelopes_leave_out_what_xml_cannot_carry() {
+        let mut outgoing = message("romeo@montague.lit/phone", "juliet@capulet.lit", false);
+        outgoing
+            .payloads
+            .push(crate::spoiler::element("a \u{1b}hint"));
+        let romeo = bare("romeo@montague.lit");
+        let body = "\u{1b}[31mred\0\t\r\n\u{ffff}🐱";
+        let envelope = sce_envelope(&outgoing, body, &romeo, &bare("juliet@capulet.lit"));
+        let mut incoming = message("romeo@montague.lit/phone", "juliet@capulet.lit", false);
+        open_envelope(&mut incoming, &envelope, Some(&romeo)).unwrap();
+        assert_eq!(incoming.bodies.values().next().unwrap(), "[31mred\t\r\n🐱");
+        assert_eq!(incoming.payloads[0].text(), "a hint");
     }
 
     #[test]

@@ -56,6 +56,7 @@ mod timeline;
 mod unknown_encryption;
 mod voice;
 mod websocket;
+mod xml;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
@@ -2787,7 +2788,8 @@ impl Session {
                 stanza.payloads.push(element);
                 // The body of a file alone has to be its link only.
                 if quotes {
-                    let quote = quote_fallback(reply.quote.as_deref().unwrap_or_default());
+                    let mut quote = quote_fallback(reply.quote.as_deref().unwrap_or_default());
+                    xml::clean(&mut quote);
                     quote_length = quote.chars().count();
                     body.insert_str(0, &quote);
                     stanza.payloads.push(
@@ -2831,6 +2833,10 @@ impl Session {
             mut stanza,
             body: wire_body,
         } = draft;
+        anyhow::ensure!(
+            !wire_body.is_empty(),
+            "That message has no text that can be sent."
+        );
         let encrypted = self.encryption_enabled(&to);
         stanza.payloads.push(ChatState::Active.into());
         self.sent_states.insert(to.clone(), ChatState::Active);

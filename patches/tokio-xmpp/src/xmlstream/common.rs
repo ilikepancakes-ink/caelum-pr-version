@@ -49,6 +49,15 @@ fn new_parser() -> rxml::Parser {
     })
 }
 
+/// Caelum patch: `text` without the characters XML cannot carry (XML 1.0
+/// §2.2), if it has any.
+fn without_forbidden(text: &str) -> Option<String> {
+    let forbidden = |c: char| {
+        matches!(c, '\0'..='\x1f' | '\u{fffe}' | '\u{ffff}') && !matches!(c, '\t' | '\n' | '\r')
+    };
+    text.contains(forbidden).then(|| text.replace(forbidden, ""))
+}
+
 /// Configuration for timeouts on an XML stream.
 ///
 /// The defaults are tuned toward common desktop/laptop use and may not hold
@@ -417,6 +426,15 @@ impl<Io: AsyncWrite> RawXmlStreamProj<'_, Io> {
     }
 
     fn start_send(&mut self, item: &xso::Item<'_>) -> io::Result<()> {
+        // Caelum patch: the writer refuses these characters, which would
+        // leave the stanza half written and break those after it.
+        let cleaned = match item {
+            Item::Text(text) => without_forbidden(text).map(|text| Item::Text(text.into())),
+            Item::Attribute(ns, name, value) => without_forbidden(value)
+                .map(|value| Item::Attribute(ns.clone(), name.clone(), value.into())),
+            _ => None,
+        };
+        let item = cleaned.as_ref().unwrap_or(item);
         self.writer
             .encode_into_bytes(item.as_rxml_item(), self.tx_buffer)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))

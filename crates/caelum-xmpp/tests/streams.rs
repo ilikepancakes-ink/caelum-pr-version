@@ -59,6 +59,18 @@ fn element(attribute: &str, text: &str) -> Element {
 }
 
 #[tokio::test]
+async fn characters_xml_forbids_are_left_out() {
+    let sent = vec![
+        element("a\u{1b}b", "\0red\u{ffff}\t\n\r\u{7f}é🐱"),
+        element("", "after"),
+    ];
+    let arrived = carried(sent).await;
+    assert_eq!(arrived[0].attr("id"), Some("ab"));
+    assert_eq!(arrived[0].text(), "red\t\n\r\u{7f}é🐱");
+    assert_eq!(arrived[1].text(), "after");
+}
+
+#[tokio::test]
 async fn long_attributes_arrive() {
     let sent = vec![element(&"A".repeat(500_000), "a picture"), element("", "b")];
     assert_eq!(carried(sent.clone()).await, sent);

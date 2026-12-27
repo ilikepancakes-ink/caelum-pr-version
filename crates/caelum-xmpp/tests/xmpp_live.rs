@@ -1497,6 +1497,48 @@ async fn long_attributes_keep_the_connection() {
     bob.shutdown().await;
 }
 
+/// XML has no way to write most control characters, as in text copied from a
+/// terminal. They are left out, and what comes after still arrives.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a test XMPP server; see the module docs"]
+async fn control_characters_are_left_out() {
+    let server = server();
+    let alice_jid = server.register("alice").await;
+    let bob_jid = server.register("bob").await;
+    server.befriend(&alice_jid, &bob_jid).await;
+    let alice = Vireo::sign_in(&server, &alice_jid);
+    let bob = Vireo::sign_in(&server, &bob_jid);
+    alice.online().await;
+    bob.online().await;
+    alice.open(&bob_jid);
+    bob.open(&alice_jid);
+    alice
+        .security("Bob's device", &bob_jid, |s| {
+            !Vireo::devices(s, &bob_jid).is_empty()
+        })
+        .await;
+    for encrypted in [false, true] {
+        alice.send(EncryptionCommand::SetEncryption {
+            conversation: conversation(&bob_jid),
+            enabled: encrypted,
+        });
+        alice.say(&bob_jid, &format!("\u{1b}[31mred\0\tand {encrypted}"));
+        alice.say(&bob_jid, &format!("after {encrypted}"));
+        for text in [
+            format!("[31mred\tand {encrypted}"),
+            format!("after {encrypted}"),
+        ] {
+            for (who, peer) in [(&alice, &bob_jid), (&bob, &alice_jid)] {
+                who.message(&text, peer, |m| m.body == text && m.encrypted == encrypted)
+                    .await;
+            }
+        }
+    }
+    for session in [alice, bob] {
+        session.shutdown().await;
+    }
+}
+
 /// A file with a caption is one message here, encrypted or not, though the
 /// link for other clients follows in one of its own.
 #[tokio::test(flavor = "multi_thread")]
