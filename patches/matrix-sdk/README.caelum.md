@@ -28,6 +28,9 @@ The changes to the code, marked "Caelum patch" in the source:
   `DehydratedDevices::cache_key` is public.
 - `Client::room_to_read` gives a `Room` for one the user is not in, to read it
   where its history is world-readable.
+- `Client::set_hidden_senders` says whose messages the app does not show in a
+  room. They do not count as unread there or in its threads, and are not its
+  latest event. `EventCache::hidden_senders_changed` has a room look again.
 - A timeline around an event (`TimelineFocus::Event`) can go on forwards after
   it reached the newest, and then finds what came meanwhile. Upstream gives up
   there for good.

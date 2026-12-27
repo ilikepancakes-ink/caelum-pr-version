@@ -4086,9 +4086,20 @@ async fn lists_say_whom_to_keep_away_from() {
         })
         .await;
 
+    // Nor does it count, or stand for the room in the list.
+    say(&theirs, "Buy it now").await;
+
     // The list grows, and the sync brings it.
     rule("room", "other", ban(other.room_id().as_str(), "worse spam")).await;
     expect_lists(&anemo, "one more rule", &[("Pests", [1, 0, 1])]).await;
+    say(&square, "Hello?").await;
+    let two_of_the_friends = |c: &caelum_core::Conversation| {
+        assert!(c.unread <= 2 && c.mentions <= 2, "{c:?}");
+        let last = c.last_message.as_deref().unwrap_or_default();
+        c.unread == 2 && c.mentions == 2 && last.ends_with("Hello?")
+    };
+    let what = "what the friend wrote";
+    expect_listed(&anemo, what, &id, Some(&two_of_the_friends)).await;
     anemo.handle.send(RoomCommand::PreviewRoom {
         target: other.room_id().to_string(),
         via: Vec::new(),
@@ -4127,11 +4138,31 @@ async fn lists_say_whom_to_keep_away_from() {
         })
         .await
     };
-    shows("the others' messages again", &["Hello", "Are you there?"]).await;
+    let others = ["Hello", "Are you there?", "Hello?"];
+    shows("the others' messages again", &others).await;
+    let hello = square.latest_event().event_id().expect("the last message");
+    let mut reply = RoomMessageEventContent::text_plain("Buy here");
+    reply.relates_to = Some(Relation::Thread(Thread::without_fallback(hello)));
+    theirs.send(reply).await.unwrap();
+    say(&theirs, "Last offer").await;
+    expect_listed(&anemo, what, &id, Some(&two_of_the_friends)).await;
     rule("user", "pest", serde_json::json!({})).await;
     expect_lists(&anemo, "a rule taken back", &[("Pests", [0, 0, 1])]).await;
-    let all = ["Buy this", "Hello", "Buy that", "Are you there?"];
+    let all = [
+        "Buy this",
+        "Hello",
+        "Buy that",
+        "Are you there?",
+        "Buy it now",
+        "Hello?",
+        "Last offer",
+    ];
     shows("everyone's messages again", &all).await;
+    let everyones = |c: &caelum_core::Conversation| {
+        let last = c.last_message.as_deref().unwrap_or_default();
+        c.unread == 6 && c.thread_unread.len() == 1 && last.ends_with("Last offer")
+    };
+    expect_listed(&anemo, "all that is unread", &id, Some(&everyones)).await;
     anemo.handle.send(AccountCommand::FollowPolicyList {
         list: list_id.0,
         follow: false,

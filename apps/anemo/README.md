@@ -50,7 +50,7 @@ spec features and MSCs one by one.
   included; each room can differ (MSC4278).
 - Follow lists of people, servers and rooms to keep away from, which others
   keep in a room (moderation policy lists). Those on them cannot invite or
-  notify you, and their messages in rooms do not show.
+  notify you, and their messages in rooms neither show nor count as unread.
 - Links to people, rooms and messages (`matrix:` and `https://matrix.to`) open
   in Anemo, those of other apps too where the system knows `matrix:` links:
   on Linux after `scripts/install-linux.sh anemo`, and on Windows once Anemo

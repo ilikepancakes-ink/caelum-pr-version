@@ -132,7 +132,7 @@ use super::{
     },
     event_linked_chunk::EventLinkedChunk,
 };
-use crate::event_cache::caches::pagination::BackPaginationOutcome;
+use crate::{Room, event_cache::caches::pagination::BackPaginationOutcome};
 
 /// Number of paginations allowed per read-receipt request: the safety net for a
 /// receipt target that never surfaces.
@@ -595,10 +595,15 @@ pub(crate) async fn compute_unread_counts<T>(
     event_filter: &T,
     read_receipts: &mut ReadReceipts,
     back_pagination_queue: Option<&BackPaginationQueue>,
+    room: &Room,
 ) where
     T: EventFilter,
 {
     debug!(?read_receipts, "Starting");
+
+    // Caelum patch: the app does not show the events of some people.
+    let hidden = room.hides_events();
+    let counts = |event: &TimelineEvent| !hidden(event);
 
     // If we don't have a latest active receipt for this timeline, try to reload
     // one from the state store into the `ReadReceipts`.
@@ -634,7 +639,9 @@ pub(crate) async fn compute_unread_counts<T>(
             user_id,
             linked_chunk
                 .revents()
-                .filter_map(|(_pos, event)| event_filter.filter(event).then_some(event)),
+                .filter_map(|(_pos, event)| event_filter.filter(event).then_some(event))
+                // Caelum patch: that of the receipt is where to stop.
+                .filter(|event| event.event_id() == Some(&event_id) || counts(event)),
         );
 
         debug!(?read_receipts, "after finding a better receipt");
@@ -666,11 +673,25 @@ pub(crate) async fn compute_unread_counts<T>(
     for event in linked_chunk
         .events()
         .filter_map(|(_pos, event)| event_filter.filter(event).then_some(event))
+        // Caelum patch, as above.
+        .filter(|event| counts(event))
     {
         read_receipts.process_event(event, user_id);
     }
 
     debug!(?read_receipts, "no better receipt");
+}
+
+/// Whether to count again what is unread. Not where nothing is and the event
+/// up to which the user read is not loaded: all that is would count.
+///
+/// Caelum patch: this function.
+pub(super) fn can_recount(read_receipts: &ReadReceipts, linked_chunk: &EventLinkedChunk) -> bool {
+    read_receipts.num_unread > 0
+        || read_receipts.num_notifications > 0
+        || read_receipts.latest_active.as_ref().is_none_or(|latest| {
+            linked_chunk.revents().any(|(_, event)| event.event_id() == Some(&latest.event_id))
+        })
 }
 
 /// Is the event worth marking a timeline as unread?

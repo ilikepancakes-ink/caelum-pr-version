@@ -27,6 +27,7 @@ use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::watch;
 
 use crate::error::SdkResult as _;
+use crate::sieve::is_chat;
 use crate::strangers::matches;
 
 /// Where the rules are kept on the device, for when the app starts.
@@ -238,6 +239,10 @@ impl PartialEq for Followed {
 }
 
 impl Followed {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.lists.is_empty()
+    }
+
     /// Whether a list bans someone, or their server.
     pub(crate) fn bans(&self, user: &UserId) -> bool {
         if self.lists.is_empty() {
@@ -526,6 +531,30 @@ pub(crate) async fn follow(client: &Client) -> watch::Receiver<Arc<Followed>> {
         }
     });
     rx
+}
+
+/// Has what does not show, by these lists, neither count as unread nor be what
+/// the conversation list says of a room. Where they said something else
+/// before, rooms are looked through again.
+pub(crate) fn hide(client: &Client, lists: &Arc<Followed>, again: bool) {
+    let hidden = lists.clone();
+    client.set_hidden_senders(Some(Arc::new(move |room, user| {
+        !is_chat(room) && hidden.bans(user)
+    })));
+    if !again {
+        return;
+    }
+    let client = client.clone();
+    caelum_core::rt::spawn(async move {
+        let Some(cache) = client.event_cache() else {
+            return;
+        };
+        for room in client.joined_rooms() {
+            if let Err(e) = cache.hidden_senders_changed(room.room_id()).await {
+                log::warn!("counting again what is unread in {}: {e}", room.room_id());
+            }
+        }
+    });
 }
 
 /// Follows a list by the address of its room, which the user joins, or no

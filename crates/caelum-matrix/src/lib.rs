@@ -1247,6 +1247,9 @@ impl Session {
             people::ask(self.client.clone(), vec![own], false, found);
         }
 
+        let mut hiding = self.allowed.borrow().lists().clone();
+        // What was counted before may be from an Anemo that did not do this.
+        policies::hide(&self.client, &hiding, !hiding.is_empty());
         let mut updates = self.client.subscribe_to_all_room_updates();
         let mut unread = threads::Unread::restore(&self.client).await;
         self.sync.start().await;
@@ -1449,6 +1452,11 @@ impl Session {
                     }
                 }
                 Ok(()) = self.allowed.changed() => {
+                    let lists = self.allowed.borrow_and_update().lists().clone();
+                    if !Arc::ptr_eq(&lists, &hiding) {
+                        policies::hide(&self.client, &lists, true);
+                        hiding = lists;
+                    }
                     events.send(RoomEvent::ConversationsReset(conversations(&rooms, &invites, &peers, &levels, &unread, &previews, &kept, &people, &self.allowed.borrow())));
                 }
                 changed = rule_changes.recv(), if rules_open => {

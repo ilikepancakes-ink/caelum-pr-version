@@ -177,6 +177,10 @@ type NotificationHandlerFn =
 #[cfg(target_family = "wasm")]
 type NotificationHandlerFn = Box<dyn Fn(Notification, Room, Client) -> NotificationHandlerFut>;
 
+/// Caelum patch: says of someone whether the app does not show what they send
+/// to a room. See [`Client::set_hidden_senders`].
+pub type HiddenSenders = dyn Fn(&Room, &UserId) -> bool + Send + Sync;
+
 /// Enum controlling if a loop running callbacks should continue or abort.
 ///
 /// This is mainly used in the [`sync_with_callback`] method, the return value
@@ -429,6 +433,9 @@ pub(crate) struct ClientInner {
     #[cfg(feature = "e2e-encryption")]
     room_key_recipient_strategy: StdRwLock<CollectStrategy>,
 
+    /// Caelum patch: see [`Client::set_hidden_senders`].
+    hidden_senders: StdRwLock<Option<Arc<HiddenSenders>>>,
+
     /// Data related to the [`SendQueue`].
     ///
     /// [`SendQueue`]: crate::send_queue::SendQueue
@@ -523,6 +530,7 @@ impl ClientInner {
             room_key_recipient_strategy: StdRwLock::new(
                 base_client.room_key_recipient_strategy.clone(),
             ),
+            hidden_senders: Default::default(),
             server: StdRwLock::new(server),
             homeserver: StdRwLock::new(homeserver),
             auth_ctx,
@@ -707,6 +715,22 @@ impl Client {
     #[cfg(feature = "e2e-encryption")]
     pub fn room_key_recipient_strategy(&self) -> CollectStrategy {
         self.inner.room_key_recipient_strategy.read().unwrap().clone()
+    }
+
+    /// Changes whose events the app does not show. These do not count as unread
+    /// and are not a room's latest event. What rooms have already stays until
+    /// [`EventCache::hidden_senders_changed`].
+    ///
+    /// Caelum patch: this method.
+    pub fn set_hidden_senders(&self, hidden: Option<Arc<HiddenSenders>>) {
+        *self.inner.hidden_senders.write().unwrap() = hidden;
+    }
+
+    /// Whose events the app does not show.
+    ///
+    /// Caelum patch, as there.
+    pub(crate) fn hidden_senders(&self) -> Option<Arc<HiddenSenders>> {
+        self.inner.hidden_senders.read().unwrap().clone()
     }
 
     /// The [`HttpClient`] used by this client, with its [`RequestConfig`]

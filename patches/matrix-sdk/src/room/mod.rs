@@ -541,6 +541,18 @@ impl Room {
         Ok(())
     }
 
+    /// Whether the app does not show an event of this room, by who sent it.
+    ///
+    /// Caelum patch: see [`Client::set_hidden_senders`].
+    pub(crate) fn hides_events(&self) -> impl Fn(&TimelineEvent) -> bool + '_ {
+        let hidden = self.client.hidden_senders();
+        move |event| {
+            hidden
+                .as_ref()
+                .is_some_and(|hidden| event.sender().is_some_and(|sender| hidden(self, &sender)))
+        }
+    }
+
     /// Get the inner client saved in this room instance.
     ///
     /// Returns the client this room is part of.

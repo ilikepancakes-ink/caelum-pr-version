@@ -119,7 +119,9 @@ impl RoomEventCache {
     }
 
     /// Get the weak room of this [`RoomEventCache`].
-    pub(super) fn weak_room(&self) -> &WeakRoom {
+    //
+    // Caelum patch: for the latest events, too.
+    pub(crate) fn weak_room(&self) -> &WeakRoom {
         &self.inner.weak_room
     }
 

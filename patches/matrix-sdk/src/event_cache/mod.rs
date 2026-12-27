@@ -587,6 +587,16 @@ impl EventCache {
         Ok(store.load_thread_info(room_id, thread_id, false).await?)
     }
 
+    /// Counts what is unread in a room and its threads again, and looks for its
+    /// latest event, after [`Client::set_hidden_senders`].
+    ///
+    /// Caelum patch: this method.
+    ///
+    /// [`Client::set_hidden_senders`]: crate::Client::set_hidden_senders
+    pub async fn hidden_senders_changed(&self, room_id: &RoomId) -> Result<()> {
+        self.inner.all_caches_for_room(room_id).await?.hidden_senders_changed().await
+    }
+
     /// Forget all caches related to a single room.
     ///
     /// This will notify any live observers that the room has been cleared.

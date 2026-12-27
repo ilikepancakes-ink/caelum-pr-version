@@ -77,6 +77,11 @@ impl Builder {
         let mut room_has_been_emptied = true;
         let mut current_value_must_be_erased = false;
 
+        // Caelum patch: what the app does not show is not suitable either.
+        let room = room_event_cache.weak_room().get();
+        let hidden = room.as_ref().map(|room| room.hides_events());
+        let mut current_value_is_hidden = false;
+
         // Track the most recent edit for each event.
         let mut latest_edit_for_event: HashMap<OwnedEventId, TimelineEvent> = HashMap::new();
 
@@ -84,6 +89,12 @@ impl Builder {
             .rfind_map_event_until_gap_by(max_stored_chunks, |event| {
                 // At least one event lives in-memory: we consider the room is not empty.
                 room_has_been_emptied = false;
+
+                if hidden.as_ref().is_some_and(|hidden| hidden(event)) {
+                    current_value_is_hidden |= event.event_id().is_some()
+                        && event.event_id() == current_event.event_id().as_deref();
+                    return None;
+                }
 
                 match filter_timeline_event(
                     event,
@@ -158,7 +169,7 @@ impl Builder {
         };
 
         // When the room has been emptied, we must erase any previous value.
-        if room_has_been_emptied {
+        if room_has_been_emptied || current_value_is_hidden {
             current_value_must_be_erased = true;
         }
 

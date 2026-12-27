@@ -53,7 +53,8 @@ use super::{
         EventLocation,
         event_linked_chunk::{EventLinkedChunk, sort_positions_descending},
         read_receipts::{
-            MaybeReceiptEventContent, ThreadReadReceiptEventFilter, compute_unread_counts,
+            MaybeReceiptEventContent, ThreadReadReceiptEventFilter, can_recount,
+            compute_unread_counts,
         },
         subscriber::SubscribersHandle,
     },
@@ -527,6 +528,7 @@ impl<'a> StateLockWriteGuard<'a, ThreadEventCacheState> {
             &event_filter,
             &mut read_receipts,
             None,
+            &room,
         )
         .await;
 
@@ -540,6 +542,19 @@ impl<'a> StateLockWriteGuard<'a, ThreadEventCacheState> {
             {
                 error!(?self.state.room_id, ?self.state.thread_id, ?error, "Failed to update the `ThreadInfo`");
             }
+        }
+
+        Ok(())
+    }
+
+    /// Counts what is unread again.
+    ///
+    /// Caelum patch: this method.
+    pub async fn recount_unread(&mut self) -> Result<()> {
+        let receipts = self.state.thread_info.read().await.read_receipts.clone();
+
+        if can_recount(&receipts, &self.state.thread_linked_chunk) {
+            self.update_read_receipts(None).await?;
         }
 
         Ok(())

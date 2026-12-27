@@ -208,7 +208,7 @@ impl Allowed {
         self.lists.bans(user)
     }
 
-    pub(crate) fn lists(&self) -> &Followed {
+    pub(crate) fn lists(&self) -> &Arc<Followed> {
         &self.lists
     }
 

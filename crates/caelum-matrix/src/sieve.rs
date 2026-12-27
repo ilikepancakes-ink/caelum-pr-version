@@ -11,9 +11,14 @@ use tokio::sync::watch;
 use crate::retention::Retention;
 use crate::strangers::Allowed;
 
+/// Whether a room is a chat with someone, in which nobody is left out: the
+/// user chose to have it.
+pub(crate) fn is_chat(room: &Room) -> bool {
+    room.direct_targets_length() > 0
+}
+
 /// Leaves out the messages of a room that have expired, and those of people
-/// whom a list the user follows bans. In a chat with one person nobody is
-/// left out: the user chose to have it.
+/// whom a list the user follows bans.
 #[derive(Clone)]
 pub(crate) struct Sieve {
     retention: watch::Receiver<Retention>,
@@ -30,7 +35,7 @@ impl Sieve {
         Self {
             retention: retention.clone(),
             allowed: allowed.clone(),
-            chat: room.direct_targets_length() > 0,
+            chat: is_chat(room),
         }
     }
 

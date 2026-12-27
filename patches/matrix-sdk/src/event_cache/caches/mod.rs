@@ -514,6 +514,26 @@ impl Caches {
         Ok(())
     }
 
+    /// Caelum patch: see [`EventCache::hidden_senders_changed`].
+    ///
+    /// [`EventCache::hidden_senders_changed`]: super::EventCache::hidden_senders_changed
+    pub async fn hidden_senders_changed(&self) -> Result<()> {
+        self.room.state().write().await?.recount_unread().await?;
+
+        for thread in self.threads.read().await.values() {
+            thread.state().write().await?.recount_unread().await?;
+        }
+
+        // This has the latest events look again.
+        let _ = self
+            .room
+            .update_sender()
+            .generic_update_sender()
+            .send(room::RoomEventCacheGenericUpdate { room_id: self.room.room_id().to_owned() });
+
+        Ok(())
+    }
+
     /// Get all in-memory events from all the event caches managed by this
     /// [`Caches`].
     ///

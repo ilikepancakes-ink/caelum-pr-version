@@ -35,7 +35,7 @@ index 57160f9..ddbd524 100644
                              trace!("Token refresh: the refresh request itself failed.");
                          }
 diff --git a/src/client/mod.rs b/src/client/mod.rs
-index 9d6a916..88c020c 100644
+index 9d6a916..bd93312 100644
 --- a/src/client/mod.rs
 +++ b/src/client/mod.rs
 @@ -33,7 +33,7 @@ use futures_core::Stream;
@@ -47,7 +47,18 @@ index 9d6a916..88c020c 100644
      vodozemac::olm,
  };
  use matrix_sdk_base::{
-@@ -425,6 +425,10 @@ pub(crate) struct ClientInner {
+@@ -177,6 +177,10 @@ type NotificationHandlerFn =
+ #[cfg(target_family = "wasm")]
+ type NotificationHandlerFn = Box<dyn Fn(Notification, Room, Client) -> NotificationHandlerFut>;
+ 
++/// Caelum patch: says of someone whether the app does not show what they send
++/// to a room. See [`Client::set_hidden_senders`].
++pub type HiddenSenders = dyn Fn(&Room, &UserId) -> bool + Send + Sync;
++
+ /// Enum controlling if a loop running callbacks should continue or abort.
+ ///
+ /// This is mainly used in the [`sync_with_callback`] method, the return value
+@@ -425,6 +429,13 @@ pub(crate) struct ClientInner {
      #[cfg(feature = "e2e-encryption")]
      pub(crate) enable_share_history_on_invite: bool,
  
@@ -55,10 +66,13 @@ index 9d6a916..88c020c 100644
 +    #[cfg(feature = "e2e-encryption")]
 +    room_key_recipient_strategy: StdRwLock<CollectStrategy>,
 +
++    /// Caelum patch: see [`Client::set_hidden_senders`].
++    hidden_senders: StdRwLock<Option<Arc<HiddenSenders>>>,
++
      /// Data related to the [`SendQueue`].
      ///
      /// [`SendQueue`]: crate::send_queue::SendQueue
-@@ -515,6 +519,10 @@ impl ClientInner {
+@@ -515,6 +526,11 @@ impl ClientInner {
          };
  
          let client = Self {
@@ -66,10 +80,11 @@ index 9d6a916..88c020c 100644
 +            room_key_recipient_strategy: StdRwLock::new(
 +                base_client.room_key_recipient_strategy.clone(),
 +            ),
++            hidden_senders: Default::default(),
              server: StdRwLock::new(server),
              homeserver: StdRwLock::new(homeserver),
              auth_ctx,
-@@ -683,6 +691,24 @@ impl Client {
+@@ -683,6 +699,40 @@ impl Client {
          &self.inner.base_client
      }
  
@@ -91,10 +106,26 @@ index 9d6a916..88c020c 100644
 +        self.inner.room_key_recipient_strategy.read().unwrap().clone()
 +    }
 +
++    /// Changes whose events the app does not show. These do not count as unread
++    /// and are not a room's latest event. What rooms have already stays until
++    /// [`EventCache::hidden_senders_changed`].
++    ///
++    /// Caelum patch: this method.
++    pub fn set_hidden_senders(&self, hidden: Option<Arc<HiddenSenders>>) {
++        *self.inner.hidden_senders.write().unwrap() = hidden;
++    }
++
++    /// Whose events the app does not show.
++    ///
++    /// Caelum patch, as there.
++    pub(crate) fn hidden_senders(&self) -> Option<Arc<HiddenSenders>> {
++        self.inner.hidden_senders.read().unwrap().clone()
++    }
++
      /// The [`HttpClient`] used by this client, with its [`RequestConfig`]
      /// retry and concurrency limits.
      ///
-@@ -1755,6 +1781,17 @@ impl Client {
+@@ -1755,6 +1805,17 @@ impl Client {
          self.base_client().get_room(room_id).map(|room| Room::new(self.clone(), room))
      }
  
@@ -217,6 +248,226 @@ index ece4ad5..62a099f 100644
          let new_gap = new_token.map(|t| Gap { token: t });
  
          let hide_thread_events = match &self.pagination_mode {
+diff --git a/src/event_cache/caches/mod.rs b/src/event_cache/caches/mod.rs
+index 92a963b..784e111 100644
+--- a/src/event_cache/caches/mod.rs
++++ b/src/event_cache/caches/mod.rs
+@@ -514,6 +514,26 @@ impl Caches {
+         Ok(())
+     }
+ 
++    /// Caelum patch: see [`EventCache::hidden_senders_changed`].
++    ///
++    /// [`EventCache::hidden_senders_changed`]: super::EventCache::hidden_senders_changed
++    pub async fn hidden_senders_changed(&self) -> Result<()> {
++        self.room.state().write().await?.recount_unread().await?;
++
++        for thread in self.threads.read().await.values() {
++            thread.state().write().await?.recount_unread().await?;
++        }
++
++        // This has the latest events look again.
++        let _ = self
++            .room
++            .update_sender()
++            .generic_update_sender()
++            .send(room::RoomEventCacheGenericUpdate { room_id: self.room.room_id().to_owned() });
++
++        Ok(())
++    }
++
+     /// Get all in-memory events from all the event caches managed by this
+     /// [`Caches`].
+     ///
+diff --git a/src/event_cache/caches/read_receipts.rs b/src/event_cache/caches/read_receipts.rs
+index b0b5138..2359de8 100644
+--- a/src/event_cache/caches/read_receipts.rs
++++ b/src/event_cache/caches/read_receipts.rs
+@@ -132,7 +132,7 @@ use super::{
+     },
+     event_linked_chunk::EventLinkedChunk,
+ };
+-use crate::event_cache::caches::pagination::BackPaginationOutcome;
++use crate::{Room, event_cache::caches::pagination::BackPaginationOutcome};
+ 
+ /// Number of paginations allowed per read-receipt request: the safety net for a
+ /// receipt target that never surfaces.
+@@ -595,11 +595,16 @@ pub(crate) async fn compute_unread_counts<T>(
+     event_filter: &T,
+     read_receipts: &mut ReadReceipts,
+     back_pagination_queue: Option<&BackPaginationQueue>,
++    room: &Room,
+ ) where
+     T: EventFilter,
+ {
+     debug!(?read_receipts, "Starting");
+ 
++    // Caelum patch: the app does not show the events of some people.
++    let hidden = room.hides_events();
++    let counts = |event: &TimelineEvent| !hidden(event);
++
+     // If we don't have a latest active receipt for this timeline, try to reload
+     // one from the state store into the `ReadReceipts`.
+     if read_receipts.latest_active.is_none() {
+@@ -634,7 +639,9 @@ pub(crate) async fn compute_unread_counts<T>(
+             user_id,
+             linked_chunk
+                 .revents()
+-                .filter_map(|(_pos, event)| event_filter.filter(event).then_some(event)),
++                .filter_map(|(_pos, event)| event_filter.filter(event).then_some(event))
++                // Caelum patch: that of the receipt is where to stop.
++                .filter(|event| event.event_id() == Some(&event_id) || counts(event)),
+         );
+ 
+         debug!(?read_receipts, "after finding a better receipt");
+@@ -666,6 +673,8 @@ pub(crate) async fn compute_unread_counts<T>(
+     for event in linked_chunk
+         .events()
+         .filter_map(|(_pos, event)| event_filter.filter(event).then_some(event))
++        // Caelum patch, as above.
++        .filter(|event| counts(event))
+     {
+         read_receipts.process_event(event, user_id);
+     }
+@@ -673,6 +682,18 @@ pub(crate) async fn compute_unread_counts<T>(
+     debug!(?read_receipts, "no better receipt");
+ }
+ 
++/// Whether to count again what is unread. Not where nothing is and the event
++/// up to which the user read is not loaded: all that is would count.
++///
++/// Caelum patch: this function.
++pub(super) fn can_recount(read_receipts: &ReadReceipts, linked_chunk: &EventLinkedChunk) -> bool {
++    read_receipts.num_unread > 0
++        || read_receipts.num_notifications > 0
++        || read_receipts.latest_active.as_ref().is_none_or(|latest| {
++            linked_chunk.revents().any(|(_, event)| event.event_id() == Some(&latest.event_id))
++        })
++}
++
+ /// Is the event worth marking a timeline as unread?
+ fn marks_as_unread(event: &Raw<AnySyncTimelineEvent>, user_id: &UserId) -> bool {
+     // Parse the sender from the raw event.
+diff --git a/src/event_cache/caches/room/mod.rs b/src/event_cache/caches/room/mod.rs
+index c854844..5863c2c 100644
+--- a/src/event_cache/caches/room/mod.rs
++++ b/src/event_cache/caches/room/mod.rs
+@@ -119,7 +119,9 @@ impl RoomEventCache {
+     }
+ 
+     /// Get the weak room of this [`RoomEventCache`].
+-    pub(super) fn weak_room(&self) -> &WeakRoom {
++    //
++    // Caelum patch: for the latest events, too.
++    pub(crate) fn weak_room(&self) -> &WeakRoom {
+         &self.inner.weak_room
+     }
+ 
+diff --git a/src/event_cache/caches/room/state.rs b/src/event_cache/caches/room/state.rs
+index ed909a9..3159d54 100644
+--- a/src/event_cache/caches/room/state.rs
++++ b/src/event_cache/caches/room/state.rs
+@@ -55,7 +55,8 @@ use super::{
+         event_linked_chunk::EventLinkedChunk,
+         pagination::SharedPaginationStatus,
+         read_receipts::{
+-            MaybeReceiptEventContent, RoomReadReceiptEventFilter, compute_unread_counts,
++            MaybeReceiptEventContent, RoomReadReceiptEventFilter, can_recount,
++            compute_unread_counts,
+         },
+         subscriber::SubscribersHandle,
+     },
+@@ -736,6 +737,7 @@ impl<'a> StateLockWriteGuard<'a, RoomEventCacheState> {
+             &event_filter,
+             &mut read_receipts,
+             self.state.back_pagination_queue.as_ref(),
++            &room,
+         )
+         .await;
+ 
+@@ -758,6 +760,19 @@ impl<'a> StateLockWriteGuard<'a, RoomEventCacheState> {
+         Ok(())
+     }
+ 
++    /// Counts what is unread again.
++    ///
++    /// Caelum patch: this method.
++    pub async fn recount_unread(&mut self) -> Result<(), EventCacheError> {
++        let receipts = self.state.weak_room.get().map(|room| room.read_receipts());
++
++        if receipts.is_some_and(|receipts| can_recount(&receipts, &self.state.room_linked_chunk)) {
++            self.update_read_receipts(None).await?;
++        }
++
++        Ok(())
++    }
++
+     /// Replaces a single event, be it saved in memory or in the store.
+     ///
+     /// If it was saved in memory, this will emit a notification to observers
+diff --git a/src/event_cache/caches/thread/state.rs b/src/event_cache/caches/thread/state.rs
+index 2640691..4db3865 100644
+--- a/src/event_cache/caches/thread/state.rs
++++ b/src/event_cache/caches/thread/state.rs
+@@ -53,7 +53,8 @@ use super::{
+         EventLocation,
+         event_linked_chunk::{EventLinkedChunk, sort_positions_descending},
+         read_receipts::{
+-            MaybeReceiptEventContent, ThreadReadReceiptEventFilter, compute_unread_counts,
++            MaybeReceiptEventContent, ThreadReadReceiptEventFilter, can_recount,
++            compute_unread_counts,
+         },
+         subscriber::SubscribersHandle,
+     },
+@@ -527,6 +528,7 @@ impl<'a> StateLockWriteGuard<'a, ThreadEventCacheState> {
+             &event_filter,
+             &mut read_receipts,
+             None,
++            &room,
+         )
+         .await;
+ 
+@@ -545,6 +547,19 @@ impl<'a> StateLockWriteGuard<'a, ThreadEventCacheState> {
+         Ok(())
+     }
+ 
++    /// Counts what is unread again.
++    ///
++    /// Caelum patch: this method.
++    pub async fn recount_unread(&mut self) -> Result<()> {
++        let receipts = self.state.thread_info.read().await.read_receipts.clone();
++
++        if can_recount(&receipts, &self.state.thread_linked_chunk) {
++            self.update_read_receipts(None).await?;
++        }
++
++        Ok(())
++    }
++
+     /// Update the [`ThreadSummary`] for this thread, and return a copy of it.
+     pub(super) async fn update_thread_summary(&mut self) -> Result<ThreadSummary> {
+         // Read the latest number of thread replies from the store.
+diff --git a/src/event_cache/mod.rs b/src/event_cache/mod.rs
+index 6addf28..13fc0ba 100644
+--- a/src/event_cache/mod.rs
++++ b/src/event_cache/mod.rs
+@@ -587,6 +587,16 @@ impl EventCache {
+         Ok(store.load_thread_info(room_id, thread_id, false).await?)
+     }
+ 
++    /// Counts what is unread in a room and its threads again, and looks for its
++    /// latest event, after [`Client::set_hidden_senders`].
++    ///
++    /// Caelum patch: this method.
++    ///
++    /// [`Client::set_hidden_senders`]: crate::Client::set_hidden_senders
++    pub async fn hidden_senders_changed(&self, room_id: &RoomId) -> Result<()> {
++        self.inner.all_caches_for_room(room_id).await?.hidden_senders_changed().await
++    }
++
+     /// Forget all caches related to a single room.
+     ///
+     /// This will notify any live observers that the room has been cleared.
 diff --git a/src/event_cache/tasks.rs b/src/event_cache/tasks.rs
 index bec1bef..640f7d1 100644
 --- a/src/event_cache/tasks.rs
@@ -237,10 +488,44 @@ index bec1bef..640f7d1 100644
                  // Shouldn't happen.
                  continue;
 diff --git a/src/latest_events/latest_event/builder.rs b/src/latest_events/latest_event/builder.rs
-index 8664a24..ee44925 100644
+index 8664a24..f5af146 100644
 --- a/src/latest_events/latest_event/builder.rs
 +++ b/src/latest_events/latest_event/builder.rs
-@@ -767,7 +767,10 @@ fn filter_any_message_like_event_content(
+@@ -77,6 +77,11 @@ impl Builder {
+         let mut room_has_been_emptied = true;
+         let mut current_value_must_be_erased = false;
+ 
++        // Caelum patch: what the app does not show is not suitable either.
++        let room = room_event_cache.weak_room().get();
++        let hidden = room.as_ref().map(|room| room.hides_events());
++        let mut current_value_is_hidden = false;
++
+         // Track the most recent edit for each event.
+         let mut latest_edit_for_event: HashMap<OwnedEventId, TimelineEvent> = HashMap::new();
+ 
+@@ -85,6 +90,12 @@ impl Builder {
+                 // At least one event lives in-memory: we consider the room is not empty.
+                 room_has_been_emptied = false;
+ 
++                if hidden.as_ref().is_some_and(|hidden| hidden(event)) {
++                    current_value_is_hidden |= event.event_id().is_some()
++                        && event.event_id() == current_event.event_id().as_deref();
++                    return None;
++                }
++
+                 match filter_timeline_event(
+                     event,
+                     current_event.event_id().as_ref(),
+@@ -158,7 +169,7 @@ impl Builder {
+         };
+ 
+         // When the room has been emptied, we must erase any previous value.
+-        if room_has_been_emptied {
++        if room_has_been_emptied || current_value_is_hidden {
+             current_value_must_be_erased = true;
+         }
+ 
+@@ -767,7 +778,10 @@ fn filter_any_message_like_event_content(
  
          // `org.matrix.msc3381.poll.start` `m.call.invite` `m.rtc.notification`
          // `m.sticker`
@@ -251,11 +536,43 @@ index 8664a24..ee44925 100644
          | AnyMessageLikeEventContent::CallInvite(_)
          | AnyMessageLikeEventContent::RtcNotification(_)
          | AnyMessageLikeEventContent::Sticker(_) => filter_break(),
+diff --git a/src/lib.rs b/src/lib.rs
+index d1a37d5..3cc27f0 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -79,7 +79,7 @@ pub use client::homeserver_capabilities::HomeserverCapabilities;
+ pub mod search_index;
+ pub use client::{
+     Client, ClientBuildError, ClientBuilder, LoopCtrl, ServerVendorInfo, SessionChange, StoreSizes,
+-    TileServerInfo, ToDeviceMessage, WeakClient, sanitize_server_name,
++    TileServerInfo, ToDeviceMessage, HiddenSenders, WeakClient, sanitize_server_name,
+ };
+ pub use error::{
+     BeaconError, Error, HttpError, HttpResult, NotificationSettingsError, RefreshTokenError,
 diff --git a/src/room/mod.rs b/src/room/mod.rs
-index baf1d6a..a6321b6 100644
+index baf1d6a..82afa0d 100644
 --- a/src/room/mod.rs
 +++ b/src/room/mod.rs
-@@ -2575,7 +2575,10 @@ impl Room {
+@@ -541,6 +541,18 @@ impl Room {
+         Ok(())
+     }
+ 
++    /// Whether the app does not show an event of this room, by who sent it.
++    ///
++    /// Caelum patch: see [`Client::set_hidden_senders`].
++    pub(crate) fn hides_events(&self) -> impl Fn(&TimelineEvent) -> bool + '_ {
++        let hidden = self.client.hidden_senders();
++        move |event| {
++            hidden
++                .as_ref()
++                .is_some_and(|hidden| event.sender().is_some_and(|sender| hidden(self, &sender)))
++        }
++    }
++
+     /// Get the inner client saved in this room instance.
+     ///
+     /// Returns the client this room is part of.
+@@ -2575,7 +2587,10 @@ impl Room {
      async fn share_room_key(&self) -> Result<()> {
          self.ensure_room_joined()?;
  

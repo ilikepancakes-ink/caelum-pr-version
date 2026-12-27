@@ -55,7 +55,8 @@ use super::{
         event_linked_chunk::EventLinkedChunk,
         pagination::SharedPaginationStatus,
         read_receipts::{
-            MaybeReceiptEventContent, RoomReadReceiptEventFilter, compute_unread_counts,
+            MaybeReceiptEventContent, RoomReadReceiptEventFilter, can_recount,
+            compute_unread_counts,
         },
         subscriber::SubscribersHandle,
     },
@@ -736,6 +737,7 @@ impl<'a> StateLockWriteGuard<'a, RoomEventCacheState> {
             &event_filter,
             &mut read_receipts,
             self.state.back_pagination_queue.as_ref(),
+            &room,
         )
         .await;
 
@@ -753,6 +755,19 @@ impl<'a> StateLockWriteGuard<'a, RoomEventCacheState> {
             if let Err(error) = result {
                 error!(room_id = ?room.room_id(), ?error, "Failed to save the changes");
             }
+        }
+
+        Ok(())
+    }
+
+    /// Counts what is unread again.
+    ///
+    /// Caelum patch: this method.
+    pub async fn recount_unread(&mut self) -> Result<(), EventCacheError> {
+        let receipts = self.state.weak_room.get().map(|room| room.read_receipts());
+
+        if receipts.is_some_and(|receipts| can_recount(&receipts, &self.state.room_linked_chunk)) {
+            self.update_read_receipts(None).await?;
         }
 
         Ok(())
