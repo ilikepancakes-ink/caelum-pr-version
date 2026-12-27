@@ -4,8 +4,8 @@
 //! The HTML of a formatted Matrix message as [`Rich`] text.
 //!
 //! Only what the Matrix spec suggests clients send is kept: paragraphs,
-//! headings, quotes, lists, code, bold, italic, strike-through, links and
-//! custom emoji. Anything else shows as its text. The reply fallback (`<mx-reply>`) is
+//! headings, quotes, lists, code, bold, italic, strike-through, colours, links,
+//! custom emoji and foldable details. Anything else shows as its text. The reply fallback (`<mx-reply>`) is
 //! dropped, as replies show their original separately.
 
 use caelum_core::markup::{Block, BlockKind, Rich, Span, Style};
@@ -163,6 +163,10 @@ struct Builder {
     pre: usize,
     /// The numbering of each list open now: `None` for bullets.
     lists: Vec<Option<u32>>,
+    /// Inside a `<summary>`, which is one block whatever is in it.
+    summary: bool,
+    /// The `<details>` open now.
+    depth: usize,
 }
 
 impl Builder {
@@ -199,7 +203,11 @@ impl Builder {
             // a blank line between, so a quote of two paragraphs keeps one
             // bar beside it.
             match self.blocks.last_mut() {
-                Some(last) if last.kind == kind && kind != BlockKind::Code => {
+                Some(last)
+                    if last.kind == kind
+                        && last.depth == self.depth
+                        && !matches!(kind, BlockKind::Code | BlockKind::Summary { .. }) =>
+                {
                     let shift = last.text.len() + 2;
                     last.text.push_str("\n\n");
                     last.text.push_str(&self.text);
@@ -212,6 +220,7 @@ impl Builder {
                     kind,
                     text: std::mem::take(&mut self.text),
                     spans,
+                    depth: self.depth,
                 }),
             }
         }
@@ -243,6 +252,12 @@ impl Builder {
     }
 
     fn block(&mut self, kind: Option<BlockKind>, children: impl FnOnce(&mut Self)) {
+        if self.summary {
+            self.push_text(" ");
+            children(self);
+            self.push_text(" ");
+            return;
+        }
         self.flush();
         if let Some(kind) = kind {
             self.kinds.push(kind);
@@ -264,6 +279,46 @@ impl Builder {
                 range: start..self.text.len(),
                 style,
             });
+        }
+    }
+
+    /// `<details>`: its summary, and what that unfolds.
+    fn details(&mut self, node: &NodeRef, open: bool) {
+        let is_summary = |child: &NodeRef| {
+            let element = child.as_element();
+            element.is_some_and(|element| &*element.name.local == "summary")
+        };
+        let summary = node.children().find(is_summary);
+        self.flush();
+        let before = self.blocks.len();
+        self.block(Some(BlockKind::Summary { open }), |b| {
+            b.summary = true;
+            if let Some(summary) = summary {
+                b.children(&summary);
+            }
+            if b.blocks.len() == before && b.text.trim().is_empty() {
+                b.text.clear();
+                // As browsers call it.
+                b.push_text("Details");
+            }
+            b.summary = false;
+        });
+        self.depth += 1;
+        for child in node.children().filter(|child| !is_summary(child)) {
+            self.node(&child);
+        }
+        self.flush();
+        self.depth -= 1;
+    }
+
+    /// Text in the colors an element gives, if any.
+    fn colored(&mut self, color: Option<u32>, on: Option<u32>, children: impl FnOnce(&mut Self)) {
+        match (color, on) {
+            (Some(color), on) => {
+                self.inline(Style::Color(color), |b| b.colored(None, on, children));
+            }
+            (None, Some(on)) => self.inline(Style::Background(on), children),
+            (None, None) => children(self),
         }
     }
 
@@ -304,7 +359,8 @@ impl Builder {
                 self.block(Some(BlockKind::Heading), |b| b.children(node))
             }
             "blockquote" => self.block(Some(BlockKind::Quote), |b| b.children(node)),
-            "pre" => {
+            "details" if !self.summary => self.details(node, attr("open").is_some()),
+            "pre" if !self.summary => {
                 self.flush();
                 self.pre += 1;
                 self.children(node);
@@ -338,13 +394,25 @@ impl Builder {
             "b" | "strong" => self.inline(Style::Bold, |b| b.children(node)),
             "i" | "em" => self.inline(Style::Italic, |b| b.children(node)),
             "del" | "s" | "strike" => self.inline(Style::Strike, |b| b.children(node)),
-            // Hidden text, under what it is about if the sender says so.
-            "span" if attr("data-mx-spoiler").is_some() => {
-                let reason = attr("data-mx-spoiler").unwrap_or_default();
-                if !reason.trim().is_empty() {
-                    self.push_text(&format!("({}) ", reason.trim()));
+            "span" | "font" => {
+                let text = attr("data-mx-color").or_else(|| {
+                    // What most clients send, for `<font>` alone (MSC2422).
+                    attr("color").filter(|_| name == "font")
+                });
+                let text = text.and_then(|value| color(&value));
+                let on = attr("data-mx-bg-color").and_then(|value| color(&value));
+                let spoiler = attr("data-mx-spoiler").filter(|_| name == "span");
+                // Hidden text, under what it is about if the sender says so.
+                if let Some(reason) = spoiler {
+                    if !reason.trim().is_empty() {
+                        self.push_text(&format!("({}) ", reason.trim()));
+                    }
+                    self.inline(Style::Spoiler, |b| {
+                        b.colored(text, on, |b| b.children(node))
+                    });
+                } else {
+                    self.colored(text, on, |b| b.children(node));
                 }
-                self.inline(Style::Spoiler, |b| b.children(node))
             }
             "code" if self.pre == 0 => self.inline(Style::Code, |b| b.children(node)),
             "a" => match attr("href").filter(|h| is_web_link(h)) {
@@ -367,6 +435,59 @@ impl Builder {
             _ => self.children(node),
         }
     }
+}
+
+/// A color as HTML writes it, `#rrggbb`, `#rgb` or a name, as `0xRRGGBB`.
+/// Of the names, those that people are likely to use.
+fn color(value: &str) -> Option<u32> {
+    let value = value.trim().to_ascii_lowercase();
+    if let Some(digits) = value.strip_prefix('#') {
+        if !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        let number = u32::from_str_radix(digits, 16).ok()?;
+        return match digits.len() {
+            6 => Some(number),
+            // Each digit stands for two.
+            3 => Some(((number & 0xf00) << 8 | (number & 0xf0) << 4 | number & 0xf) * 0x11),
+            _ => None,
+        };
+    }
+    const NAMES: [(&str, u32); 31] = [
+        ("aqua", 0x00ffff),
+        ("black", 0x000000),
+        ("blue", 0x0000ff),
+        ("brown", 0xa52a2a),
+        ("crimson", 0xdc143c),
+        ("cyan", 0x00ffff),
+        ("darkblue", 0x00008b),
+        ("darkgreen", 0x006400),
+        ("darkred", 0x8b0000),
+        ("fuchsia", 0xff00ff),
+        ("gold", 0xffd700),
+        ("gray", 0x808080),
+        ("green", 0x008000),
+        ("grey", 0x808080),
+        ("indigo", 0x4b0082),
+        ("lightblue", 0xadd8e6),
+        ("lightgreen", 0x90ee90),
+        ("lime", 0x00ff00),
+        ("magenta", 0xff00ff),
+        ("maroon", 0x800000),
+        ("navy", 0x000080),
+        ("olive", 0x808000),
+        ("orange", 0xffa500),
+        ("pink", 0xffc0cb),
+        ("purple", 0x800080),
+        ("red", 0xff0000),
+        ("silver", 0xc0c0c0),
+        ("teal", 0x008080),
+        ("violet", 0xee82ee),
+        ("white", 0xffffff),
+        ("yellow", 0xffff00),
+    ];
+    let named = NAMES.iter().find(|(name, _)| *name == value);
+    named.map(|(_, color)| *color)
 }
 
 /// Links that open in the browser or this app; others, such as
@@ -450,6 +571,74 @@ mod tests {
                 ]
             )]
         );
+    }
+
+    #[test]
+    fn text_has_the_colors_its_sender_chose() {
+        let rich = rich(
+            "<font color=\"#FF8000\">one</font> <font data-mx-color=\"red\" color=\"blue\">two</font> \
+             <span data-mx-color=\"#0f8\" data-mx-bg-color=\"#000000\">three</span> \
+             <span color=\"red\">four</span> <font color=\"url(x)\">five</font>",
+        )
+        .unwrap();
+        assert_eq!(
+            summary(&rich),
+            vec![(
+                BlockKind::Paragraph,
+                "one two three four five".to_owned(),
+                vec![
+                    ("one".to_owned(), Style::Color(0xff8000)),
+                    ("two".to_owned(), Style::Color(0xff0000)),
+                    ("three".to_owned(), Style::Background(0x000000)),
+                    ("three".to_owned(), Style::Color(0x00ff88)),
+                ]
+            )]
+        );
+        for wrong in ["#12", "#12345", "#+12345", "#ééé", "rgb(1,2,3)", ""] {
+            assert_eq!(color(wrong), None, "{wrong}");
+        }
+        let secret = super::rich("<span data-mx-spoiler data-mx-color=\"red\">win</span>");
+        assert!(secret.unwrap().has_spoilers());
+    }
+
+    #[test]
+    fn details_fold_away_under_their_summary() {
+        let rich = rich(
+            "<p>Build failed</p><details><summary>The <b>log</b><p>of it</p></summary>\
+             <p>one</p><pre><code>two</code></pre>\
+             <details open><p>three</p></details></details><p>Bye</p>",
+        )
+        .unwrap();
+        let blocks: Vec<_> = rich
+            .blocks
+            .iter()
+            .map(|b| (b.kind, b.depth, b.text.as_str()))
+            .collect();
+        let (folded, open) = (
+            BlockKind::Summary { open: false },
+            BlockKind::Summary { open: true },
+        );
+        assert_eq!(
+            blocks,
+            [
+                (BlockKind::Paragraph, 0, "Build failed"),
+                (folded, 0, "The log of it"),
+                (BlockKind::Paragraph, 1, "one"),
+                (BlockKind::Code, 1, "two"),
+                (open, 1, "Details"),
+                (BlockKind::Paragraph, 2, "three"),
+                (BlockKind::Paragraph, 0, "Bye"),
+            ]
+        );
+        assert_eq!(rich.blocks[1].spans.len(), 1);
+        let shown = |turned: &[usize]| -> Vec<usize> {
+            let shown = rich.unfolded(|ix| turned.contains(&ix));
+            shown.map(|(ix, ..)| ix).collect()
+        };
+        assert_eq!(shown(&[]), [0, 1, 6]);
+        assert_eq!(shown(&[1]), [0, 1, 2, 3, 4, 5, 6]);
+        assert_eq!(shown(&[1, 4]), [0, 1, 2, 3, 4, 6]);
+        assert_eq!(shown(&[4]), [0, 1, 6]);
     }
 
     #[test]

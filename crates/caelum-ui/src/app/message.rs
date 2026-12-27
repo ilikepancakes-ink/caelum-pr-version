@@ -56,6 +56,17 @@ impl CaelumApp {
         cx.notify();
     }
 
+    /// Folds a part of a message, or unfolds it.
+    fn fold(&mut self, id: &str, summary: usize, cx: &mut Context<Self>) {
+        let folded = self.open.folded.entry(id.to_owned()).or_default();
+        let folded = Rc::make_mut(folded);
+        if !folded.remove(&summary) {
+            folded.insert(summary);
+        }
+        self.changed_height(id);
+        cx.notify();
+    }
+
     fn changed_height(&mut self, id: &str) {
         if let Some(ix) = self.messages.shown.iter().position(|m| m.id == id) {
             self.messages.list.remeasure_items(ix..ix + 1);
@@ -419,6 +430,7 @@ impl CaelumApp {
             },
             link: palette.brand,
             code: palette.muted,
+            background: palette.background,
         };
         // The loaded pictures of custom emoji; their names stand for those
         // that wait for the user.
@@ -447,6 +459,14 @@ impl CaelumApp {
                 let _ = app.update(cx, |this, cx| this.reveal(&id, cx));
             }) as crate::rich::RevealHandler
         });
+        let fold: crate::rich::FoldHandler = {
+            let id = message.id.clone();
+            let app = cx.entity().downgrade();
+            Rc::new(move |summary, _, cx| {
+                let _ = app.update(cx, |this, cx| this.fold(&id, summary, cx));
+            })
+        };
+        let folded = self.open.folded.get(&message.id).cloned();
         // Focus lets Copy reach the selection even when the composer has
         // its own (see `selectable`).
         div()
@@ -474,6 +494,8 @@ impl CaelumApp {
                     crate::rich::Clicks {
                         link: on_link,
                         reveal,
+                        fold,
+                        folded: folded.unwrap_or_default(),
                     },
                     &pictures,
                     order + 2,

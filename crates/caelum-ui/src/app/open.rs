@@ -3,9 +3,10 @@
 
 //! What the app remembers about the conversation being shown.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use caelum_core::{JoinRule, Member, ReplyPreview};
 use gpui::{Bounds, Entity, Pixels, Subscription, Task};
@@ -108,6 +109,9 @@ pub(super) struct OpenConversation {
     pub show_from: Option<i64>,
     /// The messages whose hidden text the user asked to see.
     pub revealed: HashSet<String>,
+    /// The summaries clicked an odd number of times, by message: what is
+    /// under them shows, or no longer does if it did from the start.
+    pub folded: HashMap<String, Rc<HashSet<usize>>>,
     /// The undecryptable message whose explanation shows.
     pub decryption_help: Option<String>,
     /// Searches again once older messages have loaded.

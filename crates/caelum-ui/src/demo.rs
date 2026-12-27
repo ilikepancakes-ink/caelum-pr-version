@@ -212,13 +212,35 @@ fn rust_timeline() -> Vec<Message> {
             ],
         }
     });
+    let mut build = message("r9", "@lee:example.org", "Lee", "", 57, false);
+    build.body = "Nightly: 212 passed, 1 failed\nWhat failed\n…".into();
+    build.formatted = Some({
+        use caelum_core::markup::{Block, BlockKind, Rich, Span, Style};
+        let mut line = Block::new(BlockKind::Paragraph, "Nightly: 212 passed, 1 failed");
+        line.spans = [(9..19, 0x1a7f37), (21..29, 0xd1242f)]
+            .map(|(range, color)| Span {
+                range,
+                style: Style::Color(color),
+            })
+            .into();
+        let mut blocks = vec![line];
+        for (open, about) in [(true, "What failed"), (false, "The whole log")] {
+            blocks.push(Block::new(BlockKind::Summary { open }, about));
+            let mut inside = Block::new(BlockKind::Code, "layout::wraps_long_words");
+            inside.depth = 1;
+            blocks.push(inside);
+        }
+        Rich { blocks }
+    });
     let mut place = message("r6", "@lee:example.org", "Lee", "", 57, false);
     place.location = caelum_core::Location::new(52.5163, 13.3777).map(|mut place| {
         place.description = Some("The meetup, by the east gate".into());
         place.accuracy = Some(20.);
         place
     });
-    vec![link, poll, sticker, reply, tip, photos, hidden, place]
+    vec![
+        link, poll, sticker, reply, tip, photos, hidden, build, place,
+    ]
 }
 
 /// The conversation in the list's row `ix`, from its top.

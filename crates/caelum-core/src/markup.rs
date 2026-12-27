@@ -25,6 +25,9 @@ pub struct Block {
     pub text: String,
     /// Styled ranges of `text`, by byte offset. They may nest and overlap.
     pub spans: Vec<Span>,
+    /// How many foldable parts it is inside of (see [`BlockKind::Summary`]).
+    #[serde(default)]
+    pub depth: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -33,6 +36,12 @@ pub enum BlockKind {
     Quote,
     Code,
     Heading,
+    /// What the part after it is about, which shows once the reader unfolds
+    /// it, or from the start if it is `open`. That part is the blocks up to
+    /// the next one that is no deeper than this.
+    Summary {
+        open: bool,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -54,6 +63,10 @@ pub enum Style {
     Emoticon(String),
     /// Hidden until the reader asks to see it.
     Spoiler,
+    /// In a color its sender chose, as `0xRRGGBB`.
+    Color(u32),
+    /// On such a color.
+    Background(u32),
 }
 
 /// What stands for hidden text where it cannot be revealed: room lists,
@@ -69,6 +82,7 @@ impl Block {
             kind,
             text: text.into(),
             spans: Vec::new(),
+            depth: 0,
         }
     }
 
@@ -177,6 +191,7 @@ impl Block {
             kind: self.kind,
             text,
             spans,
+            depth: self.depth,
         }
     }
 }
@@ -417,6 +432,31 @@ impl Rich {
                 .map(Block::with_hidden_spoilers)
                 .collect(),
         }
+    }
+
+    /// The blocks to show, with their places among all, where the summaries
+    /// at the places in `turned` are folded if they start out open, and the
+    /// other way round. Each summary comes with whether it is open.
+    pub fn unfolded(
+        &self,
+        turned: impl Fn(usize) -> bool,
+    ) -> impl Iterator<Item = (usize, &Block, bool)> {
+        // The depth of the folded summary whose part is being passed.
+        let mut folded = None;
+        self.blocks
+            .iter()
+            .enumerate()
+            .filter_map(move |(ix, block)| {
+                if folded.is_some_and(|depth| block.depth > depth) {
+                    return None;
+                }
+                let open = match block.kind {
+                    BlockKind::Summary { open } => open != turned(ix),
+                    _ => true,
+                };
+                folded = (!open).then_some(block.depth);
+                Some((ix, block, open))
+            })
     }
 
     /// Whether this is one paragraph with nothing styled in it.

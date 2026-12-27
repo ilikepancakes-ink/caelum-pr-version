@@ -500,6 +500,31 @@ fn luminance(color: Hsla) -> f32 {
     0.2126 * linear(rgb.r) + 0.7152 * linear(rgb.g) + 0.0722 * linear(rgb.b)
 }
 
+/// `ink`, as much lighter or darker as it takes to read text of it on `fill`.
+pub fn legible(ink: Hsla, fill: Hsla) -> Hsla {
+    /// The least contrast, as WCAG 2 asks for (level AA).
+    const LEAST: f32 = 4.5;
+    let fill = luminance(fill);
+    let reads = |ink: Hsla| {
+        let ink = luminance(ink);
+        (ink.max(fill) + 0.05) / (ink.min(fill) + 0.05) >= LEAST
+    };
+    if reads(ink) {
+        return ink;
+    }
+    // Black or white, the one further from `fill`, can always be read on it.
+    let (mut far, mut near) = (if fill > 0.179 { 0. } else { 1. }, ink.l);
+    for _ in 0..6 {
+        let l = (far + near) / 2.;
+        if reads(Hsla { l, ..ink }) {
+            far = l;
+        } else {
+            near = l;
+        }
+    }
+    Hsla { l: far, ..ink }
+}
+
 pub fn contrasting_ink(fill: Hsla) -> Hsla {
     // The crossover of the black and white contrast ratios.
     if luminance(fill) > 0.179 {
@@ -666,6 +691,24 @@ mod tests {
             assert_eq!(fonts.font_weight_and_style(id)?, (weight, style));
         }
         Ok(())
+    }
+
+    #[test]
+    fn a_senders_color_can_be_read_wherever_it_lands() {
+        let shades = [0x000000, 0xffffff, 0xff0000, 0x00ff00, 0x0000ff, 0xffff00];
+        let shades = shades.map(|color| Hsla::from(gpui::rgb(color)));
+        for (ink, fill) in shades
+            .iter()
+            .flat_map(|a| shades.iter().map(move |b| (*a, *b)))
+        {
+            let read = legible(ink, fill);
+            let (a, b) = (luminance(read), luminance(fill));
+            let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+            assert!(ratio >= 4.5, "{ink:?} on {fill:?}: {ratio}");
+            assert_eq!((read.h, read.s), (ink.h, ink.s));
+        }
+        // What reads already stays as it is.
+        assert_eq!(legible(shades[2], shades[0]), shades[2]);
     }
 
     #[test]

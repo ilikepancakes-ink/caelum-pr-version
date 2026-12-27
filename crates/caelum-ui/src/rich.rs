@@ -2,11 +2,12 @@
 // Additional permission under AGPLv3 section 7: see LICENSE-EXCEPTION.md.
 
 //! Message text with its formatting: paragraphs, quotes and code blocks,
-//! bold, italic, struck-through and code ranges, links that open when
-//! clicked, and custom emoji among the words.
+//! bold, italic, struck-through, colored and code ranges, links that open
+//! when clicked, custom emoji among the words, and parts that unfold.
 
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::cmp::Reverse;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -15,13 +16,14 @@ use caelum_core::markup::{Block, BlockKind, Rich, Style};
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, CursorStyle, Element, ElementId, FontStyle,
     FontWeight, GlobalElementId, HighlightStyle, Hitbox, HitboxBehavior, Hsla, InspectorElementId,
-    IntoElement as _, LayoutId, MouseButton, MouseDownEvent, MouseUpEvent, ParentElement as _,
-    Pixels, Point, SharedString, StrikethroughStyle, Styled as _, StyledText, UnderlineStyle,
-    Window, div, point, size,
+    InteractiveElement as _, IntoElement as _, LayoutId, MouseButton, MouseDownEvent, MouseUpEvent,
+    ParentElement as _, Pixels, Point, SharedString, StatefulInteractiveElement as _,
+    StrikethroughStyle, Styled as _, StyledText, UnderlineStyle, Window, div, point, size,
 };
 
+use crate::icons::{Icon, icon};
 use crate::images::Picture;
-use crate::theme::{EMOTICON_FAMILY, Type as _};
+use crate::theme::{EMOTICON_FAMILY, Type as _, legible};
 
 /// Opens a link's address.
 pub type LinkHandler = Rc<dyn Fn(&str, &mut Window, &mut App)>;
@@ -29,12 +31,19 @@ pub type LinkHandler = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 /// Shows a message's hidden text.
 pub type RevealHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
+/// Folds the part under the summary at a place among the blocks, or unfolds
+/// it.
+pub type FoldHandler = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+
 /// What clicking in a message's text calls.
 #[derive(Clone)]
 pub struct Clicks {
     pub link: LinkHandler,
     /// Where there is one, spoilers stay hidden until it is called.
     pub reveal: Option<RevealHandler>,
+    pub fold: FoldHandler,
+    /// The places it was called for, an odd number of times.
+    pub folded: Rc<HashSet<usize>>,
 }
 
 /// What clicking part of a text does.
@@ -56,7 +65,14 @@ pub struct RichColors {
     pub link: Hsla,
     /// Behind code.
     pub code: Hsla,
+    /// Behind it all.
+    pub background: Hsla,
 }
+
+/// How far a part that unfolds is from its summary's edge, and how many
+/// times over for parts inside of parts, so that there stays room for text.
+const INDENT: f32 = 18.;
+const INDENTS: usize = 5;
 
 /// Selecting text across a message works on desktops; Android has its own
 /// way of copying a message.
@@ -82,41 +98,89 @@ pub fn render(
         .flatten();
     clicks.reveal = clicks.reveal.filter(|_| hidden.is_some());
     let rich = hidden.as_ref().unwrap_or(rich);
+    div().flex().flex_col().gap_1().min_w_0().children(
+        rich.unfolded(|ix| clicks.folded.contains(&ix))
+            .map(|(ix, block, open)| {
+                let text = LinkText::new(
+                    ("block", ix),
+                    block,
+                    colors,
+                    italic,
+                    clicks.clone(),
+                    pictures,
+                )
+                .in_order(order + ix as u64);
+                let cell = div().min_w_0().cursor_text().child(text);
+                let cell = match block.kind {
+                    BlockKind::Paragraph => cell,
+                    BlockKind::Summary { .. } => {
+                        return summary(ix, block, open, cell, colors, &clicks);
+                    }
+                    BlockKind::Heading => cell.t_name().font_weight(FontWeight::BOLD),
+                    BlockKind::Quote => cell
+                        .pl_2()
+                        .border_l_2()
+                        .border_color(colors.text.opacity(0.45))
+                        .opacity(0.9),
+                    BlockKind::Code => cell
+                        .px_2()
+                        .py_1()
+                        .rounded(px(6.))
+                        .bg(colors.code)
+                        .font_family(mono.clone())
+                        // layout: the code font is wider than the text's
+                        .text_size(px(13.))
+                        .line_height(px(19.)),
+                };
+                cell.ml(indent(block)).into_any_element()
+            }),
+    )
+}
+
+fn indent(block: &Block) -> Pixels {
+    px(block.depth.min(INDENTS) as f32 * INDENT)
+}
+
+/// The line that unfolds what is under it, with `text` as its words.
+fn summary(
+    ix: usize,
+    block: &Block,
+    open: bool,
+    text: gpui::Div,
+    colors: RichColors,
+    clicks: &Clicks,
+) -> AnyElement {
+    let fold = clicks.fold.clone();
+    let sign = if open {
+        Icon::ChevronDown
+    } else {
+        Icon::ChevronRight
+    };
     div()
+        .id(("fold", ix))
+        .debug_selector(|| format!("fold-{ix}"))
+        .ml(indent(block))
         .flex()
-        .flex_col()
-        .gap_1()
-        .min_w_0()
-        .children(rich.blocks.iter().enumerate().map(|(ix, block)| {
-            let text = LinkText::new(
-                ("block", ix),
-                block,
-                colors,
-                italic,
-                clicks.clone(),
-                pictures,
-            )
-            .in_order(order + ix as u64);
-            let cell = div().min_w_0().cursor_text().child(text);
-            match block.kind {
-                BlockKind::Paragraph => cell,
-                BlockKind::Heading => cell.t_name().font_weight(FontWeight::BOLD),
-                BlockKind::Quote => cell
-                    .pl_2()
-                    .border_l_2()
-                    .border_color(colors.text.opacity(0.45))
-                    .opacity(0.9),
-                BlockKind::Code => cell
-                    .px_2()
-                    .py_1()
-                    .rounded(px(6.))
-                    .bg(colors.code)
-                    .font_family(mono.clone())
-                    // layout: the code font is wider than the text's
-                    .text_size(px(13.))
-                    .line_height(px(19.)),
+        .items_start()
+        .cursor_pointer()
+        .on_click(move |_, window, cx| {
+            // The bubble around the text must not also open its actions.
+            cx.stop_propagation();
+            if !gpui_base::TextSelection::has_selection(window, cx) {
+                fold(ix, window, cx);
             }
-        }))
+        })
+        .child(
+            div()
+                .flex_none()
+                .w(px(INDENT))
+                .h(px(20.))
+                .flex()
+                .items_center()
+                .child(icon(sign, 14., colors.text)),
+        )
+        .child(text.cursor_pointer().font_weight(FontWeight::MEDIUM))
+        .into_any_element()
 }
 
 /// The custom emoji of `block` to show as pictures: those whose picture has
@@ -248,49 +312,79 @@ fn highlights(
         .collect();
     edges.sort_unstable();
     edges.dedup();
+    // Outer spans before those inside them, whose colors count more. A block
+    // has them the other way round.
+    let mut spans: Vec<_> = block.spans.iter().rev().collect();
+    spans.sort_by_key(|s| (s.range.start, Reverse(s.range.end)));
+    let mut spans = spans.into_iter().peekable();
+    // Those over the piece.
+    let mut over = Vec::new();
     let mut out = Vec::new();
     for pair in edges.windows(2) {
         let (start, end) = (pair[0], pair[1]);
-        let mut style = HighlightStyle::default();
-        let mut any = false;
-        for span in block
-            .spans
-            .iter()
-            .filter(|s| s.range.start <= start && end <= s.range.end)
-        {
-            any = true;
-            match &span.style {
-                Style::Bold => style.font_weight = Some(FontWeight::BOLD),
-                Style::Italic => style.font_style = Some(FontStyle::Italic),
-                Style::Strike => {
-                    style.strikethrough = Some(StrikethroughStyle {
-                        thickness: px(1.),
-                        color: Some(colors.text),
-                    })
-                }
-                Style::Code => style.background_color = Some(colors.code),
-                Style::Spoiler if hidden => {
-                    style.color = Some(gpui::transparent_black());
-                    style.background_color = Some(colors.text.opacity(0.7));
-                }
-                Style::Spoiler => style.background_color = Some(colors.code),
-                // See `LinkText`.
-                Style::Emoticon(_) => {}
-                Style::Link(_) => {
-                    style.color = Some(colors.link);
-                    style.underline = Some(UnderlineStyle {
-                        thickness: px(1.),
-                        color: Some(colors.link),
-                        wavy: false,
-                    });
-                }
-            }
+        while let Some(span) = spans.next_if(|s| s.range.start <= start) {
+            over.push(span);
         }
-        if any {
-            out.push((start..end, style));
+        over.retain(|s| end <= s.range.end);
+        if !over.is_empty() {
+            let styles = over.iter().map(|s| &s.style);
+            out.push((start..end, highlight(styles, colors, hidden)));
         }
     }
     out
+}
+
+/// How text looks with all of `styles`, outer ones first.
+fn highlight<'a>(
+    styles: impl Iterator<Item = &'a Style>,
+    colors: RichColors,
+    hidden: bool,
+) -> HighlightStyle {
+    let mut style = HighlightStyle::default();
+    let (mut strike, mut link, mut secret) = (false, false, false);
+    // What the sender chose. It must not make text that cannot be read.
+    let (mut color, mut on) = (None, None);
+    for one in styles {
+        match one {
+            Style::Bold => style.font_weight = Some(FontWeight::BOLD),
+            Style::Italic => style.font_style = Some(FontStyle::Italic),
+            Style::Strike => strike = true,
+            Style::Code => (style.background_color, on) = (Some(colors.code), None),
+            Style::Spoiler if hidden => secret = true,
+            Style::Spoiler => (style.background_color, on) = (Some(colors.code), None),
+            // See `LinkText`.
+            Style::Emoticon(_) => {}
+            // It looks like a link whatever its sender would rather have.
+            Style::Link(_) => link = true,
+            Style::Color(value) => color = Some(Hsla::from(gpui::rgb(*value))),
+            Style::Background(value) => {
+                on = Some(Hsla::from(gpui::rgb(*value)));
+                style.background_color = on;
+            }
+        }
+    }
+    if secret {
+        style.color = Some(gpui::transparent_black());
+        style.background_color = Some(colors.text.opacity(0.7));
+    } else if let Some(on) = on {
+        let ink = if link { Some(colors.link) } else { color };
+        style.color = Some(legible(ink.unwrap_or(colors.text), on));
+    } else if link {
+        style.color = Some(colors.link);
+    } else {
+        style.color = color.map(|color| legible(color, colors.background));
+    }
+    let line = style.color.unwrap_or(colors.text);
+    style.strikethrough = strike.then_some(StrikethroughStyle {
+        thickness: px(1.),
+        color: Some(line),
+    });
+    style.underline = link.then_some(UnderlineStyle {
+        thickness: px(1.),
+        color: Some(line),
+        wavy: false,
+    });
+    style
 }
 
 /// What a block keeps between frames.
@@ -562,8 +656,8 @@ mod tests {
 
     use caelum_core::markup::Span;
     use gpui::{
-        AppContext as _, Context, InteractiveElement as _, IntoElement, Modifiers, Render,
-        StatefulInteractiveElement as _, TestAppContext, VisualTestContext, point,
+        AppContext as _, Context, IntoElement, Modifiers, Render, TestAppContext,
+        VisualTestContext, point,
     };
 
     fn colors() -> RichColors {
@@ -571,6 +665,7 @@ mod tests {
             text: gpui::black(),
             link: gpui::blue(),
             code: gpui::black(),
+            background: gpui::white(),
         }
     }
 
@@ -581,6 +676,7 @@ mod tests {
         clicked: Rc<Cell<bool>>,
         opened: Rc<RefCell<Option<String>>>,
         revealed: Rc<Cell<bool>>,
+        folded: Rc<RefCell<HashSet<usize>>>,
     }
 
     impl Render for Bubble {
@@ -588,6 +684,7 @@ mod tests {
             let clicked = self.clicked.clone();
             let opened = self.opened.clone();
             let revealed = self.revealed.clone();
+            let folds = self.folded.clone();
             let hide = (!revealed.get())
                 .then(|| Rc::new(move |_: &mut Window, _: &mut App| revealed.set(true)) as _);
             div()
@@ -602,6 +699,14 @@ mod tests {
                     Clicks {
                         link: Rc::new(move |url, _, _| *opened.borrow_mut() = Some(url.to_owned())),
                         reveal: hide,
+                        fold: Rc::new(move |ix, window, _| {
+                            let mut folds = folds.borrow_mut();
+                            if !folds.remove(&ix) {
+                                folds.insert(ix);
+                            }
+                            window.refresh();
+                        }),
+                        folded: Rc::new(self.folded.borrow().clone()),
                     },
                     &self.pictures,
                     0,
@@ -628,6 +733,7 @@ mod tests {
                 clicked: clicked.clone(),
                 opened: opened.clone(),
                 revealed: revealed.clone(),
+                folded: Rc::default(),
             };
             gpui_base::Root::new(cx.new(|_| bubble), window, cx)
         });
@@ -708,6 +814,40 @@ mod tests {
         assert_eq!(opened.borrow().as_deref(), Some(secret));
     }
 
+    #[gpui::test]
+    fn a_part_unfolds_when_its_summary_is_clicked(cx: &mut TestAppContext) {
+        let mut rich = Rich::plain("before");
+        let mut line = Block::new(BlockKind::Summary { open: false }, "The log");
+        rich.blocks.push(line.clone());
+        let mut inside = Block::new(BlockKind::Paragraph, "inside");
+        inside.depth = 1;
+        rich.blocks.push(inside);
+        line.text = "Nothing".into();
+        rich.blocks.push(line);
+        let Opened {
+            mut cx, clicked, ..
+        } = open(rich, Pictures::default(), cx);
+        let mut copied = |click: bool| {
+            if click {
+                let at = cx.debug_bounds("fold-1").unwrap().center();
+                cx.simulate_click(at, Modifiers::default());
+                cx.update(|window, cx| {
+                    window.refresh();
+                    let _ = window.draw(cx);
+                });
+            }
+            let text = drag(&mut cx, (1., 4.), (399., 300.));
+            // Ends the selection.
+            cx.simulate_click(point(px(390.), px(250.)), Modifiers::default());
+            text
+        };
+        assert_eq!(copied(false), "before\nThe log\nNothing");
+        clicked.set(false);
+        assert_eq!(copied(true), "before\nThe log\ninside\nNothing");
+        assert_eq!(copied(true), "before\nThe log\nNothing");
+        assert!(!clicked.get());
+    }
+
     const WAVE: &str = "mxc://example.org/wave";
 
     fn picture() -> Picture {
@@ -769,6 +909,8 @@ mod tests {
                         Clicks {
                             link: Rc::new(|_, _, _| {}),
                             reveal: None,
+                            fold: Rc::new(|_, _, _| {}),
+                            folded: Rc::default(),
                         },
                         &self.1,
                         order + 2,
@@ -828,6 +970,35 @@ mod tests {
         // Code shows its text as it is.
         block.kind = BlockKind::Code;
         assert!(emoticons(&block, &pictures).is_empty());
+    }
+
+    #[test]
+    fn the_innermost_color_counts_and_can_always_be_read() {
+        let span = |range, style| Span { range, style };
+        let mut block = Block::new(BlockKind::Paragraph, "ab cd ef gh ij");
+        block.spans = vec![
+            // Inner spans come first, as the HTML reader has them.
+            span(0..2, Style::Color(0x800000)),
+            span(0..5, Style::Color(0x000080)),
+            // White on the white background.
+            span(6..8, Style::Color(0xffffff)),
+            span(9..11, Style::Background(0x000000)),
+            span(12..14, Style::Color(0x800000)),
+            span(12..14, Style::Link("https://example.org".into())),
+        ];
+        let found = highlights(&block, colors(), false);
+        let color = |ix: usize| found[ix].1.color.unwrap();
+        let ranges: Vec<_> = found.iter().map(|(range, _)| range.clone()).collect();
+        assert_eq!(ranges, [0..2, 2..5, 6..8, 9..11, 12..14]);
+        assert_eq!(color(0), Hsla::from(gpui::rgb(0x800000)));
+        assert_eq!(color(1), Hsla::from(gpui::rgb(0x000080)));
+        assert!(color(2).l < 0.6);
+        assert!(color(3).l > 0.4);
+        assert_eq!(color(4), colors().link);
+        // Hidden text does not show, whatever color it has.
+        block.spans.push(span(0..14, Style::Spoiler));
+        let hidden = highlights(&block, colors(), true);
+        assert!(hidden.iter().all(|(_, s)| s.color.unwrap().a == 0.));
     }
 
     #[test]
