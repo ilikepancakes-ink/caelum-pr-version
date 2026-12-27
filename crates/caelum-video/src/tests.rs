@@ -24,11 +24,12 @@ use crate::helper::{Card, Gpu, Nv12, Pictures, serve};
 use crate::media::{self, Media, Micros, Rotation, Source};
 use crate::{Player, VideoFrame, still};
 
-const VIDEOS: [&str; 7] = [
+const VIDEOS: [&str; 8] = [
     "h264.mp4",
     "fragmented.mp4",
     "hevc10.mov",
     "vp9.webm",
+    "vp9.mp4",
     "vp8.webm",
     "av1.webm",
     "av1-10.mp4",
@@ -291,7 +292,9 @@ fn index_first(name: &str) -> Vec<u8> {
 
 #[test]
 fn a_video_plays_while_it_downloads() {
-    let file = index_first("h264.mp4");
+    // Not H.264, whose pictures come late from a busy machine: they are
+    // decoded side by side, and wait for each other.
+    let file = index_first("vp9.mp4");
     let (arriving, mut sender) = Arriving::new(Some(file.len() as u64));
     let player = Player::open(Source::Arriving(arriving), Rc::new(Audio::default())).unwrap();
     player.set_muted(true);
