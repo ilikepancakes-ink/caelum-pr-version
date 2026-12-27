@@ -1383,6 +1383,13 @@ impl Message {
         }
     }
 
+    /// The formatted texts there are: the message's, and its files' own.
+    pub fn formatted_texts(&self) -> impl Iterator<Item = &crate::markup::Rich> {
+        let files = self.attachment.iter().chain(&self.more_files);
+        let captions = files.filter_map(|file| file.caption.as_ref());
+        self.formatted.iter().chain(captions)
+    }
+
     /// The reactions that are pictures, whose keys load them (Matrix).
     pub fn custom_reactions(&self) -> impl Iterator<Item = &Reaction> {
         self.reactions.iter().filter(|r| r.is_picture())
@@ -1508,6 +1515,9 @@ pub struct Attachment {
     /// Its sender hides it until the user asks for it, for this reason if it
     /// is not empty (Matrix).
     pub spoiler: Option<String>,
+    /// Its own text, as one of several files of a message (Matrix). That of a
+    /// file on its own is the message's.
+    pub caption: Option<crate::markup::Rich>,
 }
 
 impl Attachment {

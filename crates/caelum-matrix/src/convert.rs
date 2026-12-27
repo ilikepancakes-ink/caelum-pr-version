@@ -942,8 +942,17 @@ fn further_files(content: &TimelineItemContent) -> Vec<Attachment> {
         return Vec::new();
     }
     let files = crate::gallery::files(message.msgtype());
-    let further = files.iter().skip(1);
-    further.filter_map(|file| message_type(file).2).collect()
+    files.iter().skip(1).filter_map(gallery_file).collect()
+}
+
+/// One of the files of a gallery, with its own caption.
+fn gallery_file(file: &MessageType) -> Option<Attachment> {
+    let (_, caption, attachment) = message_type(file);
+    Some(Attachment {
+        caption: (!caption.trim().is_empty())
+            .then(|| rich(file).unwrap_or_else(|| Rich::plain(&caption))),
+        ..attachment?
+    })
 }
 
 /// The kind and text of a message, and its attachment. A media message's
@@ -1059,10 +1068,7 @@ pub fn message_type(msgtype: &MessageType) -> (MessageKind, String, Option<Attac
         ),
         // Its caption, and the first of the files; see [`crate::gallery::files`] for the rest.
         MessageType::Gallery(gallery) => match crate::gallery::files(msgtype).first() {
-            Some(first) => {
-                let (kind, _, attachment) = message_type(first);
-                (kind, gallery.body.clone(), attachment)
-            }
+            Some(first) => (MessageKind::Text, gallery.body.clone(), gallery_file(first)),
             None => (
                 MessageKind::Unsupported,
                 "Unsupported message".to_owned(),

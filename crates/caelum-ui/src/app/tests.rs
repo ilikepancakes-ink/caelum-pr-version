@@ -1031,6 +1031,46 @@ fn the_files_of_one_message_show_and_step_as_pictures(cx: &mut TestAppContext) {
     draw(&mut cx);
 }
 
+/// A file with a text of its own shows that: over a picture next to others,
+/// or below. What it hides stays hidden.
+#[gpui::test]
+fn the_files_of_one_message_have_captions(cx: &mut TestAppContext) {
+    use caelum_core::markup::Rich;
+    let (mut cx, app, chat, _rx, _dir, id) = chat_fixture(cx);
+    let mut message = photo();
+    let mut picture = message.attachment.clone().unwrap();
+    picture.caption = Some(Rich::plain("a red one"));
+    let notes = Attachment {
+        name: "notes.txt".into(),
+        caption: Some(Rich::spoiler("who wins", "she does")),
+        ..Default::default()
+    };
+    message.more_files = vec![picture, notes];
+    let show = |cx: &mut gpui::VisualTestContext, message: &Message| {
+        chat.update(cx, |chat, cx| {
+            let event = TimelineEvent::TimelineReset {
+                conversation: ConversationId("!a:example.org".into()),
+                messages: vec![message.clone()],
+            };
+            chat.apply_test_event(id.clone(), BackendEvent::Timeline(event), cx);
+        });
+        draw(cx);
+    };
+    show(&mut cx, &message);
+    assert!(cx.debug_bounds("tile-caption").is_some());
+    let file = message.further_files().nth(1).unwrap();
+    app.update(&mut cx, |app, cx| {
+        assert!(app.open.revealed.is_empty());
+        app.reveal(&file.id, cx);
+    });
+    draw(&mut cx);
+
+    // One that is hidden says so in its place.
+    message.more_files[0].spoiler = Some(String::new());
+    show(&mut cx, &message);
+    assert!(cx.debug_bounds("tile-caption").is_none());
+}
+
 #[gpui::test]
 fn a_file_its_sender_hides_waits_to_be_asked_for(cx: &mut TestAppContext) {
     let (mut cx, app, chat, rx, _dir, id) = chat_fixture(cx);

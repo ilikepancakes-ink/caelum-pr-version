@@ -135,26 +135,39 @@ mod tests {
             "itemtypes": [
                 {
                     "itemtype": "m.image",
-                    "body": "rose.png",
+                    "body": "a red one",
+                    "filename": "rose.png",
                     "url": "mxc://example.org/rose",
                     "info": { "w": 30, "h": 20 },
                 },
                 { "itemtype": "org.example.model", "body": "bee.obj" },
-                { "itemtype": "m.file", "body": "plan.pdf", "url": "mxc://example.org/plan" },
+                {
+                    "itemtype": "m.file",
+                    "body": "for next year",
+                    "filename": "plan.pdf",
+                    "format": "org.matrix.custom.html",
+                    "formatted_body": "for <b>next</b> year",
+                    "url": "mxc://example.org/plan",
+                },
+                { "itemtype": "m.file", "body": "soil.pdf", "url": "mxc://example.org/soil" },
             ],
         }))
         .unwrap();
         let (_, body, first) = crate::convert::message_type(&gallery);
         assert_eq!(body, "the garden");
-        assert_eq!(first.unwrap().dimensions, Some((30, 20)));
+        let first = first.unwrap();
+        assert_eq!(first.dimensions, Some((30, 20)));
+        // Its files have captions of their own.
+        assert_eq!(first.name, "rose.png");
+        assert_eq!(first.caption.unwrap().masked_text(), "a red one");
         assert!(crate::convert::rich(&gallery).is_some());
-        assert_eq!(files(&gallery).len(), 2);
+        assert_eq!(files(&gallery).len(), 3);
         let plan = file(&gallery, 1).unwrap();
         let (_, body, plan) = crate::convert::message_type(&plan);
         let plan = plan.unwrap();
-        assert_eq!((&*body, &*plan.name), ("", "plan.pdf"));
+        assert_eq!((&*body, &*plan.name), ("for next year", "plan.pdf"));
         assert_eq!(plan.kind, AttachmentKind::File);
-        assert!(file(&gallery, 2).is_none());
+        assert!(file(&gallery, 3).is_none());
         // Any other message is the only one it has.
         let text = MessageType::text_plain("hello");
         assert_eq!(files(&text).len(), 1);

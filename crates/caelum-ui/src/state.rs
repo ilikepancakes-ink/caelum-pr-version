@@ -332,7 +332,7 @@ impl Account {
             sender.chain(readers.filter(move |_| people))
         }));
         self.request_images(messages.iter().flat_map(|m| {
-            let text = m.formatted.iter().flat_map(|rich| rich.emoticon_keys());
+            let text = m.formatted_texts().flat_map(|rich| rich.emoticon_keys());
             text.filter(move |_| pictures || m.own).chain(
                 m.custom_reactions()
                     .filter(move |r| pictures || r.own)
@@ -2329,8 +2329,10 @@ impl ChatState {
     /// or as their names until the user asks for them. So does the picture
     /// of the page it links to, or an offer to show that.
     pub fn shows_pictures_of(&self, message: &Message) -> bool {
+        // One of its files goes with the message.
+        let (id, _) = caelum_core::file_of(&message.id);
         message.own
-            || self.asked_pictures.contains(&message.id)
+            || self.asked_pictures.contains(id)
             || self
                 .open_hides_pictures()
                 .is_none_or(|(_, _, hides)| !hides)
@@ -2343,7 +2345,7 @@ impl ChatState {
             .open_hides_pictures()
             .is_some_and(|(_, _, hides)| hides)
             && !self.asked_pictures.contains(&message.id);
-        let mut text = message.formatted.iter().flat_map(|r| r.emoticon_keys());
+        let mut text = message.formatted_texts().flat_map(|r| r.emoticon_keys());
         hides
             && (!message.own && text.next().is_some()
                 || message.custom_reactions().any(|reaction| !reaction.own))
@@ -2360,7 +2362,7 @@ impl ChatState {
         else {
             return;
         };
-        let text = message.formatted.iter().flat_map(|r| r.emoticon_keys());
+        let text = message.formatted_texts().flat_map(|r| r.emoticon_keys());
         let reactions = message.custom_reactions().map(|reaction| &reaction.key);
         account.request_images(text.chain(reactions));
     }

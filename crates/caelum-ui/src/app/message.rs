@@ -45,6 +45,10 @@ pub(super) const IMAGE_MAX: (f32, f32) = (260., 320.);
 const TILE: f32 = 128.;
 const TILE_GAP: f32 = 4.;
 
+/// How many texts a file's caption can have in the order of a selection: a
+/// message has room for 128 of these (see [`message_order`]).
+const CAPTION_TEXTS: u64 = 1 << 9;
+
 /// How high a reaction under a message is.
 const REACTION: f32 = 24.;
 
@@ -67,7 +71,9 @@ impl CaelumApp {
         cx.notify();
     }
 
+    /// Measures a message again, by its id or that of one of its files.
     fn changed_height(&mut self, id: &str) {
+        let (id, _) = caelum_core::file_of(id);
         if let Some(ix) = self.messages.shown.iter().position(|m| m.id == id) {
             self.messages.list.remeasure_items(ix..ix + 1);
         }
@@ -76,8 +82,7 @@ impl CaelumApp {
     /// Shows a file its sender hides, until the conversation closes.
     fn uncover(&mut self, message: &Message, cx: &mut Context<Self>) {
         self.chat.update(cx, |chat, _| chat.uncover(message));
-        let (id, _) = caelum_core::file_of(&message.id);
-        self.changed_height(id);
+        self.changed_height(&message.id);
         cx.notify();
     }
 
@@ -344,7 +349,7 @@ impl CaelumApp {
             _ => None,
         };
         let link = self.render_link_preview(message, palette, cx);
-        let attachments = self.render_attachments(message, fg, palette, cx);
+        let (attachments, order) = self.render_attachments(message, order, fg, palette, cx);
         let rich = self.message_rich(message, cx);
         // An emote shows its sender's name before its text.
         let has_text = !message.body.is_empty() || message.kind == MessageKind::Emote;
@@ -368,7 +373,9 @@ impl CaelumApp {
             .min_w_0()
             .debug_selector(|| format!("msg-content-{}", message.id))
             .text_color(fg)
-            .when(first, |d| d.child(sender_line(message, order, palette)))
+            .when(first, |d| {
+                d.child(sender_line(message, message_order(ix), palette))
+            })
             .children(attachments)
             .children(poll)
             .children(place)
@@ -955,20 +962,24 @@ impl CaelumApp {
             .into_any_element()
     }
 
-    /// The files of a message, pictures that follow each other side by side.
+    /// The files of a message with their own captions, pictures that follow
+    /// each other side by side; and where the text after them is among those a
+    /// selection takes in (see [`message_order`]), given where they start.
     fn render_attachments(
         &self,
         message: &Message,
+        order: u64,
         fg: Hsla,
         palette: &Palette,
         cx: &mut Context<Self>,
-    ) -> Vec<gpui::Div> {
+    ) -> (Vec<gpui::Div>, u64) {
         // They keep their own width rather than the row's.
         let row = || div().flex().w_full().max_w(px(480.));
         if message.more_files.is_empty() {
             let file = message.attachment.as_ref();
             let file = file.map(|a| self.render_attachment(message, a, None, fg, palette, cx));
-            return file.into_iter().map(|file| row().child(file)).collect();
+            let rows = file.into_iter().map(|file| row().child(file)).collect();
+            return (rows, order);
         }
         let further: Vec<Message> = message.further_files().collect();
         let files: Vec<(&Message, &Attachment)> = std::iter::once(message)
@@ -987,23 +998,40 @@ impl CaelumApp {
             .chunk_by(|a, b| pictured(a) && pictured(b))
             .map(|run| (run.len() > 1, run))
             .collect();
-        runs.into_iter()
-            .map(|(tiled, run)| {
-                let tile = tiled.then_some((TILE, TILE));
-                let shown = run
-                    .iter()
-                    .map(|(file, a)| self.render_attachment(file, a, tile, fg, palette, cx));
-                let shown: Vec<AnyElement> = shown.collect();
+        let mut rows = Vec::new();
+        let mut order = order;
+        for (tiled, run) in runs {
+            if tiled {
+                let shown = run.iter().map(|(file, a)| {
+                    let picture =
+                        self.render_attachment(file, a, Some((TILE, TILE)), fg, palette, cx);
+                    let caption = a
+                        .caption
+                        .as_ref()
+                        .filter(|_| !self.chat.read(cx).covers(file));
+                    div()
+                        .relative()
+                        .child(picture)
+                        .children(caption.map(|caption| tile_caption(caption, a.kind)))
+                });
+                let shown: Vec<gpui::Div> = shown.collect();
                 // Two in a row, or three where there is room.
                 let columns = if matches!(run.len(), 2 | 4) { 2. } else { 3. };
-                row().children(shown).when(tiled, |d| {
-                    d.my_1()
-                        .flex_wrap()
-                        .gap(px(TILE_GAP))
-                        .max_w(px(columns * (TILE + TILE_GAP)))
-                })
-            })
-            .collect()
+                let grid = row().my_1().flex_wrap().gap(px(TILE_GAP));
+                rows.push(grid.max_w(px(columns * (TILE + TILE_GAP))).children(shown));
+                continue;
+            }
+            for (file, a) in run {
+                rows.push(row().child(self.render_attachment(file, a, None, fg, palette, cx)));
+                let Some(caption) = &a.caption else {
+                    continue;
+                };
+                let text = self.render_message_text(file, caption, order, palette, cx);
+                rows.push(div().w_full().min_w_0().pb_1().child(text));
+                order += CAPTION_TEXTS;
+            }
+        }
+        (rows, order)
     }
 
     /// An attachment inside a bubble: the image itself, or a file line. Of
@@ -1399,6 +1427,28 @@ fn picture_frame(w: f32, h: f32, palette: &Palette) -> gpui::Div {
 fn blurred(attachment: &Attachment, w: f32, h: f32) -> Option<gpui::Img> {
     let picture = crate::images::blurred(attachment.blurhash.as_deref()?, w, h)?;
     Some(picture.absolute().top_0().left_0().rounded(px(8.)))
+}
+
+/// The start of a picture's caption along its lower edge, where it is one of
+/// several side by side; the viewer shows all of it. A video says there how
+/// long it lasts, so its caption is at the top.
+fn tile_caption(caption: &caelum_core::markup::Rich, kind: AttachmentKind) -> gpui::Div {
+    div()
+        .absolute()
+        .left_0()
+        .right_0()
+        .map(|d| match kind {
+            AttachmentKind::Video => d.top_0().rounded_t(px(8.)),
+            _ => d.bottom_0().rounded_b(px(8.)),
+        })
+        .px(px(6.))
+        .py(px(2.))
+        .bg(gpui::black().opacity(0.6))
+        .t_meta()
+        .text_color(gpui::white())
+        .line_clamp(2)
+        .debug_selector(|| "tile-caption".to_owned())
+        .child(caption.masked_text())
 }
 
 /// Words that stay readable over a picture.

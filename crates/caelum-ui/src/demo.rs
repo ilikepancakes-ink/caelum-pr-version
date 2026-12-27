@@ -165,7 +165,13 @@ fn rust_timeline() -> Vec<Message> {
         false,
     );
     photos.attachment = Some(photo("hall.jpg"));
-    photos.more_files = vec![photo("talk.jpg"), photo("dinner.jpg")];
+    let talk = Attachment {
+        caption: Some(caelum_core::markup::Rich::plain(
+            "Kofi on how text is shaped",
+        )),
+        ..photo("talk.jpg")
+    };
+    photos.more_files = vec![talk, photo("dinner.jpg")];
     let mut hidden = message("r8", "@kofi:example.org", "Kofi", "", 57, false);
     hidden.attachment = Some(Attachment {
         spoiler: Some("how the film ends".into()),
