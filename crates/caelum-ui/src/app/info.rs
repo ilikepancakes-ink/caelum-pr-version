@@ -495,6 +495,18 @@ impl CaelumApp {
                         .text_color(muted),
                 )
             })
+            .when_some(conversation.status.clone(), |d, status| {
+                d.child(
+                    selectable("info-status", status)
+                        .t_small()
+                        .text_center()
+                        .text_color(palette.foreground),
+                )
+            })
+            .children(
+                super::clock::time_in(conversation.time_zone.as_deref())
+                    .map(|time| div().t_meta().text_center().text_color(muted).child(time)),
+            )
             .when_some(info.details, |d, details| {
                 let (topic, formatted) = (&details.topic, &details.formatted_topic);
                 d.children(render_topic(topic, formatted, palette, cx).map(|d| d.pt_1().t_small()))

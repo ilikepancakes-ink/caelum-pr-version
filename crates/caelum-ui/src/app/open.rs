@@ -62,6 +62,8 @@ pub(super) struct OpenConversation {
     /// The side panel was asked for, beside the conversation or instead of
     /// it on a phone; and which of its tabs shows then.
     pub show_details: bool,
+    /// Draws the time of the person it is with again, while that shows.
+    pub clock: Option<gpui::Task<()>>,
     pub tab: SideTab,
     /// The room's settings are open, and at which page.
     pub show_settings: bool,

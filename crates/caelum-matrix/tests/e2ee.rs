@@ -8054,6 +8054,129 @@ async fn account_settings_sessions_presence_and_ignoring() {
     bob_anemo.stop().await;
 }
 
+/// Waits until the user's own status is `wanted`.
+async fn expect_own_status(anemo: &Anemo, wanted: Option<&str>) {
+    anemo
+        .expect("the own status", |e| match e {
+            BackendEvent::Account(AccountEvent::OwnPresence(own)) => {
+                (own.status.as_deref() == wanted).then_some(())
+            }
+            _ => None,
+        })
+        .await;
+}
+
+/// A status and a time zone in the profile show to others, without anyone
+/// being online, until their owner changes them, on any device.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs CAELUM_TEST_HOMESERVER"]
+async fn status_and_time_zone_stay_in_the_profile() {
+    use caelum_core::{OwnPresence, Presence};
+    use matrix_sdk::ruma::profile::{ProfileFieldName, ProfileFieldValue, Status, TimeZone};
+    let hs = homeserver();
+    let alice = unique("alice");
+    let bob = unique("bob");
+    for user in [&alice, &bob] {
+        register(&hs, user).await;
+    }
+    let bob_id = format!("@{bob}:{}", hs_name(&hs).await);
+    let bob_anemo = Anemo::sign_in(&hs, &bob);
+    // Its place in the profile is offered once known.
+    bob_anemo
+        .expect("no time zone yet", |e| match e {
+            BackendEvent::Account(AccountEvent::TimeZone(zone)) => {
+                assert_eq!(*zone, None);
+                Some(())
+            }
+            _ => None,
+        })
+        .await;
+    bob_anemo
+        .handle
+        .send(AccountCommand::SetPresence(OwnPresence {
+            presence: Presence::Offline,
+            status: Some("🌴On holiday".into()),
+        }));
+    expect_own_status(&bob_anemo, Some("🌴 On holiday")).await;
+    bob_anemo.handle.send(AccountCommand::ShareTimeZone(true));
+    let zone = bob_anemo
+        .expect("the time zone", |e| match e {
+            BackendEvent::Account(AccountEvent::TimeZone(zone)) => zone.clone(),
+            _ => None,
+        })
+        .await;
+
+    // Kept as other apps read it.
+    let bob_other = OtherDevice::sign_in(&hs, &bob).await.client;
+    let bob_user = bob_other.user_id().unwrap().to_owned();
+    let profile = bob_other.account().fetch_user_profile().await.unwrap().data;
+    let status = profile.get_static::<Status>().unwrap().unwrap();
+    assert_eq!(
+        (status.emoji.as_str(), status.text.as_str()),
+        ("🌴", "On holiday")
+    );
+    assert_eq!(
+        profile.get_static::<TimeZone>().unwrap(),
+        Some(zone.clone())
+    );
+
+    // Alice sees them in their chat, as long as Bob leaves them.
+    let anemo = Anemo::sign_in(&hs, &alice);
+    anemo.handle.send(AccountCommand::AddContact(bob_id));
+    let chat = anemo.ready("the direct chat").await;
+    let shows = |status: Option<&'static str>, zone: Option<String>| {
+        move |c: &caelum_core::Conversation| c.status.as_deref() == status && c.time_zone == zone
+    };
+    let holiday = shows(Some("🌴 On holiday"), Some(zone.clone()));
+    expect_listed(&anemo, "Bob's status", &chat, Some(&holiday)).await;
+    let invited = |c: &caelum_core::Conversation| c.invite.is_some();
+    expect_listed(&bob_anemo, "the invitation", &chat, Some(&invited)).await;
+    bob_anemo.handle.send(ConversationCommand::AnswerInvite {
+        conversation: chat.clone(),
+        accept: true,
+    });
+    bob_anemo.ready("the chat with Alice").await;
+
+    // Changed in another app, on both sides at once.
+    let account = bob_other.account();
+    account
+        .set_status("🏃".into(), "At the dentist".into())
+        .await
+        .unwrap();
+    expect_own_status(&bob_anemo, Some("🏃 At the dentist")).await;
+    let dentist = shows(Some("🏃 At the dentist"), Some(zone));
+    expect_listed(&anemo, "Bob's new status", &chat, Some(&dentist)).await;
+    // Someone in Anemo picks an availability: the status stays.
+    bob_anemo
+        .handle
+        .send(AccountCommand::SetPresence(OwnPresence {
+            presence: Presence::Away,
+            status: Some("🏃 At the dentist".into()),
+        }));
+    expect_own_status(&bob_anemo, Some("🏃 At the dentist")).await;
+
+    // A time zone that is none is passed on, for the UI to ignore.
+    let nowhere = ProfileFieldValue::TimeZone("Mars/Olympus".into());
+    let _ = account.set_profile_field(nowhere).await;
+    account
+        .delete_profile_field(ProfileFieldName::TimeZone)
+        .await
+        .unwrap();
+    bob_anemo
+        .handle
+        .send(AccountCommand::SetPresence(OwnPresence {
+            presence: Presence::Online,
+            status: None,
+        }));
+    expect_own_status(&bob_anemo, None).await;
+    let nothing = shows(None, None);
+    expect_listed(&anemo, "nothing more", &chat, Some(&nothing)).await;
+    let profile = account.fetch_user_profile_of(&bob_user).await.unwrap().data;
+    assert_eq!(profile.get_static::<Status>().unwrap(), None);
+    anemo.stop().await;
+    bob_anemo.stop().await;
+}
+
 /// Waits until the emoji picked lately are `wanted`.
 async fn expect_recent_emoji(anemo: &Anemo, wanted: &[&str]) {
     anemo

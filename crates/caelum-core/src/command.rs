@@ -750,6 +750,9 @@ pub enum AccountCommand {
     SetOwnAvatar(Option<std::path::PathBuf>),
     /// Set the user's availability and status message.
     SetPresence(OwnPresence),
+    /// Show this device's time zone in the user's profile, or none (Matrix);
+    /// answered by `TimeZone`.
+    ShareTimeZone(bool),
     /// The user picked an emoji, which their other devices offer among the
     /// recent ones too (where
     /// [`Capabilities::shares_recent_emoji`](crate::Capabilities::shares_recent_emoji));

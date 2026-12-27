@@ -36,6 +36,7 @@ mod missed;
 mod notify;
 mod packs;
 mod past;
+mod people;
 mod permissions;
 mod poll;
 mod preview;
@@ -884,11 +885,13 @@ struct Session {
     default_room_version: std::sync::Mutex<Option<Option<String>>>,
     /// The room directory the user browses.
     directory: Option<manage::Directory>,
-    /// Availability of people, as fetched.
-    presence_found: (
-        mpsc::UnboundedSender<Vec<PresenceFound>>,
-        mpsc::UnboundedReceiver<Vec<PresenceFound>>,
+    /// What people say about themselves, as fetched.
+    found_people: (
+        mpsc::UnboundedSender<people::FoundPeople>,
+        mpsc::UnboundedReceiver<people::FoundPeople>,
     ),
+    /// The same of the user.
+    own: people::Own,
     /// Rooms of which the account keeps something else now: their tags, or
     /// whether pictures show there.
     kept_changed: mpsc::UnboundedReceiver<OwnedRoomId>,
@@ -918,9 +921,6 @@ struct Session {
 /// See [`Session::prepared_previews`].
 type PreparedPreviews = HashMap<(ConversationId, String), held::Preparing>;
 
-/// A person's availability, or `None` where the server does not share it.
-pub(crate) type PresenceFound = (OwnedUserId, Option<(caelum_core::Presence, Option<String>)>);
-
 /// How often a locked account asks whether it still is.
 const LOCKED_CHECK: Duration = Duration::from_secs(60);
 
@@ -933,9 +933,9 @@ fn found_standing(standing: &mut Standing, found: Standing, events: &EventSink) 
     }
 }
 
-/// How often the availability of direct chat peers is fetched again, while
-/// the app is in front.
-const PRESENCE_POLL: Duration = Duration::from_secs(180);
+/// How often direct chat peers are asked again what they say about
+/// themselves, while the app is in front.
+const PEOPLE_POLL: Duration = Duration::from_secs(180);
 
 impl Session {
     async fn new(client: Client, ctx: BackendContext) -> Result<Self> {
@@ -1136,7 +1136,8 @@ impl Session {
             holds: Default::default(),
             default_room_version: Default::default(),
             directory: None,
-            presence_found: mpsc::unbounded_channel(),
+            found_people: mpsc::unbounded_channel(),
+            own: Default::default(),
             kept_changed,
             kept_handlers,
             uploads,
@@ -1151,17 +1152,6 @@ impl Session {
             open_rooms: Default::default(),
             searching_further: None,
         })
-    }
-
-    /// Fetches the availability of `users` again.
-    fn poll_presence(&self, users: &HashSet<OwnedUserId>) {
-        if !users.is_empty() {
-            account::poll_presence(
-                self.client.clone(),
-                users.iter().cloned().collect(),
-                self.presence_found.0.clone(),
-            );
-        }
     }
 
     /// Starts loading the last months of every room to search them.
@@ -1226,7 +1216,10 @@ impl Session {
         events.send(AccountEvent::VerifiedOnly(self.settings.verified_only));
         account::follow_ignored(&self.client, events.clone());
         recent_emoji::follow(&self.client, events.clone());
-        self.send_own_presence();
+        if let Some(own) = self.client.user_id().map(ToOwned::to_owned) {
+            let found = self.found_people.0.clone();
+            people::ask(self.client.clone(), vec![own], false, found);
+        }
 
         let mut updates = self.client.subscribe_to_all_room_updates();
         let mut unread = threads::Unread::restore(&self.client).await;
@@ -1289,15 +1282,15 @@ impl Session {
         // The user's own groups of each room and the like, read for rooms not
         // seen yet and when they change.
         let mut kept: HashMap<OwnedRoomId, convert::Kept> = HashMap::new();
-        // The availability of direct chat peers, fetched now and then.
-        let mut presence: HashMap<OwnedUserId, (caelum_core::Presence, Option<String>)> =
-            HashMap::new();
-        let mut presence_poll = caelum_core::rt::time::interval(PRESENCE_POLL);
-        let mut asked_presence: HashSet<OwnedUserId> = HashSet::new();
+        // What direct chat peers say about themselves, asked now and then.
+        let mut people: HashMap<OwnedUserId, people::Person> = HashMap::new();
+        let mut people_poll = caelum_core::rt::time::interval(PEOPLE_POLL);
+        let mut asked_people: HashSet<OwnedUserId> = HashSet::new();
+        let mut profile_updates = self.client.subscribe_to_global_profile_updates();
         // In the background nobody looks at it: a poll waits until the app
         // is in front again.
         let mut in_background = false;
-        let mut presence_due = false;
+        let mut poll_due = false;
         let mut send_errors = self.client.send_queue().subscribe_errors();
         let mut send_again = SendAgain::default();
         // What the server lets the account do, as far as it told.
@@ -1360,7 +1353,7 @@ impl Session {
                 }
                 Some(change) = unread.changes.next(), if !unread.changes.is_empty() => {
                     if unread.apply(&self.client, change).await {
-                        events.send(RoomEvent::ConversationsReset(conversations(&rooms, &invites, &peers, &levels, &unread, &previews, &kept, &presence, &self.allowed.borrow())));
+                        events.send(RoomEvent::ConversationsReset(conversations(&rooms, &invites, &peers, &levels, &unread, &previews, &kept, &people, &self.allowed.borrow())));
                     }
                 }
                 diffs = room_stream.next() => {
@@ -1404,17 +1397,17 @@ impl Session {
                             kept.insert(room.room_id().to_owned(), convert::kept(room).await);
                         }
                     }
-                    // New direct chat peers have their availability asked at
-                    // once; the others at the next poll.
+                    // New direct chat peers are asked at once; the others at
+                    // the next poll.
                     let new_peers: Vec<OwnedUserId> = rooms
                         .iter()
                         .filter_map(|room| convert::direct_peer(room))
-                        .filter(|user| asked_presence.insert(user.clone()))
+                        .filter(|user| asked_people.insert(user.clone()))
                         .collect();
                     if !new_peers.is_empty() {
-                        account::poll_presence(self.client.clone(), new_peers, self.presence_found.0.clone());
+                        people::ask(self.client.clone(), new_peers, false, self.found_people.0.clone());
                     }
-                    if !events.send(RoomEvent::ConversationsReset(conversations(&rooms, &invites, &peers, &levels, &unread, &previews, &kept, &presence, &self.allowed.borrow()))) {
+                    if !events.send(RoomEvent::ConversationsReset(conversations(&rooms, &invites, &peers, &levels, &unread, &previews, &kept, &people, &self.allowed.borrow()))) {
                         break;
                     }
                     // A name, topic or power level of an open room may have
@@ -1427,7 +1420,7 @@ impl Session {
                     }
                 }
                 Ok(()) = self.allowed.changed() => {
-                    events.send(RoomEvent::ConversationsReset(conversations(&rooms, &invites, &peers, &levels, &unread, &previews, &kept, &presence, &self.allowed.borrow())));
+                    events.send(RoomEvent::ConversationsReset(conversations(&rooms, &invites, &peers, &levels, &unread, &previews, &kept, &people, &self.allowed.borrow())));
                 }
                 changed = rule_changes.recv(), if rules_open => {
                     if let Err(tokio::sync::broadcast::error::RecvError::Closed) = changed {
@@ -1437,7 +1430,7 @@ impl Session {
                     let listed: Vec<OwnedRoomId> = rooms.iter().map(|r| r.room_id().to_owned()).collect();
                     levels = notify::levels(&self.notify_settings, &listed).await;
                     self.send_notify_defaults().await;
-                    events.send(RoomEvent::ConversationsReset(conversations(&rooms, &invites, &peers, &levels, &unread, &previews, &kept, &presence, &self.allowed.borrow())));
+                    events.send(RoomEvent::ConversationsReset(conversations(&rooms, &invites, &peers, &levels, &unread, &previews, &kept, &people, &self.allowed.borrow())));
                 }
                 Some(updates) = identity_updates.next() => {
                     let mut listed = false;
@@ -1448,7 +1441,7 @@ impl Session {
                         }
                     }
                     if listed {
-                        events.send(RoomEvent::ConversationsReset(conversations(&rooms, &invites, &peers, &levels, &unread, &previews, &kept, &presence, &self.allowed.borrow())));
+                        events.send(RoomEvent::ConversationsReset(conversations(&rooms, &invites, &peers, &levels, &unread, &previews, &kept, &people, &self.allowed.borrow())));
                     }
                 }
                 state = loading.next(), if !loaded => {
@@ -1513,26 +1506,37 @@ impl Session {
                 Some(room_id) = self.kept_changed.recv() => {
                     if let Some(room) = self.client.get_room(&room_id) {
                         kept.insert(room_id, convert::kept(&room).await);
-                        events.send(RoomEvent::ConversationsReset(conversations(&rooms, &invites, &peers, &levels, &unread, &previews, &kept, &presence, &self.allowed.borrow())));
+                        events.send(RoomEvent::ConversationsReset(conversations(&rooms, &invites, &peers, &levels, &unread, &previews, &kept, &people, &self.allowed.borrow())));
                     }
                 }
-                Some(results) = self.presence_found.1.recv() => {
+                Ok(updated) = profile_updates.recv() => {
+                    let own = self.client.user_id();
+                    let wanted = updated
+                        .into_iter()
+                        .filter(|user| asked_people.contains(user) || own == Some(user));
+                    let found = people::synced(&self.client, wanted).await;
+                    if !found.is_empty() {
+                        let _ = self.found_people.0.send(found);
+                    }
+                }
+                Some(found) = self.found_people.1.recv() => {
                     let mut changed = false;
-                    for (user, found) in results {
-                        changed |= match found {
-                            Some(found) => presence.insert(user, found.clone()) != Some(found),
-                            None => presence.remove(&user).is_some(),
-                        };
+                    for (user, found) in found {
+                        if self.client.user_id() == Some(&user) {
+                            Box::pin(self.learn_own(found)).await;
+                        } else {
+                            changed |= people.entry(user).or_default().learn(found);
+                        }
                     }
                     if changed {
-                        events.send(RoomEvent::ConversationsReset(conversations(&rooms, &invites, &peers, &levels, &unread, &previews, &kept, &presence, &self.allowed.borrow())));
+                        events.send(RoomEvent::ConversationsReset(conversations(&rooms, &invites, &peers, &levels, &unread, &previews, &kept, &people, &self.allowed.borrow())));
                     }
                 }
-                _ = presence_poll.tick() => {
+                _ = people_poll.tick() => {
                     if in_background {
-                        presence_due = true;
+                        poll_due = true;
                     } else {
-                        self.poll_presence(&asked_presence);
+                        self.ask_again(&asked_people);
                     }
                 }
                 Some(diffs) = filter_updates.next() => {
@@ -1569,8 +1573,8 @@ impl Session {
                         BackendCommand::Shutdown => break,
                         BackendCommand::SetInForeground(foreground) => {
                             in_background = !foreground;
-                            if foreground && std::mem::take(&mut presence_due) {
-                                self.poll_presence(&asked_presence);
+                            if foreground && std::mem::take(&mut poll_due) {
+                                self.ask_again(&asked_people);
                             }
                         }
                         other => {
@@ -1949,17 +1953,18 @@ impl Session {
         let room = self.room(&id)?;
         self.learn_published(&room).await;
         self.send_details(&room).await;
-        // A direct chat shows how available the other person is now.
+        // A direct chat shows what the other person says of themselves now.
         if let Some(user) = room
             .direct_targets()
             .into_iter()
             .find_map(|target| target.into_user_id())
             .filter(|_| room.direct_targets_length() == 1)
         {
-            account::poll_presence(
+            people::ask(
                 self.client.clone(),
                 vec![user],
-                self.presence_found.0.clone(),
+                false,
+                self.found_people.0.clone(),
             );
         }
         Ok(())
@@ -2392,7 +2397,7 @@ fn conversations(
     unread: &threads::Unread,
     previews: &convert::Previews,
     kept: &HashMap<OwnedRoomId, convert::Kept>,
-    presence: &HashMap<OwnedUserId, (caelum_core::Presence, Option<String>)>,
+    people: &HashMap<OwnedUserId, people::Person>,
     allowed: &strangers::Allowed,
 ) -> Vec<Conversation> {
     rooms
@@ -2425,9 +2430,10 @@ fn conversations(
             }
             conversation.hides_pictures =
                 allowed.hides_pictures(strangers::is_private(room), conversation.pictures);
-            if let Some((available, status)) = direct.and_then(|user| presence.get(&user)) {
-                conversation.presence = Some(*available);
-                conversation.status = status.clone();
+            if let Some(person) = direct.and_then(|user| people.get(&user)) {
+                conversation.presence = person.availability.as_ref().map(|a| a.presence);
+                conversation.status = person.status().cloned();
+                conversation.time_zone = person.profile.time_zone.clone();
             }
             conversation
         })

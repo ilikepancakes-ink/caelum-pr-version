@@ -58,6 +58,8 @@ enum Security {
     SpaceRooms,
     /// Not a prompt: a room's details beside it.
     RoomInfo,
+    /// Not a prompt: the details of a direct chat.
+    PersonInfo,
     /// Not a prompt: the kinds of call to a person.
     CallMenu,
     /// Not a prompt: the open room's menu.
@@ -371,6 +373,15 @@ const SHOTS: &[Shot] = &[
         demo: true,
         open: true,
         security: Security::RoomInfo,
+    },
+    Shot {
+        name: "person-info",
+        width: 1100.,
+        height: 700.,
+        dark: true,
+        demo: true,
+        open: true,
+        security: Security::PersonInfo,
     },
     Shot {
         name: "phone-room-menu",
@@ -1226,6 +1237,7 @@ fn security_events(security: Security) -> Vec<BackendEvent> {
         // The member list shows beside the room on wide windows.
         Security::None
         | Security::RoomInfo
+        | Security::PersonInfo
         | Security::RoomSettings
         | Security::RoomSettingsPage(_)
         | Security::Members
@@ -1498,7 +1510,12 @@ fn main() -> anyhow::Result<()> {
                     chat.demo_event(Protocol::Matrix, results, cx)
                 });
             }
-            if shot.security == Security::RoomInfo {
+            if shot.security == Security::PersonInfo {
+                view.update(cx, |view, cx| {
+                    view.demo_open(caelum_ui::demo::ana().id, cx);
+                });
+            }
+            if matches!(shot.security, Security::RoomInfo | Security::PersonInfo) {
                 view.update(cx, |view, cx| view.demo_details(window, cx));
                 for event in caelum_ui::demo::design_details() {
                     chat.update(cx, |chat, cx| chat.demo_event(Protocol::Matrix, event, cx));

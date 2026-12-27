@@ -348,19 +348,18 @@ fn subtitle(
         };
     }
     let state = match (conversation.presence, conversation.contact) {
-        // What the person says they are up to says more than where.
-        (Some(presence), _) => Some(match &conversation.status {
-            Some(status) => format!("{} · {status}", presence.label()),
-            None => presence.label().to_owned(),
-        }),
-        (None, Some(ContactStatus::Requested)) => Some("Contact request sent".to_owned()),
+        (Some(presence), _) => Some(presence.label()),
+        (None, Some(ContactStatus::Requested)) => Some("Contact request sent"),
         _ => None,
     };
+    let state = state.map(str::to_owned);
+    // What the person says they are up to says more than where.
+    let status = conversation.status.clone();
     // Someone without a name shows by address already: the line under it
     // does not repeat it.
     let address = address(conversation);
     let address = (address != conversation.name).then(|| address.to_owned());
-    let parts: Vec<String> = state.into_iter().chain(address).collect();
+    let parts: Vec<String> = [state, status, address].into_iter().flatten().collect();
     parts.join(" · ")
 }
 
@@ -470,5 +469,8 @@ mod tests {
         ana.status = Some("Gardening".into());
         ana.name = "ana@example.org".into();
         assert_eq!(subtitle(&ana, None, None), "Online · Gardening");
+        ana.presence = None;
+        ana.contact = None;
+        assert_eq!(subtitle(&ana, None, None), "Gardening");
     }
 }

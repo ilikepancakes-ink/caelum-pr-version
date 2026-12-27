@@ -471,6 +471,9 @@ pub enum AccountEvent {
     OwnName(Option<String>),
     /// The availability the user set, once known.
     OwnPresence(OwnPresence),
+    /// The time zone the user's profile shows, if any, where the server has
+    /// a place for it.
+    TimeZone(Option<String>),
     /// The emoji the user picked lately on any device, the last one first.
     RecentEmoji(Vec<String>),
     /// Whether read receipts are private (`m.read.private`): others do not

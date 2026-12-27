@@ -39,6 +39,7 @@ impl Session {
             | AccountCommand::RenameDevice { .. }
             | AccountCommand::SignOutDevices { .. }
             | AccountCommand::SignOutEverywhere
+            | AccountCommand::ShareTimeZone(_)
             | AccountCommand::UsedEmoji(_)
             | AccountCommand::SetPrivateReceipts(_)
             | AccountCommand::SetLoadsHistory(_)

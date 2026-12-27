@@ -202,6 +202,9 @@ pub struct Account {
     pub adding_pack: Option<String>,
     /// The availability the user set, once known (Matrix).
     pub presence: Option<OwnPresence>,
+    /// The time zone the user's profile shows, if any, where the server has a
+    /// place for one (Matrix).
+    pub time_zone: Option<Option<String>>,
     /// The emoji the user picked lately on any of their devices, the last one
     /// first (Matrix).
     pub recent_emoji: Vec<String>,
@@ -1084,6 +1087,7 @@ impl ChatState {
             delete_failed: None,
             key_file: None,
             presence: None,
+            time_zone: None,
             recent_emoji: Vec::new(),
             private_receipts: false,
             loads_history: false,
@@ -3538,6 +3542,7 @@ impl ChatState {
             delete_failed: None,
             key_file: None,
             presence: None,
+            time_zone: None,
             recent_emoji: Vec::new(),
             private_receipts: false,
             loads_history: false,

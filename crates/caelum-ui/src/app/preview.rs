@@ -200,6 +200,9 @@ impl CaelumApp {
         };
         let you = account.user_id == id;
         let muted = palette.muted_foreground;
+        let status = chat_with.and_then(|chat| chat.status.clone());
+        let time = chat_with.and_then(|chat| chat.time_zone.as_deref());
+        let about = status.into_iter().chain(super::clock::time_in(time));
         let body = div()
             .flex()
             .items_center()
@@ -233,7 +236,8 @@ impl CaelumApp {
                                 .t_small()
                                 .text_color(muted),
                         )
-                    }),
+                    })
+                    .children(about.map(|line| div().t_small().text_color(muted).child(line))),
             );
         let write = (!you).then(|| {
             button(

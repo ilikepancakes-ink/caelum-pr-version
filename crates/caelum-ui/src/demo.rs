@@ -9,9 +9,9 @@ use caelum_core::{
     AccountEvent, Attachment, AttachmentKind, BackendEvent, ContactStatus, Conversation,
     ConversationId, ConversationKind, ConversationSecurity, DeviceKey, EncryptionEvent,
     IdentityTrust, Invite, KeyTrust, LinkPreview, LinkPreviewResult, MediaEvent, Message,
-    MessageKind, MessageState, PeerIdentity, Poll, PollAnswer, Presence, Protocol, Reaction,
-    Reader, ReplyPreview, RoomEvent, SettingsField, SettingsForm, SettingsInput, Space, SpaceChild,
-    TimelineEvent, now_ms,
+    MessageKind, MessageState, OwnPresence, PeerIdentity, Poll, PollAnswer, Presence, Protocol,
+    Reaction, Reader, ReplyPreview, RoomEvent, SettingsField, SettingsForm, SettingsInput, Space,
+    SpaceChild, TimelineEvent, now_ms,
 };
 use gpui::{App, Entity};
 
@@ -574,6 +574,8 @@ pub fn ana() -> Conversation {
         25,
     );
     ana.presence = Some(Presence::Online);
+    ana.status = Some("🌱 In the greenhouse".into());
+    ana.time_zone = Some("Asia/Kolkata".into());
     ana.encrypted = true;
     ana.peer = Some(PeerIdentity {
         user_id: "@ana:example.org".into(),
@@ -893,6 +895,11 @@ pub fn populate(chat: &Entity<ChatState>, cx: &mut App) -> ConversationId {
             user_id: "@me:example.org".into(),
         },
         BackendEvent::Account(AccountEvent::OwnName(Some("Robin".into()))),
+        BackendEvent::Account(AccountEvent::OwnPresence(OwnPresence {
+            presence: Presence::Online,
+            status: Some("🌴 On holiday".into()),
+        })),
+        BackendEvent::Account(AccountEvent::TimeZone(Some("Europe/Lisbon".into()))),
         BackendEvent::Room(RoomEvent::ConversationsReset(vec![
             design,
             ana,

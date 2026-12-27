@@ -1363,12 +1363,57 @@ impl SettingsPanel {
                     .text_color(palette.muted_foreground)
                     .child(match account.protocol {
                         Protocol::Matrix => {
-                            "Not every server keeps the availability you set; where it does, the \
-                             people you chat with see it."
+                            "Anyone can see your status, which can start with an emoji. Not every \
+                             server keeps the availability you set."
                         }
                         Protocol::Xmpp => "Your contacts and the group chats you are in see it.",
                     }),
             )
+            .when_some(account.time_zone.as_ref(), |d, zone| {
+                d.child(self.render_time_zone(zone.as_deref(), palette, cx))
+            })
+    }
+
+    /// Whether the user's profile says in which time zone they are.
+    fn render_time_zone(
+        &self,
+        shown: Option<&str>,
+        palette: &Palette,
+        cx: &Context<Self>,
+    ) -> gpui::Div {
+        let seen = match shown {
+            Some(zone) => format!("Anyone can see that you are in {zone}"),
+            None => "Anyone can see your time zone, which says roughly where you are".to_owned(),
+        };
+        let choices = [
+            (false, "Hide my time zone", "Nobody sees it".to_owned()),
+            (true, "Show my time zone", seen),
+        ];
+        let list = choices.into_iter().fold(
+            crate::widgets::radio_list(),
+            |list, (share, label, meaning)| {
+                let on = shown.is_some() == share;
+                let id = gpui::ElementId::Name(format!("time-zone-{share}").into());
+                let row = crate::widgets::radio_row(id, label, meaning, on, palette);
+                list.child(row.on_click(cx.listener(move |this, _, _, cx| {
+                    if !on {
+                        this.send(AccountCommand::ShareTimeZone(share), cx);
+                    }
+                })))
+            },
+        );
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
+                div()
+                    .t_meta()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(palette.muted_foreground)
+                    .child("Time zone"),
+            )
+            .child(list)
     }
 
     fn render_privacy(

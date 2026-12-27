@@ -159,6 +159,7 @@ mod add;
 mod call;
 mod camera;
 mod changes;
+mod clock;
 mod composer;
 mod content;
 mod conversation;
@@ -593,6 +594,7 @@ impl CaelumApp {
                 (back.set_enabled)(enabled);
             }
         }
+        self.keep_time(cx);
         let palette = Palette::get(cx);
         let insets = self.hooks.safe_area();
         let width = window.viewport_size().width;

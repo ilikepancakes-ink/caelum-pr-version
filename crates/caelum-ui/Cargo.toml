@@ -17,8 +17,8 @@ async-channel.workspace = true
 log.workspace = true
 gpui.workspace = true
 gpui-base.workspace = true
-# The days of gpui-base's calendar.
-jiff = { version = "1.1", default-features = false }
+# The days of gpui-base's calendar, and what time it is in other time zones.
+jiff = { version = "1.1", default-features = false, features = ["std", "tzdb-bundle-platform", "tzdb-concatenated", "tzdb-zoneinfo"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 # The emoji picker's emojis, names and groups.
 emojis = "0.9"

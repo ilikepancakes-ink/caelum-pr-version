@@ -417,8 +417,12 @@ pub struct Conversation {
     /// The user marked it unread to come back to it, whatever its unread
     /// count says (Matrix `m.marked_unread`).
     pub marked_unread: bool,
-    /// What the contact says about their availability, with `presence`.
+    /// What the contact says they are up to, starting with the emoji they
+    /// chose for it, if any.
     pub status: Option<String>,
+    /// The time zone the contact says they are in, as the IANA names it
+    /// (Matrix `m.tz`): anything, as nobody checked it.
+    pub time_zone: Option<String>,
     /// The user asked to join this room and waits for a member to let
     /// them in (Matrix knock).
     pub knocked: bool,
@@ -902,6 +906,7 @@ impl Conversation {
             tags: Vec::new(),
             marked_unread: false,
             status: None,
+            time_zone: None,
             knocked: false,
             hides_pictures: false,
             pictures: None,

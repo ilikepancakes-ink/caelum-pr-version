@@ -1,17 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Additional permission under AGPLv3 section 7: see LICENSE-EXCEPTION.md.
 
-//! The account itself: the name it shows, its availability, its sessions,
-//! the people it ignores, and whether its read receipts are private.
+//! The account itself: the name it shows, its sessions, the people it
+//! ignores, and whether its read receipts are private.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use crate::error::SdkResult as _;
 use anyhow::{Context as _, Result, anyhow, bail};
-use caelum_core::{
-    AccountEvent, ConversationId, Device, DeviceTrust, EventSink, OwnPresence, Presence, ResetAuth,
-};
+use caelum_core::{AccountEvent, ConversationId, Device, DeviceTrust, EventSink, ResetAuth};
 use matrix_sdk::Client;
 use matrix_sdk::ruma::api::client::discovery::get_authorization_server_metadata::v1::{
     AccountManagementActionData, DeviceDeleteData,
@@ -19,8 +17,7 @@ use matrix_sdk::ruma::api::client::discovery::get_authorization_server_metadata:
 use matrix_sdk::ruma::api::client::uiaa::{
     AuthData, MatrixUserIdentifier, Password, UserIdentifier,
 };
-use matrix_sdk::ruma::presence::PresenceState;
-use matrix_sdk::ruma::{OwnedDeviceId, OwnedUserId, UserId};
+use matrix_sdk::ruma::{OwnedDeviceId, OwnedUserId};
 use matrix_sdk_crypto::CollectStrategy;
 
 use crate::Session;
@@ -35,6 +32,9 @@ pub(crate) struct Settings {
     pub loads_history: bool,
     /// Devices their owners have not verified get no keys.
     pub verified_only: bool,
+    /// The time zone this device put in the user's profile, which it changes
+    /// when it is in another.
+    pub time_zone: Option<String>,
 }
 
 impl Settings {
@@ -63,83 +63,8 @@ impl Settings {
     }
 }
 
-/// Matrix's presence states as the UI shows them. Matrix has no "busy":
-/// that is away with a status message.
-pub(crate) fn presence(state: &PresenceState) -> Presence {
-    match state {
-        PresenceState::Online => Presence::Online,
-        PresenceState::Unavailable => Presence::Away,
-        _ => Presence::Offline,
-    }
-}
-
-fn presence_state(presence: Presence) -> PresenceState {
-    match presence {
-        Presence::Online => PresenceState::Online,
-        Presence::Away | Presence::Busy => PresenceState::Unavailable,
-        Presence::Offline => PresenceState::Offline,
-    }
-}
-
 /// How many batches of rooms shared with someone are asked for at most.
 const MUTUAL_ROOM_BATCHES: usize = 20;
-
-/// A person's availability and status message, or `None` where the
-/// server does not share it.
-pub(crate) async fn fetch_presence(
-    client: &Client,
-    user: &UserId,
-) -> Option<(Presence, Option<String>)> {
-    match client.fetch_presence(user).await {
-        Ok(response) => Some((
-            presence(&response.presence),
-            response.status_msg.filter(|s| !s.trim().is_empty()),
-        )),
-        Err(e) => {
-            log::debug!("presence of {user}: {e}");
-            None
-        }
-    }
-}
-
-/// How long availability is gathered before it is handed on: each time, the
-/// whole conversation list is sent again.
-const PRESENCE_GATHER: web_time::Duration = web_time::Duration::from_secs(1);
-
-/// Fetches the availability of direct chat peers, a few at a time, and
-/// hands it to the session, together where it comes at about the same time.
-pub(crate) fn poll_presence(
-    client: Client,
-    users: Vec<OwnedUserId>,
-    found: tokio::sync::mpsc::UnboundedSender<Vec<crate::PresenceFound>>,
-) {
-    caelum_core::rt::spawn(async move {
-        use futures_util::StreamExt as _;
-        let mut fetches = futures_util::stream::iter(users)
-            .map(|user| {
-                let client = client.clone();
-                async move {
-                    let presence = fetch_presence(&client, &user).await;
-                    (user, presence)
-                }
-            })
-            .buffer_unordered(4);
-        let mut gathered = Vec::new();
-        let mut handed = web_time::Instant::now();
-        while let Some(result) = fetches.next().await {
-            gathered.push(result);
-            if handed.elapsed() >= PRESENCE_GATHER {
-                if found.send(std::mem::take(&mut gathered)).is_err() {
-                    return;
-                }
-                handed = web_time::Instant::now();
-            }
-        }
-        if !gathered.is_empty() {
-            let _ = found.send(gathered);
-        }
-    });
-}
 
 impl Session {
     pub(crate) async fn set_display_name(&self, name: &str) -> Result<()> {
@@ -159,32 +84,9 @@ impl Session {
         Ok(())
     }
 
-    pub(crate) async fn set_presence(&self, own: OwnPresence) -> Result<()> {
-        let status = own.status.clone().filter(|s| !s.trim().is_empty());
-        self.client
-            .set_presence(presence_state(own.presence), status.clone(), true)
-            .await
-            .into_anyhow()
-            .context("setting your availability")?;
-        self.ctx.events.send(AccountEvent::OwnPresence(OwnPresence {
-            presence: own.presence,
-            status,
-        }));
-        Ok(())
-    }
-
-    /// Tells the UI the availability the server has for the user.
-    pub(crate) fn send_own_presence(&self) {
-        let client = self.client.clone();
-        let events = self.ctx.events.clone();
-        caelum_core::rt::spawn(async move {
-            let Some(own) = client.user_id().map(ToOwned::to_owned) else {
-                return;
-            };
-            if let Some((presence, status)) = fetch_presence(&client, &own).await {
-                events.send(AccountEvent::OwnPresence(OwnPresence { presence, status }));
-            }
-        });
+    pub(crate) fn save_settings(&self) -> Result<()> {
+        let dir = self.ctx.storage.account_dir(&self.ctx.account)?;
+        self.settings.save(&dir)
     }
 
     /// Answers `ListMutualRooms` with the rooms the user shares with
@@ -228,16 +130,14 @@ impl Session {
 
     pub(crate) fn set_private_receipts(&mut self, private: bool) -> Result<()> {
         self.settings.private_receipts = private;
-        let dir = self.ctx.storage.account_dir(&self.ctx.account)?;
-        self.settings.save(&dir)?;
+        self.save_settings()?;
         self.ctx.events.send(AccountEvent::PrivateReceipts(private));
         Ok(())
     }
 
     pub(crate) fn set_loads_history(&mut self, on: bool) -> Result<()> {
         self.settings.loads_history = on;
-        let dir = self.ctx.storage.account_dir(&self.ctx.account)?;
-        self.settings.save(&dir)?;
+        self.save_settings()?;
         self.load_history();
         self.ctx.events.send(AccountEvent::LoadsHistory(on));
         Ok(())
@@ -252,8 +152,7 @@ impl Session {
             bail!("verify this device first");
         }
         self.settings.verified_only = on;
-        let dir = self.ctx.storage.account_dir(&self.ctx.account)?;
-        self.settings.save(&dir)?;
+        self.save_settings()?;
         self.client
             .set_room_key_recipient_strategy(self.settings.key_recipients());
         self.ctx.events.send(AccountEvent::VerifiedOnly(on));

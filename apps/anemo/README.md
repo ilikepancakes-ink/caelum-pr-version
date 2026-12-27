@@ -122,8 +122,11 @@ spec features and MSCs one by one.
   (`m.read.private`), and typing notifications.
 - Create an account from the sign-in form, and sign in through a server's
   legacy single sign-on page.
-- **Settings** for the account: your name, picture, availability and status
-  message, private read receipts, your sessions (rename them, sign one out, or
+- A status with an emoji, such as "🌴 On holiday", which stays in your profile
+  until you change it (MSC4426), and your time zone if you choose to show it
+  (MSC4175): your direct chats show what time it is for the other person.
+- **Settings** for the account: your name, picture, availability and status,
+  private read receipts, your sessions (rename them, sign one out, or
   all at once), the people you ignore, the email addresses and phone numbers
   linked to the account, changing your password, and closing the account.
 - Organize rooms: favourites, which have a section of their own, low priority
