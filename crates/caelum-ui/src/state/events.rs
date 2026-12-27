@@ -384,7 +384,7 @@ impl ChatState {
             RoomEvent::Details(details) => {
                 account
                     .details
-                    .insert(details.conversation.clone(), details);
+                    .insert(details.conversation.clone(), *details);
             }
             RoomEvent::MemberMatches {
                 conversation,

@@ -565,6 +565,7 @@ fn details_belong_to_the_open_conversation_and_changes_go_to_it(cx: &mut TestApp
         let details = ConversationDetails {
             conversation: room.clone(),
             topic: Some("Beans".into()),
+            formatted_topic: None,
             can_rename: true,
             can_set_topic: true,
             can_set_avatar: true,
@@ -578,7 +579,7 @@ fn details_belong_to_the_open_conversation_and_changes_go_to_it(cx: &mut TestApp
         };
         chat.apply(
             id.clone(),
-            BackendEvent::Room(RoomEvent::Details(details.clone())),
+            BackendEvent::Room(RoomEvent::Details(Box::new(details.clone()))),
             cx,
         );
         assert_eq!(chat.open_details(), None);

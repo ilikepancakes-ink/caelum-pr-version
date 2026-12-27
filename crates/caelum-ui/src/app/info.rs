@@ -6,9 +6,12 @@
 //! their own, who is in it. A panel beside the timeline on wide windows, a
 //! screen of its own on phones.
 
+use std::rc::Rc;
+
 use crate::layout::{Edge as _, header, word_chip_row};
 use crate::theme::space;
 use crate::zoom::px;
+use caelum_core::markup::Rich;
 use caelum_core::{
     Conversation, ConversationCommand, ConversationDetails, ConversationKind, IdentityTrust,
     NotifyLevel, Protocol, ReportTarget, RoomSettings, ShowPictures,
@@ -22,6 +25,7 @@ use gpui::{
 use super::{CaelumApp, Detail, Panel, SIDE_WIDTH, SideTab, action_chip};
 use crate::icons::{Icon, icon};
 use crate::motion::HoverFadeExt as _;
+use crate::rich::{Clicks, Pictures, RichColors};
 use crate::theme::{Palette, Type as _};
 use crate::widgets::{
     ButtonKind, avatar_or_image, button, button_inset, icon_button, radio_list, radio_row,
@@ -30,6 +34,39 @@ use crate::widgets::{
 use crate::words::words;
 
 pub(super) mod people;
+
+/// What a room or a space is about, with links that open.
+pub(super) fn render_topic(
+    topic: &Option<String>,
+    formatted: &Option<Rich>,
+    palette: &Palette,
+    cx: &Context<CaelumApp>,
+) -> Option<gpui::Stateful<gpui::Div>> {
+    let plain = || topic.as_deref().map(Rich::plain);
+    let topic = formatted.clone().or_else(plain)?;
+    let colors = RichColors {
+        text: palette.foreground,
+        link: palette.brand,
+        code: palette.muted,
+        background: palette.sidebar,
+    };
+    let clicks = Clicks {
+        link: CaelumApp::on_link(cx),
+        reveal: None,
+        fold: Rc::new(|_, _, _| {}),
+        folded: Rc::default(),
+    };
+    let mono = gpui_base::Theme::global(cx).tokens.typography.mono.clone();
+    let shown = crate::rich::render(&topic, colors, mono, false, clicks, &Pictures::new(), 0);
+    let cell = div()
+        .id("topic-text")
+        .when(cfg!(not(target_os = "android")), |d| d.focusable())
+        .min_w_0()
+        .max_w_full()
+        .text_color(palette.foreground)
+        .child(shown);
+    Some(cell)
+}
 
 /// The conversation whose details show, and how.
 #[derive(Clone, Copy)]
@@ -458,14 +495,9 @@ impl CaelumApp {
                         .text_color(muted),
                 )
             })
-            .when_some(info.details.and_then(|d| d.topic.clone()), |d, topic| {
-                d.child(
-                    selectable("info-topic", topic)
-                        .pt_1()
-                        .t_small()
-                        .text_center()
-                        .text_color(palette.foreground),
-                )
+            .when_some(info.details, |d, details| {
+                let (topic, formatted) = (&details.topic, &details.formatted_topic);
+                d.children(render_topic(topic, formatted, palette, cx).map(|d| d.pt_1().t_small()))
             })
     }
 

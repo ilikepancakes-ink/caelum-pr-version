@@ -688,6 +688,7 @@ impl Session {
             ConversationDetails {
                 conversation,
                 topic: room.subject.clone(),
+                formatted_topic: None,
                 can_rename: room.joined && room.affiliation == Affiliation::Owner,
                 can_set_topic: room.joined && room.moderator,
                 can_set_avatar: room.joined && room.affiliation == Affiliation::Owner,
@@ -708,7 +709,7 @@ impl Session {
                 ..Default::default()
             }
         };
-        self.ctx.events.send(RoomEvent::Details(details));
+        self.ctx.events.send(RoomEvent::Details(Box::new(details)));
     }
 }
 

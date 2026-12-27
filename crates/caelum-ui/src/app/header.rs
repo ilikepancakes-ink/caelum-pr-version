@@ -43,11 +43,10 @@ impl CaelumApp {
         let (title, subtitle) = if in_thread {
             ("Thread".to_owned(), conversation.name.clone())
         } else {
-            let topic = details.and_then(|d| d.topic.as_deref());
             let members = chat.open_members().map(<[_]>::len);
             (
                 conversation.name.clone(),
-                subtitle(conversation, topic, members),
+                subtitle(conversation, details, members),
             )
         };
         let changed = conversation
@@ -328,13 +327,21 @@ impl CaelumApp {
 /// What stands beside a conversation's name. A room's own ID means nothing
 /// to people: the topic, else how many are in it. A person's address does,
 /// so it stays, after whether they are there.
-fn subtitle(conversation: &Conversation, topic: Option<&str>, members: Option<usize>) -> String {
+fn subtitle(
+    conversation: &Conversation,
+    details: Option<&ConversationDetails>,
+    members: Option<usize>,
+) -> String {
     if conversation.from_server {
         return "Notices from your server".to_owned();
     }
     if conversation.kind == ConversationKind::Group {
+        let topic = details.and_then(|d| match &d.formatted_topic {
+            Some(formatted) => Some(formatted.words()),
+            None => d.topic.clone(),
+        });
         return match (topic, members) {
-            (Some(topic), _) => topic.to_owned(),
+            (Some(topic), _) => topic,
             (None, Some(1)) => "1 member".to_owned(),
             (None, Some(n)) => format!("{n} members"),
             (None, None) => String::new(),
@@ -430,7 +437,13 @@ mod tests {
     #[test]
     fn a_room_shows_its_topic_or_how_many_are_in_it() {
         let room = conversation(ConversationKind::Group, "!abc:example.org", "Garden");
-        assert_eq!(subtitle(&room, Some("Plants"), Some(4)), "Plants");
+        let mut details = ConversationDetails {
+            topic: Some("*Plants*".into()),
+            ..Default::default()
+        };
+        assert_eq!(subtitle(&room, Some(&details), Some(4)), "*Plants*");
+        details.formatted_topic = Some(caelum_core::markup::Rich::plain("Plants"));
+        assert_eq!(subtitle(&room, Some(&details), Some(4)), "Plants");
         assert_eq!(subtitle(&room, None, Some(4)), "4 members");
         assert_eq!(subtitle(&room, None, Some(1)), "1 member");
         assert_eq!(subtitle(&room, None, None), "");
@@ -439,7 +452,7 @@ mod tests {
             ..room
         };
         assert_eq!(
-            subtitle(&notices, Some("Plants"), Some(2)),
+            subtitle(&notices, Some(&details), Some(2)),
             "Notices from your server"
         );
     }

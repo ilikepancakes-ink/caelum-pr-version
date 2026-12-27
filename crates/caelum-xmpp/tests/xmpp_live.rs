@@ -348,7 +348,7 @@ impl Vireo {
                         self.details
                             .lock()
                             .unwrap()
-                            .insert(d.conversation.0.clone(), d.clone());
+                            .insert(d.conversation.0.clone(), (**d).clone());
                     }
                     BackendEvent::Room(RoomEvent::ConversationUpserted(c)) => {
                         self.conversations
@@ -446,7 +446,7 @@ impl Vireo {
             BackendEvent::Room(RoomEvent::Details(d))
                 if d.conversation.0 == conversation && want(d) =>
             {
-                Some(d.clone())
+                Some((**d).clone())
             }
             _ => None,
         })

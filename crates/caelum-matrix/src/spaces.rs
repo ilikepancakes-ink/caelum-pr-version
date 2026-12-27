@@ -31,14 +31,18 @@ use tokio::sync::mpsc;
 use crate::Session;
 use crate::error::SdkResult as _;
 use crate::space_order::{self, Entry};
+use crate::topic;
 
 /// The spaces to filter the room list by, and what the user may do in them.
 pub async fn spaces(client: &Client, filters: impl Iterator<Item = &SpaceFilter>) -> Vec<Space> {
     let mut spaces = Vec::new();
     for filter in filters {
-        let levels = match client.get_room(&filter.space_room.room_id) {
-            Some(room) => Some(room.power_levels_or_default().await),
-            None => None,
+        let (levels, formatted_topic) = match client.get_room(&filter.space_room.room_id) {
+            Some(room) => (
+                Some(room.power_levels_or_default().await),
+                topic::formatted(&room).await,
+            ),
+            None => (None, None),
         };
         let may = |can: &dyn Fn(&RoomPowerLevels, &UserId) -> bool| {
             levels
@@ -68,6 +72,7 @@ pub async fn spaces(client: &Client, filters: impl Iterator<Item = &SpaceFilter>
                 .topic
                 .clone()
                 .filter(|t| !t.trim().is_empty()),
+            formatted_topic,
             can_set_topic: may(&|levels, own| {
                 levels.user_can_send_state(own, StateEventType::RoomTopic)
             }),

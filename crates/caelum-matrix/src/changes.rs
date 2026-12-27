@@ -16,6 +16,7 @@ use matrix_sdk_ui::timeline::{
 };
 
 use crate::convert::{Own, sender_name};
+use crate::topic;
 
 /// The longest topic told in full, in characters.
 const LONGEST_TOPIC: usize = 200;
@@ -215,10 +216,12 @@ fn room(state: &State) -> Option<(ChangeKind, String)> {
             "" => "removed the room’s name".to_owned(),
             name => format!("named the room “{name}”"),
         },
-        State::RoomTopic(Change::Original { content, .. }) => match content.topic.trim() {
-            "" => "removed the topic".to_owned(),
-            topic => format!("changed the topic to “{}”", shortened(topic)),
-        },
+        State::RoomTopic(Change::Original { content, .. }) => {
+            match topic::words(content).as_str() {
+                "" => "removed the topic".to_owned(),
+                topic => format!("changed the topic to “{}”", shortened(topic)),
+            }
+        }
         State::RoomAvatar(Change::Original { content, .. }) => match content.url {
             Some(_) => "changed the room’s picture".to_owned(),
             None => "removed the room’s picture".to_owned(),

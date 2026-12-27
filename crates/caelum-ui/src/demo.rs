@@ -389,20 +389,34 @@ pub fn read_only() -> BackendEvent {
 }
 
 fn details(voice: caelum_core::Voice, room: Option<caelum_core::RoomSettings>) -> BackendEvent {
-    BackendEvent::Room(RoomEvent::Details(caelum_core::ConversationDetails {
-        conversation: design_room(),
-        topic: Some("Screens before they ship".into()),
-        can_rename: true,
-        can_set_topic: true,
-        can_set_avatar: true,
-        can_invite: true,
-        can_remove: false,
-        can_configure: false,
-        can_destroy: false,
-        nickname: None,
-        voice,
-        room,
-    }))
+    BackendEvent::Room(RoomEvent::Details(Box::new(
+        caelum_core::ConversationDetails {
+            conversation: design_room(),
+            topic: Some("Screens before they ship · [Guide](https://example.org/guide)".into()),
+            formatted_topic: Some({
+                use caelum_core::markup::{Block, BlockKind, Rich, Span, Style};
+                let mut block =
+                    Block::new(BlockKind::Paragraph, "Screens before they ship · Guide");
+                block.spans = vec![Span {
+                    range: 28..33,
+                    style: Style::Link("https://example.org/guide".into()),
+                }];
+                Rich {
+                    blocks: vec![block],
+                }
+            }),
+            can_rename: true,
+            can_set_topic: true,
+            can_set_avatar: true,
+            can_invite: true,
+            can_remove: false,
+            can_configure: false,
+            can_destroy: false,
+            nickname: None,
+            voice,
+            room,
+        },
+    )))
 }
 
 /// Who `@a` in the design review room may mean.
@@ -909,6 +923,7 @@ pub fn populate(chat: &Entity<ChatState>, cx: &mut App) -> ConversationId {
                 can_rename: true,
                 can_invite: true,
                 topic: Some("Everything about the app".into()),
+                formatted_topic: None,
                 can_set_topic: true,
                 can_set_avatar: true,
             },

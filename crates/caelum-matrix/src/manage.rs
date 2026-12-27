@@ -8,6 +8,7 @@
 
 use crate::error::SdkResult as _;
 use crate::permissions::current_levels;
+use crate::topic;
 use anyhow::{Context as _, Result, anyhow, bail};
 use caelum_core::{
     AccountEvent, BackendEvent, ConversationDetails, ConversationId, ConversationTag,
@@ -193,7 +194,7 @@ impl Session {
 
     pub(crate) async fn set_topic(&self, conversation: &ConversationId, topic: &str) -> Result<()> {
         self.room(conversation)?
-            .set_room_topic(topic.trim())
+            .send_state_event(topic::content(topic.trim()))
             .await
             .into_anyhow()
             .context("setting the topic")?;
@@ -218,9 +219,10 @@ impl Session {
         let lifetime = self.retention.borrow().lifetime(room);
         self.ctx
             .events
-            .send(RoomEvent::Details(ConversationDetails {
+            .send(RoomEvent::Details(Box::new(ConversationDetails {
                 conversation: ConversationId(room.room_id().to_string()),
                 topic: room.topic().filter(|t| !t.trim().is_empty()),
+                formatted_topic: topic::formatted(room).await,
                 can_rename: group && levels.user_can_send_state(own, StateEventType::RoomName),
                 can_set_topic: levels.user_can_send_state(own, StateEventType::RoomTopic),
                 can_set_avatar: levels.user_can_send_state(own, StateEventType::RoomAvatar),
@@ -232,7 +234,7 @@ impl Session {
                 voice: Default::default(),
                 room: (room.state() == RoomState::Joined)
                     .then(|| settings(room, own, &levels, published, default_version, lifetime)),
-            }));
+            })));
     }
 
     /// The room version the server makes new rooms with, asked once.

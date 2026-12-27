@@ -301,7 +301,7 @@ pub enum RoomEvent {
     ConversationReady(ConversationId),
     /// The open conversation's details: topic, and what the user may
     /// change.
-    Details(ConversationDetails),
+    Details(Box<ConversationDetails>),
     /// The answer to `FindMembers`: the best few matches, without the user.
     MemberMatches {
         conversation: ConversationId,

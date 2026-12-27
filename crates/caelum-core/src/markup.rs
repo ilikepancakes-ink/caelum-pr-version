@@ -13,13 +13,13 @@
 use std::ops::Range;
 
 /// A message's text as blocks to show one under another.
-#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Rich {
     pub blocks: Vec<Block>,
 }
 
 /// A paragraph, quote, code block or heading.
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Block {
     pub kind: BlockKind,
     pub text: String,
@@ -44,7 +44,7 @@ pub enum BlockKind {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Span {
     pub range: Range<usize>,
     pub style: Style,
@@ -432,6 +432,12 @@ impl Rich {
                 .map(Block::with_hidden_spoilers)
                 .collect(),
         }
+    }
+
+    /// Its words on one line.
+    pub fn words(&self) -> String {
+        let words = self.blocks.iter().flat_map(|b| b.text.split_whitespace());
+        words.collect::<Vec<_>>().join(" ")
     }
 
     /// The blocks to show, with their places among all, where the summaries

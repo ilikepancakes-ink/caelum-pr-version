@@ -15,6 +15,7 @@ use gpui::{
 use gpui_base::input::InputState;
 
 use super::add::AddBox;
+use super::info::render_topic;
 use super::page::{RoomsPage, member_count};
 use super::rooms::field_row;
 use super::{CaelumApp, choice_chip};
@@ -25,7 +26,7 @@ use crate::state::{Account, SpaceEdit, SpaceRooms};
 use crate::theme::space;
 use crate::theme::{Palette, Type as _};
 use crate::widgets::{
-    ButtonKind, avatar_or_image, button, icon_button, icon_button_in, selectable, target_size,
+    ButtonKind, avatar_or_image, button, icon_button, icon_button_in, target_size,
 };
 use crate::zoom::px;
 
@@ -371,11 +372,10 @@ impl CaelumApp {
             .when(!nothing, |d| {
                 d.px_4().py_4().border_b_1().border_color(palette.border)
             })
-            .children(space.topic.clone().map(|topic| {
-                selectable("space-topic-text", topic)
-                    .t_body()
-                    .text_color(palette.foreground)
-            }))
+            .children(
+                render_topic(&space.topic, &space.formatted_topic, palette, cx)
+                    .map(|topic| topic.t_body()),
+            )
             .when(!chips.is_empty(), |d| d.child(chip_row().children(chips)))
             .children(form)
     }

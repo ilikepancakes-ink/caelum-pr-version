@@ -409,14 +409,6 @@ impl CaelumApp {
             message.kind,
             MessageKind::Undecryptable | MessageKind::Redacted | MessageKind::Unsupported
         );
-        let on_link: crate::rich::LinkHandler = {
-            let app = cx.entity().downgrade();
-            Rc::new(move |url: &str, window: &mut Window, cx: &mut gpui::App| {
-                let url = url.to_owned();
-                app.update(cx, |this, cx| this.open_link(&url, window, cx))
-                    .ok();
-            })
-        };
         // Without `min_w_0` a flex item is at least as wide as its longest
         // line, so the text never wraps and runs out of the row.
         let colors = crate::rich::RichColors {
@@ -492,7 +484,7 @@ impl CaelumApp {
                     gpui_base::Theme::global(cx).tokens.typography.mono.clone(),
                     italic,
                     crate::rich::Clicks {
-                        link: on_link,
+                        link: Self::on_link(cx),
                         reveal,
                         fold,
                         folded: folded.unwrap_or_default(),

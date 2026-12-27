@@ -4,6 +4,8 @@
 //! Following links: to people, rooms and messages here, to anything else in
 //! the browser.
 
+use std::rc::Rc;
+
 use caelum_core::{ChatLink, ConversationId, FoundMessage, app, chat_link};
 use gpui::{Context, Window};
 
@@ -21,6 +23,15 @@ fn of_own_scheme(url: &str) -> bool {
 
 impl CaelumApp {
     /// Follows a link in a message.
+    /// What opens the links in a text.
+    pub(super) fn on_link(cx: &Context<Self>) -> crate::rich::LinkHandler {
+        let app = cx.entity().downgrade();
+        Rc::new(move |url: &str, window: &mut Window, cx: &mut gpui::App| {
+            let url = url.to_owned();
+            let _ = app.update(cx, |this, cx| this.open_link(&url, window, cx));
+        })
+    }
+
     pub(super) fn open_link(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
         match chat_link(url) {
             Some(link) => self.open_chat_link(link, window, cx),

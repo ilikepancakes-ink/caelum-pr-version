@@ -4357,10 +4357,12 @@ async fn creating_and_managing_group_rooms() {
     // Alice gives it a topic and a new name, which Bob sees.
     alice_anemo.handle.send(RoomCommand::SetTopic {
         conversation: room.clone(),
-        topic: "Tomatoes and beans".into(),
+        topic: "Tomatoes and **beans**".into(),
     });
     expect_details(&bob_anemo, "the topic", &room, |d| {
-        d.topic.as_deref() == Some("Tomatoes and beans")
+        let formatted = d.formatted_topic.as_ref().map(|topic| topic.words());
+        d.topic.as_deref() == Some("Tomatoes and **beans**")
+            && formatted.as_deref() == Some("Tomatoes and beans")
     })
     .await;
     alice_anemo.handle.send(RoomCommand::Rename {
@@ -4481,10 +4483,11 @@ async fn a_space_is_arranged_and_described() {
 
     anemo.handle.send(RoomCommand::SetTopic {
         conversation: space.clone(),
-        topic: "What grows".into(),
+        topic: "What *grows*".into(),
     });
     expect_space(&anemo, "its topic", &space, |s| {
-        s.topic.as_deref() == Some("What grows")
+        let formatted = s.formatted_topic.as_ref().map(|topic| topic.words());
+        s.topic.as_deref() == Some("What *grows*") && formatted.as_deref() == Some("What grows")
     })
     .await;
     let png = anemo.dir.path().join("garden.png");

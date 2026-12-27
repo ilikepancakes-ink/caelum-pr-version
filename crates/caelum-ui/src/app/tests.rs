@@ -2794,7 +2794,7 @@ fn a_room_to_read_only_and_to_close_draws(cx: &mut TestAppContext) {
             room: Some(caelum_core::RoomSettings::default()),
             ..Default::default()
         };
-        let event = BackendEvent::Room(RoomEvent::Details(details));
+        let event = BackendEvent::Room(RoomEvent::Details(Box::new(details)));
         chat.apply_test_event(id.clone(), event, cx);
     });
     draw(&mut cx);
@@ -2938,9 +2938,10 @@ fn levels_are_set_up_to_ones_own(cx: &mut TestAppContext) {
     // A member's own level.
     event(
         &mut cx,
-        RoomEvent::Details(caelum_core::ConversationDetails {
+        RoomEvent::Details(Box::new(caelum_core::ConversationDetails {
             conversation: room.clone(),
             topic: None,
+            formatted_topic: None,
             can_rename: true,
             can_set_topic: true,
             can_set_avatar: true,
@@ -2955,7 +2956,7 @@ fn levels_are_set_up_to_ones_own(cx: &mut TestAppContext) {
                 change_power: 50,
                 ..Default::default()
             }),
-        }),
+        })),
     );
     let mut type_level = |level: &'static str| {
         app.update_in(&mut cx, |app, window, cx| {
@@ -3040,7 +3041,7 @@ fn a_moderator_says_why_a_message_is_deleted(cx: &mut TestAppContext) {
             messages: vec![spam.clone()],
         }
         .into(),
-        RoomEvent::Details(caelum_core::ConversationDetails {
+        RoomEvent::Details(Box::new(caelum_core::ConversationDetails {
             conversation: room.clone(),
             room: Some(caelum_core::RoomSettings {
                 own_power: 50,
@@ -3048,7 +3049,7 @@ fn a_moderator_says_why_a_message_is_deleted(cx: &mut TestAppContext) {
                 ..Default::default()
             }),
             ..Default::default()
-        })
+        }))
         .into(),
     ];
     chat.update(&mut cx, |chat, cx| {
@@ -4185,7 +4186,7 @@ fn changeable_room() -> caelum_core::ConversationDetails {
 #[gpui::test]
 fn room_settings_are_left_page_by_page_on_a_phone(cx: &mut TestAppContext) {
     let (mut cx, app, chat, rx, _dir, id) = chat_fixture(cx);
-    let event = BackendEvent::Room(RoomEvent::Details(changeable_room()));
+    let event = BackendEvent::Room(RoomEvent::Details(Box::new(changeable_room())));
     chat.update(&mut cx, |chat, cx| chat.apply_test_event(id, event, cx));
     let state = |cx: &VisualTestContext| {
         app.read_with(cx, |app, _| {

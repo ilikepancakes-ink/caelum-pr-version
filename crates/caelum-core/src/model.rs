@@ -946,6 +946,9 @@ pub struct Space {
     pub can_rename: bool,
     pub can_invite: bool,
     pub topic: Option<String>,
+    /// The topic with its formatting, if it has any: what `topic` was
+    /// written as Markdown for.
+    pub formatted_topic: Option<crate::markup::Rich>,
     pub can_set_topic: bool,
     pub can_set_avatar: bool,
 }
@@ -1839,6 +1842,9 @@ pub struct ConversationDetails {
     pub conversation: ConversationId,
     /// A room's topic (Matrix) or subject (XMPP).
     pub topic: Option<String>,
+    /// The topic with its formatting, if it has any: what `topic` was
+    /// written as Markdown for.
+    pub formatted_topic: Option<crate::markup::Rich>,
     /// The user may rename it: a room, or a contact in the roster (XMPP).
     pub can_rename: bool,
     pub can_set_topic: bool,
