@@ -25,6 +25,11 @@ The README says how to [build the apps](README.md#building), how the
   they ask `caelum_core::app()`.
 - Add or update tests for what you change where you can, and the README where
   it describes it.
+- If your change affects what an app supports of its protocol, update the
+  compatibility list in the same pull request:
+  [Matrix](docs/MATRIX-COMPATIBILITY.md) for Anemo, or
+  [XMPP](docs/XMPP-COMPATIBILITY.md) together with
+  [`vireo.doap`](apps/vireo/vireo.doap) for Vireo.
 - After changing dependencies, `Cargo.lock` included, run `scripts/licenses.py`
   to update the licenses the apps show.
 - Change vendored crates as described under
@@ -44,7 +49,8 @@ each push.
 Keep a pull request to one subject, and say in it what you tested and on which
 platforms. Commit messages follow
 [Conventional Commits](https://www.conventionalcommits.org/), such as
-`fix(xmpp): keep the order of messages after reconnecting`.
+`fix(xmpp): keep the order of messages after reconnecting`. Remove any
+`Co-authored-by` lines that credit an AI from them before you submit.
 
 ## License of contributions
 
