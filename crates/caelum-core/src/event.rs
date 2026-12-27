@@ -471,6 +471,8 @@ pub enum AccountEvent {
     OwnName(Option<String>),
     /// The availability the user set, once known.
     OwnPresence(OwnPresence),
+    /// The emoji the user picked lately on any device, the last one first.
+    RecentEmoji(Vec<String>),
     /// Whether read receipts are private (`m.read.private`): others do not
     /// see how far the user read.
     PrivateReceipts(bool),

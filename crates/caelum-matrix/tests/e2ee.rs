@@ -8054,6 +8054,69 @@ async fn account_settings_sessions_presence_and_ignoring() {
     bob_anemo.stop().await;
 }
 
+/// Waits until the emoji picked lately are `wanted`.
+async fn expect_recent_emoji(anemo: &Anemo, wanted: &[&str]) {
+    anemo
+        .expect("the recent emoji", |e| match e {
+            BackendEvent::Account(AccountEvent::RecentEmoji(emoji)) => {
+                (*emoji == *wanted).then_some(())
+            }
+            _ => None,
+        })
+        .await;
+}
+
+/// An emoji picked on one device shows on the other, and the list another
+/// app kept before the specification had one is where it starts.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs CAELUM_TEST_HOMESERVER"]
+async fn recent_emoji_are_shared_between_devices() {
+    use matrix_sdk::ruma::events::recent_emoji::RecentEmojiEventContent;
+    use matrix_sdk::ruma::serde::Raw;
+    let hs = homeserver();
+    let alice = unique("alice");
+    register(&hs, &alice).await;
+    let other = OtherDevice::sign_in(&hs, &alice).await.client;
+    let element = serde_json::json!({ "recent_emoji": [["🎉", 3], ["🐢", 1]] });
+    other
+        .account()
+        .set_account_data_raw(
+            "io.element.recent_emoji".into(),
+            Raw::new(&element).unwrap().cast_unchecked(),
+        )
+        .await
+        .unwrap();
+
+    let first = Anemo::sign_in(&hs, &alice);
+    first
+        .expect("signed in", |e| match e {
+            BackendEvent::LoggedIn { .. } => Some(()),
+            _ => None,
+        })
+        .await;
+    // Both are counted, though the second comes while the first is sent.
+    first.handle.send(AccountCommand::UsedEmoji("🐢".into()));
+    first.handle.send(AccountCommand::UsedEmoji("👍".into()));
+    expect_recent_emoji(&first, &["👍", "🐢", "🎉"]).await;
+
+    let second = Anemo::sign_in(&hs, &alice);
+    expect_recent_emoji(&second, &["👍", "🐢", "🎉"]).await;
+    second.handle.send(AccountCommand::UsedEmoji("🎉".into()));
+    expect_recent_emoji(&first, &["🎉", "👍", "🐢"]).await;
+    let kept = other
+        .account()
+        .fetch_account_data_static::<RecentEmojiEventContent>()
+        .await
+        .unwrap()
+        .unwrap()
+        .deserialize()
+        .unwrap();
+    let totals: Vec<u64> = kept.recent_emoji.iter().map(|e| e.total.into()).collect();
+    assert_eq!(totals, [4, 1, 2]);
+    first.stop().await;
+    second.stop().await;
+}
+
 /// A 1×1 PNG.
 const PIXEL_PNG: [u8; 70] = [
     137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0,

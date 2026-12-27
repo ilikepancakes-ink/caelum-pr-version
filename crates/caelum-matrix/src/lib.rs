@@ -41,6 +41,7 @@ mod poll;
 mod preview;
 mod push;
 mod qr_login;
+mod recent_emoji;
 mod recovery;
 mod register;
 mod reset;
@@ -861,6 +862,8 @@ struct Session {
     spaces: Arc<SpaceService>,
     /// Held while a change to an image pack is on its way (see `packs`).
     pack_edits: Arc<tokio::sync::Mutex<()>>,
+    /// The emoji the user picked, on their way to the account's list.
+    picked_emoji: recent_emoji::Picked,
     /// The rooms of the space the user browses.
     space_listing: Option<spaces::Listing>,
     /// Limits how many pictures download at once.
@@ -1123,6 +1126,7 @@ impl Session {
             missed,
             spaces,
             pack_edits: Arc::default(),
+            picked_emoji: Default::default(),
             space_listing: None,
             avatar_fetches: Arc::new(tokio::sync::Semaphore::new(AVATAR_FETCHES)),
             settings,
@@ -1221,6 +1225,7 @@ impl Session {
         events.send(AccountEvent::LoadsHistory(self.settings.loads_history));
         events.send(AccountEvent::VerifiedOnly(self.settings.verified_only));
         account::follow_ignored(&self.client, events.clone());
+        recent_emoji::follow(&self.client, events.clone());
         self.send_own_presence();
 
         let mut updates = self.client.subscribe_to_all_room_updates();

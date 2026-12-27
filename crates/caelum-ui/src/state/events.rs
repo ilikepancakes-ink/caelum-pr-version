@@ -720,6 +720,7 @@ impl ChatState {
                 account.mutual_rooms.insert(user, rooms);
             }
             AccountEvent::OwnPresence(presence) => account.presence = Some(presence),
+            AccountEvent::RecentEmoji(emoji) => account.recent_emoji = emoji,
             AccountEvent::NotifyDefaults(defaults) => account.notify_defaults = Some(defaults),
             AccountEvent::Addresses(addresses) => account.addresses = Some(addresses),
             AccountEvent::AddressStep(step) => match step {

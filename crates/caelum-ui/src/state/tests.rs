@@ -2234,6 +2234,46 @@ fn pictures_wait_for_the_user_where_they_are_hidden(cx: &mut TestAppContext) {
     });
 }
 
+/// The emoji picked on another device come first, then this device's own.
+#[gpui::test]
+fn recent_emoji_are_shared_with_the_account(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let storage = Storage::new(dir.path(), false).unwrap();
+    let chat = cx.new(|cx| ChatState::new(storage, cx));
+    chat.update(cx, |chat, cx| {
+        let used = |commands: &async_channel::Receiver<BackendCommand>| {
+            std::iter::from_fn(|| commands.try_recv().ok())
+                .filter_map(|command| match command {
+                    BackendCommand::Account(AccountCommand::UsedEmoji(emoji)) => Some(emoji),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let (xmpp, xmpp_commands) =
+            chat.add_offline_account(Protocol::Xmpp, "me@example.org", vec![], cx);
+        chat.select_account(xmpp, cx);
+        chat.used_emoji("🐢");
+        chat.used_emoji("👍");
+        assert_eq!(chat.recent_emoji(), ["👍", "🐢"]);
+        assert!(used(&xmpp_commands).is_empty());
+
+        let (id, commands) =
+            chat.add_offline_account(Protocol::Matrix, "@me:example.org", vec![], cx);
+        chat.select_account(id.clone(), cx);
+        let shared = |emoji: &[&str]| {
+            let emoji = emoji.iter().map(|e| e.to_string()).collect();
+            BackendEvent::Account(AccountEvent::RecentEmoji(emoji))
+        };
+        chat.apply(id.clone(), shared(&["🎉", "👍"]), cx);
+        assert_eq!(chat.recent_emoji(), ["🎉", "👍", "🐢"]);
+        chat.used_emoji("👍");
+        assert_eq!(chat.recent_emoji(), ["👍", "🎉", "🐢"]);
+        assert_eq!(used(&commands), ["👍"]);
+        chat.apply(id, shared(&["😀", "👍", "🎉"]), cx);
+        assert_eq!(chat.recent_emoji(), ["😀", "👍", "🎉", "🐢"]);
+    });
+}
+
 /// Custom emoji, and the pictures of people in a group chat, wait too.
 #[gpui::test]
 fn emoji_and_faces_wait_where_pictures_are_hidden(cx: &mut TestAppContext) {

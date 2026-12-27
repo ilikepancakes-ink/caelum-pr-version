@@ -202,6 +202,9 @@ pub struct Account {
     pub adding_pack: Option<String>,
     /// The availability the user set, once known (Matrix).
     pub presence: Option<OwnPresence>,
+    /// The emoji the user picked lately on any of their devices, the last one
+    /// first (Matrix).
+    pub recent_emoji: Vec<String>,
     /// Read receipts go only to the user's own devices (Matrix).
     pub private_receipts: bool,
     /// The whole history of its rooms loads in the background to be
@@ -1081,6 +1084,7 @@ impl ChatState {
             delete_failed: None,
             key_file: None,
             presence: None,
+            recent_emoji: Vec::new(),
             private_receipts: false,
             loads_history: false,
             verified_only: false,
@@ -1971,9 +1975,13 @@ impl ChatState {
         }
     }
 
-    /// The emojis the user picked lately, most recent first.
-    pub fn recent_emoji(&self) -> &[String] {
-        &self.emoji_prefs.recent
+    /// The emojis the user picked lately, most recent first: those the
+    /// account knows of, then others picked on this device.
+    pub fn recent_emoji(&self) -> Vec<String> {
+        let shared = self.active().map_or(&[][..], |a| &a.recent_emoji);
+        let here = self.emoji_prefs.recent.iter();
+        let here = here.filter(|emoji| !shared.contains(emoji));
+        shared.iter().chain(here).cloned().collect()
     }
 
     /// The skin tone the user picked for emojis that have them, if any:
@@ -1996,6 +2004,15 @@ impl ChatState {
         recent.insert(0, emoji.to_owned());
         recent.truncate(KEPT);
         self.save_emoji_prefs();
+        let active = self.active_account.clone();
+        if let Some(account) = active.and_then(|id| self.account_mut(&id))
+            && account.protocol.capabilities().shares_recent_emoji
+        {
+            // The account's list says the same once it synced.
+            account.recent_emoji.retain(|e| e != emoji);
+            account.recent_emoji.insert(0, emoji.to_owned());
+            account.send(AccountCommand::UsedEmoji(emoji.to_owned()));
+        }
     }
 
     fn save_emoji_prefs(&self) {
@@ -3521,6 +3538,7 @@ impl ChatState {
             delete_failed: None,
             key_file: None,
             presence: None,
+            recent_emoji: Vec::new(),
             private_receipts: false,
             loads_history: false,
             verified_only: false,

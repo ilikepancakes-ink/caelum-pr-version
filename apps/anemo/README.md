@@ -69,6 +69,8 @@ spec features and MSCs one by one.
   write next does not wait for it.
 - Reactions (MSC2677), replies, and editing and deleting your own messages:
   tap or click a message for its actions.
+- The emoji you pick lately come first in the picker on all of your devices
+  (MSC4356).
 - Spaces: the rail at the window's edge holds Home and your spaces. A space's
   rooms show in the sidebar, those of the spaces inside it, however deep, under
   headings that open these spaces' pages, and the grid button beside its name opens the space's page, with

@@ -330,7 +330,7 @@ impl CaelumApp {
         self.picker.packs = Rc::new(chat.image_packs().to_vec());
         self.picker.rows = Rc::new(emoji_rows(
             &query,
-            chat.recent_emoji(),
+            &chat.recent_emoji(),
             chat.skin_tone(),
             self.picker.columns,
             &self.picker.packs,

@@ -26,6 +26,7 @@ impl Session {
                 self.change_password(&current, &new).await?
             }
             AccountCommand::SetPresence(own) => self.set_presence(own).await?,
+            AccountCommand::UsedEmoji(emoji) => self.picked_emoji.add(&self.client, emoji),
             AccountCommand::ListDevices => self.list_devices(),
             AccountCommand::RenameDevice { device, name } => {
                 self.rename_device(&device, &name).await?

@@ -750,6 +750,11 @@ pub enum AccountCommand {
     SetOwnAvatar(Option<std::path::PathBuf>),
     /// Set the user's availability and status message.
     SetPresence(OwnPresence),
+    /// The user picked an emoji, which their other devices offer among the
+    /// recent ones too (where
+    /// [`Capabilities::shares_recent_emoji`](crate::Capabilities::shares_recent_emoji));
+    /// answered by `RecentEmoji`.
+    UsedEmoji(String),
     /// Keep read receipts to the user's own devices, or show them to all.
     SetPrivateReceipts(bool),
     /// Load the whole history of all rooms in the background to search it,

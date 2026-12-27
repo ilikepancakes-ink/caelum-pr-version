@@ -85,6 +85,7 @@ impl Protocol {
                 password_reset: true,
                 finds_dates: true,
                 device_exclusion: true,
+                shares_recent_emoji: true,
             },
             Protocol::Xmpp => Capabilities {
                 user_directory: true,
@@ -128,6 +129,7 @@ impl Protocol {
                 password_reset: false,
                 finds_dates: false,
                 device_exclusion: false,
+                shares_recent_emoji: false,
             },
         }
     }
@@ -228,6 +230,9 @@ pub struct Capabilities {
     /// Devices their owner has not verified can be left out of encrypted
     /// conversations (`SetVerifiedOnly`).
     pub device_exclusion: bool,
+    /// The emoji the user picks are kept for their other devices
+    /// (`UsedEmoji`).
+    pub shares_recent_emoji: bool,
 }
 
 impl Capabilities {
@@ -274,6 +279,7 @@ impl Capabilities {
         password_reset: false,
         finds_dates: false,
         device_exclusion: false,
+        shares_recent_emoji: false,
     };
 }
 
