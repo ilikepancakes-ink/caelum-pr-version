@@ -186,6 +186,13 @@ jobs:
         run: >
           cargo ndk -t arm64-v8a -P 26
           clippy -p anemo-android -p vireo-android -p caelum-android --profile android-dev --locked -- -D warnings
+      # build-android.sh downloads it only when it is missing, and checks its
+      # hash either way.
+      - name: Keep the emoji font
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: android/app/src/main/assets/fonts/NotoColorEmoji.ttf
+          key: emoji-font-${{ hashFiles('scripts/build-android.sh') }}
       - name: Build debug APKs (arm64)
         env:
           ANDROID_TARGETS: arm64-v8a
