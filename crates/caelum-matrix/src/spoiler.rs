@@ -60,19 +60,24 @@ fn of_files(content: &Map<String, Value>) -> Vec<Option<String>> {
         .collect()
 }
 
-/// Why each file of a message is hidden, if it is. An edit may have lost
-/// that, as when its sender's app does not know of it, so what the message
-/// said at first counts too.
+/// Why each file of a message is hidden, if it is.
 pub fn of_event(event: &EventTimelineItem) -> Vec<Option<String>> {
-    let first = event.original_json().and_then(content_of);
-    let first = first.map(|content| of_files(&content)).unwrap_or_default();
-    let edited = event.latest_edit_json().and_then(|raw| {
-        let Value::Object(content) = content_of(raw)?.remove("m.new_content")? else {
-            return None;
-        };
-        Some(of_files(&content))
-    });
-    let Some(edited) = edited else {
+    of_json(event.original_json(), event.latest_edit_json())
+}
+
+/// Why each file of a message is hidden, by its event and the latest edit of
+/// that. An edit may have lost it, as when its sender's app does not know of
+/// it, so what the message said at first counts too.
+pub fn of_json(
+    event: Option<&Raw<AnySyncTimelineEvent>>,
+    edit: Option<&Raw<AnySyncTimelineEvent>>,
+) -> Vec<Option<String>> {
+    let files = |raw: &Raw<AnySyncTimelineEvent>| {
+        let content = raw.get_field("content").ok()??;
+        Some(of_content(content))
+    };
+    let first = event.and_then(files).unwrap_or_default();
+    let Some(edited) = edit.and_then(files) else {
         return first;
     };
     let mut before = first.into_iter();
@@ -80,8 +85,13 @@ pub fn of_event(event: &EventTimelineItem) -> Vec<Option<String>> {
     now.map(|now| now.or(before.next().flatten())).collect()
 }
 
-fn content_of(raw: &Raw<AnySyncTimelineEvent>) -> Option<Map<String, Value>> {
-    raw.get_field("content").ok()?
+/// Why each file of a message with this content is hidden, or of the message
+/// that it changes another to.
+pub fn of_content(mut content: Map<String, Value>) -> Vec<Option<String>> {
+    match content.remove("m.new_content") {
+        Some(Value::Object(new)) => of_files(&new),
+        _ => of_files(&content),
+    }
 }
 
 /// What a copy of a message says besides what ruma writes, for the files
@@ -136,6 +146,27 @@ mod tests {
             assert_eq!(of(&content(reason)).as_deref(), Some(reason));
         }
     }
+
+    #[test]
+    fn an_edit_does_not_uncover_a_file() {
+        let event = |content: Value| -> Raw<AnySyncTimelineEvent> {
+            Raw::new(&json!({ "type": "m.room.message", "content": content }))
+                .unwrap()
+                .cast_unchecked()
+        };
+        let hidden = event(json!({ "body": "a.png", HIDDEN: true, REASON: "the end" }));
+        let edit = |new: Value| event(json!({ "body": "* a.png", "m.new_content": new }));
+        let lost = edit(json!({ "body": "a.png" }));
+        let kept = edit(json!({ "body": "a.png", HIDDEN: true }));
+        let gives = |reason: &str| vec![Some(reason.to_owned())];
+        assert_eq!(of_json(Some(&hidden), None), gives("the end"));
+        assert_eq!(of_json(Some(&hidden), Some(&lost)), gives("the end"));
+        assert_eq!(of_json(Some(&hidden), Some(&kept)), gives(""));
+        // Where only the edit is at hand, as for the list of chats.
+        assert_eq!(of_json(Some(&kept), None), gives(""));
+        assert_eq!(of_json(None, None), []);
+    }
+
     #[test]
     fn a_gallery_hides_each_of_its_files_or_all() {
         let gallery = |spoiler: Value| {

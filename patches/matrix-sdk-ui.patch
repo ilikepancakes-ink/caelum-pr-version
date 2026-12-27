@@ -231,7 +231,7 @@ index f3e6c5b..d99c6f2 100644
  /// new items that have been inserted.
  pub(super) struct DateDividerAdjuster {
 diff --git a/src/timeline/event_handler.rs b/src/timeline/event_handler.rs
-index 442dfb5..3c5e56f 100644
+index 442dfb5..6e71f0a 100644
 --- a/src/timeline/event_handler.rs
 +++ b/src/timeline/event_handler.rs
 @@ -61,7 +61,7 @@ use super::{
@@ -264,6 +264,15 @@ index 442dfb5..3c5e56f 100644
  
                  Self::AddItem {
                      content: TimelineItemContent::MsgLike(MsgLikeContent {
+@@ -934,6 +937,8 @@ impl<'a, 'o> TimelineEventHandler<'a, 'o> {
+             sender_profile,
+             timestamp,
+             identifier: TimelineEventItemId::EventId(redacted.clone()),
++            original_json: None,
++            latest_edit_json: None,
+         };
+ 
+         Self::maybe_update_responses(self.meta, self.items, &redacted, embedded_event);
 diff --git a/src/timeline/event_item/content/message.rs b/src/timeline/event_item/content/message.rs
 index 71cd4d8..e68fadb 100644
 --- a/src/timeline/event_item/content/message.rs
@@ -454,6 +463,75 @@ index d41c4cf..db99f8c 100644
  /// The results of a poll.
  #[derive(Debug)]
  pub struct PollResult {
+diff --git a/src/timeline/event_item/content/reply.rs b/src/timeline/event_item/content/reply.rs
+index f3b7e97..df39150 100644
+--- a/src/timeline/event_item/content/reply.rs
++++ b/src/timeline/event_item/content/reply.rs
+@@ -16,7 +16,9 @@ use std::sync::Arc;
+ 
+ use imbl::Vector;
+ use matrix_sdk::deserialized_responses::TimelineEvent;
+-use ruma::{MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedUserId};
++use ruma::{
++    MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedUserId, events::AnySyncTimelineEvent, serde::Raw,
++};
+ use tracing::{debug, instrument, warn};
+ 
+ use super::TimelineItemContent;
+@@ -76,6 +78,10 @@ pub struct EmbeddedEvent {
+     /// This is the transaction ID for a local echo that has not been sent and
+     /// the event ID for a local echo that has been sent or a remote event.
+     pub identifier: TimelineEventItemId,
++    /// Caelum patch: the event as it came, for what `content` leaves out.
++    pub original_json: Option<Raw<AnySyncTimelineEvent>>,
++    /// Caelum patch: its latest edit as it came, where the timeline has it.
++    pub latest_edit_json: Option<Raw<AnySyncTimelineEvent>>,
+ }
+ 
+ impl EmbeddedEvent {
+@@ -87,6 +93,8 @@ impl EmbeddedEvent {
+             sender_profile: timeline_item.sender_profile.clone(),
+             timestamp: timeline_item.timestamp,
+             identifier: timeline_item.identifier(),
++            original_json: timeline_item.original_json().cloned(),
++            latest_edit_json: timeline_item.latest_edit_json().cloned(),
+         }
+     }
+ 
+@@ -139,7 +147,15 @@ impl EmbeddedEvent {
+                 let sender_profile = TimelineDetails::from_initial_value(
+                     room_data_provider.profile_from_user_id(&sender).await,
+                 );
+-                Ok(Some(Self { content, sender, sender_profile, timestamp, identifier }))
++                Ok(Some(Self {
++                    content,
++                    sender,
++                    sender_profile,
++                    timestamp,
++                    identifier,
++                    original_json: Some(raw_event),
++                    latest_edit_json: None,
++                }))
+             }
+             [TimelineAction::HandleAggregation { kind, .. }] => {
+                 // As an exception, edits are allowed to be embedded events.
+@@ -186,7 +202,15 @@ impl EmbeddedEvent {
+                     let sender_profile = TimelineDetails::from_initial_value(
+                         room_data_provider.profile_from_user_id(&sender).await,
+                     );
+-                    Ok(Some(Self { content, sender, sender_profile, timestamp, identifier }))
++                    Ok(Some(Self {
++                        content,
++                        sender,
++                        sender_profile,
++                        timestamp,
++                        identifier,
++                        original_json: Some(raw_event),
++                        latest_edit_json: None,
++                    }))
+                 } else {
+                     Ok(None)
+                 }
 diff --git a/src/timeline/event_item/mod.rs b/src/timeline/event_item/mod.rs
 index fc60aee..afd56b7 100644
 --- a/src/timeline/event_item/mod.rs
@@ -467,3 +545,47 @@ index fc60aee..afd56b7 100644
      },
      local::LocalEventTimelineItem,
      remote::{RemoteEventOrigin, RemoteEventTimelineItem},
+diff --git a/src/timeline/thread_list_service.rs b/src/timeline/thread_list_service.rs
+index 2347c40..b54792b 100644
+--- a/src/timeline/thread_list_service.rs
++++ b/src/timeline/thread_list_service.rs
+@@ -28,7 +28,9 @@ use matrix_sdk::{
+     task_monitor::BackgroundTaskHandle,
+ };
+ use matrix_sdk_common::serde_helpers::extract_thread_root;
+-use ruma::{MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedUserId};
++use ruma::{
++    MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedUserId, events::AnySyncTimelineEvent, serde::Raw,
++};
+ use tokio::sync::Mutex as AsyncMutex;
+ use tracing::{error, trace, warn};
+ 
+@@ -87,6 +89,9 @@ pub struct ThreadListItemEvent {
+     /// [`TimelineItemContent`] variant (e.g. an unsupported or redacted event
+     /// type).
+     pub content: Option<TimelineItemContent>,
++
++    /// Caelum patch: the event as it came, for what `content` leaves out.
++    pub original_json: Raw<AnySyncTimelineEvent>,
+ }
+ 
+ /// The pagination state of a [`ThreadListService`].
+@@ -365,8 +370,17 @@ impl ThreadListService {
+         let is_own = room.own_user_id() == sender;
+         let sender_profile =
+             TimelineDetails::from_initial_value(Profile::load(room, &sender).await);
++        let original_json = timeline_event.raw().clone();
+         let content = TimelineItemContent::from_event(room, timeline_event).await;
+-        Some(ThreadListItemEvent { event_id, timestamp, sender, is_own, sender_profile, content })
++        Some(ThreadListItemEvent {
++            event_id,
++            timestamp,
++            sender,
++            is_own,
++            sender_profile,
++            content,
++            original_json,
++        })
+     }
+ 
+     /// The main loop of the event-cache listener task.

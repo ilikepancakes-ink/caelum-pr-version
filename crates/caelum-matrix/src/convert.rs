@@ -30,6 +30,8 @@ use matrix_sdk_ui::timeline::{
     TimelineEventShieldState, TimelineEventShieldStateCode, TimelineItem, TimelineItemContent,
 };
 
+use crate::spoiler;
+
 /// What an invitation says, read once from the store.
 #[derive(Clone, Debug, Default)]
 pub struct InviteInfo {
@@ -226,7 +228,7 @@ impl Previews {
             let key = (latest.event_id(), latest.timestamp());
             let entry = match self.rooms.remove(room.room_id()) {
                 Some(entry) if entry.0 == key => entry,
-                _ => (key, preview(room).await),
+                _ => (key, preview(room, hidden(&latest)).await),
             };
             rooms_now.insert(room.room_id().to_owned(), entry);
         }
@@ -238,9 +240,24 @@ impl Previews {
     }
 }
 
-/// A room's latest message, as the SDK last worked it out; `None` before it
-/// has, or when the room has nothing to show.
-async fn preview(room: &Room) -> Option<Preview> {
+/// Why the files of a room's latest message are hidden, where they are.
+fn hidden(latest: &matrix_sdk::latest_events::LatestEventValue) -> Vec<Option<String>> {
+    use matrix_sdk::latest_events::LatestEventValue as Latest;
+    match latest {
+        Latest::Remote(event) => spoiler::of_json(Some(event.raw()), None),
+        Latest::LocalIsSending(local)
+        | Latest::LocalHasBeenSent { value: local, .. }
+        | Latest::LocalCannotBeSent(local) => {
+            let content = local.content.raw().0.deserialize_as_unchecked();
+            content.map(spoiler::of_content).unwrap_or_default()
+        }
+        Latest::None | Latest::RemoteInvite { .. } => Vec::new(),
+    }
+}
+
+/// A room's latest message, as the SDK last worked it out, whose files are
+/// `hidden`; `None` before it has, or when the room has nothing to show.
+async fn preview(room: &Room, hidden: Vec<Option<String>>) -> Option<Preview> {
     match room.latest_event().await {
         LatestEventValue::Remote {
             sender,
@@ -253,14 +270,18 @@ async fn preview(room: &Room) -> Option<Preview> {
             profile,
             content,
             ..
-        } => summary(sender_name(&sender, &profile), &content),
+        } => summary(sender_name(&sender, &profile), &content, hidden),
         // The room list says so itself.
         LatestEventValue::RemoteInvite { .. } | LatestEventValue::None => None,
     }
 }
 
-/// What `name`'s event says, in a line.
-fn summary(name: String, event: &TimelineItemContent) -> Option<Preview> {
+/// What `name`'s event says, in a line. Its files are `hidden`.
+fn summary(
+    name: String,
+    event: &TimelineItemContent,
+    hidden: Vec<Option<String>>,
+) -> Option<Preview> {
     let by = |text: String| {
         Some(Preview {
             sender: Some(name.clone()),
@@ -303,7 +324,7 @@ fn summary(name: String, event: &TimelineItemContent) -> Option<Preview> {
             let (kind, body, _, attachment) = content(event)?;
             let body = open_text(body, formatted(event));
             match attachment {
-                Some(a) if body.is_empty() => by(a.summary_with(further_files(event).len())),
+                Some(a) if body.is_empty() => by(files_line(a, further_files(event).len(), hidden)),
                 _ if kind == MessageKind::Emote => about(format!("{name} {body}")),
                 _ => by(body),
             }
@@ -480,7 +501,7 @@ pub fn message(item: &TimelineItem, own: &Own) -> Option<Message> {
     let mut more_files = further_files(event.content());
     if let Some(attachment) = &mut attachment {
         let files = std::iter::once(&mut *attachment).chain(&mut more_files);
-        for (file, spoiler) in files.zip(crate::spoiler::of_event(event)) {
+        for (file, spoiler) in files.zip(spoiler::of_event(event)) {
             file.spoiler = spoiler;
         }
         // Only the server's copy says whether it is hidden, and it shows
@@ -693,7 +714,11 @@ fn poll(state: &matrix_sdk_ui::timeline::PollState, own: &UserId) -> Poll {
 fn quoted(event: &EmbeddedEvent) -> String {
     content(&event.content)
         .map(|(_, body, _, attachment)| match attachment {
-            Some(a) if body.is_empty() => a.summary_with(further_files(&event.content).len()),
+            Some(a) if body.is_empty() => {
+                let json = event.original_json.as_ref();
+                let hidden = spoiler::of_json(json, event.latest_edit_json.as_ref());
+                files_line(a, further_files(&event.content).len(), hidden)
+            }
             _ => open_text(body, formatted(&event.content)),
         })
         .unwrap_or_else(|| "Message".to_owned())
@@ -899,6 +924,13 @@ fn content(content: &TimelineItemContent) -> Option<Content> {
             None,
         ),
     })
+}
+
+/// The line for a message without text: its first file, how many `more` there
+/// are, and why each is hidden, if it is.
+pub fn files_line(mut first: Attachment, more: usize, hidden: Vec<Option<String>>) -> String {
+    first.spoiler = hidden.into_iter().next().flatten();
+    first.summary_with(more)
 }
 
 /// The files of a gallery after the first, which counts as the message's.
@@ -1197,7 +1229,10 @@ pub fn thread_entry(
             .as_ref()
             .and_then(|event| Some((content(event)?, further_files(event).len())))
             .map(|((_, body, _, attachment), more)| match attachment {
-                Some(a) if body.is_empty() => a.summary_with(more),
+                Some(a) if body.is_empty() => {
+                    let hidden = spoiler::of_json(Some(&event.original_json), None);
+                    files_line(a, more, hidden)
+                }
                 _ => body,
             })
             .unwrap_or_else(|| "Message".to_owned());
@@ -1289,7 +1324,7 @@ mod tests {
 
     #[test]
     fn group_previews_name_the_sender() {
-        let said = summary("Ann".into(), &TimelineItemContent::CallInvite).unwrap();
+        let said = summary("Ann".into(), &TimelineItemContent::CallInvite, Vec::new()).unwrap();
         assert_eq!(said.line(ConversationKind::Group), "Ann started a call");
         let said = Preview {
             sender: Some("Ann".into()),

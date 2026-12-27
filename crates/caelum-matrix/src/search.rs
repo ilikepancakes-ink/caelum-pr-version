@@ -20,6 +20,7 @@ use matrix_sdk::ruma::events::{
 use matrix_sdk::ruma::{EventId, OwnedEventId, UserId};
 
 use crate::error::SdkResult as _;
+use crate::spoiler;
 
 /// The most results a search shows.
 const LIMIT: usize = 50;
@@ -136,9 +137,9 @@ pub async fn search(room: &Room, query: &str, own: &UserId) -> anyhow::Result<Ve
     let mut messages = Vec::with_capacity(found.len());
     for event_id in found {
         // Only what this device holds: the index has nothing else.
-        if let Some(message) = describe(room, &cache, &event_id, own).await
+        if let Some((message, text)) = describe(room, &cache, &event_id, own).await
             // The index knows of edits; the texts themselves do not.
-            && (cfg!(not(target_family = "wasm")) || holds(&message.body, &query))
+            && (cfg!(not(target_family = "wasm")) || holds(&text, &query))
         {
             messages.push(message);
         }
@@ -146,13 +147,15 @@ pub async fn search(room: &Room, query: &str, own: &UserId) -> anyhow::Result<Ve
     Ok(messages)
 }
 
-/// The message with this id with its latest edit, where the device holds it.
+/// The message with this id with its latest edit, where the device holds it,
+/// and the text that a search finds it by: the same, or the name of a file its
+/// sender hides.
 async fn describe(
     room: &Room,
     cache: &RoomEventCache,
     event_id: &EventId,
     own: &UserId,
-) -> Option<Message> {
+) -> Option<(Message, String)> {
     let (event, edits) = cache
         .find_event_with_relations(event_id, Some(vec![RelationType::Replacement]))
         .await
@@ -164,12 +167,21 @@ async fn describe(
         .iter()
         .filter(|edit| edit.sender().as_ref() == Some(&original.sender))
         .collect::<Vec<_>>();
-    let latest = edits.iter().rev().find_map(|edit| new_content(edit.raw()));
-    let msgtype = latest.unwrap_or(original.content.msgtype);
+    let latest = (edits.iter().rev()).find_map(|edit| Some((new_content(edit.raw())?, edit.raw())));
+    let (msgtype, edit) = latest.unzip();
+    let msgtype = msgtype.unwrap_or(original.content.msgtype);
+    let hidden = spoiler::of_json(Some(event.raw()), edit);
     let (kind, body) = match &msgtype {
         MessageType::Emote(e) => (MessageKind::Emote, e.body.clone()),
         MessageType::Notice(n) => (MessageKind::Notice, n.body.clone()),
         other => (MessageKind::Text, other.body().to_owned()),
+    };
+    let shown = match crate::convert::message_type(&msgtype) {
+        (_, caption, Some(file)) if caption.is_empty() && hidden.iter().any(Option::is_some) => {
+            let more = crate::gallery::files(&msgtype).len() - 1;
+            crate::convert::files_line(file, more, hidden)
+        }
+        _ => body.clone(),
     };
     let sender_name = match room.get_member_no_sync(&original.sender).await {
         Ok(Some(member)) => member.name().to_owned(),
@@ -178,7 +190,7 @@ async fn describe(
     let mut message = Message::text(
         event_id.to_string(),
         original.sender.to_string(),
-        body,
+        shown,
         i64::from(original.origin_server_ts.0),
     );
     message.sender_name = sender_name;
@@ -187,7 +199,7 @@ async fn describe(
     message.formatted = crate::convert::rich(&msgtype);
     message.event_id = Some(event_id.to_string());
     message.edited = !edits.is_empty();
-    Some(message)
+    Some((message, body))
 }
 
 /// How many events going on asks the server for at a time.
@@ -329,12 +341,12 @@ async fn look(
     candidates.retain(|id| !looked.done.contains(id));
     let mut messages = Vec::new();
     for id in candidates {
-        let Some(message) = describe(room, cache, &id, own).await else {
+        let Some((message, text)) = describe(room, cache, &id, own).await else {
             looked.wanted.insert(id);
             continue;
         };
         looked.wanted.remove(&id);
-        if holds(&message.body, query) {
+        if holds(&text, query) {
             messages.push(message);
         }
         looked.done.insert(id);

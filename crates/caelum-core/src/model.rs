@@ -1520,7 +1520,9 @@ impl Attachment {
         }
     }
 
-    /// One line for conversation previews, such as "Image: cat.png".
+    /// One line for conversation previews, such as "Image: cat.png". The name
+    /// of a hidden file may give away what it shows, so `[spoiler]` stands for
+    /// it.
     pub fn summary(&self) -> String {
         if self.voice {
             return match self.duration_ms {
@@ -1528,10 +1530,15 @@ impl Attachment {
                 None => "Voice message".to_owned(),
             };
         }
-        if self.sticker {
-            return format!("Sticker: {}", self.name);
-        }
-        format!("{}: {}", self.kind.label(), self.name)
+        let kind = match self.sticker {
+            true => "Sticker",
+            false => self.kind.label(),
+        };
+        let name = match self.spoiler {
+            Some(_) => crate::markup::HIDDEN,
+            None => &self.name,
+        };
+        format!("{kind}: {name}")
     }
 }
 
@@ -2286,6 +2293,19 @@ mod tests {
         assert_eq!(names(best_members(members.clone(), "BOB")), ["Bob"]);
         assert!(best_members(members.clone(), "nobody").is_empty());
         assert_eq!(best_members(members, "").len(), 5);
+    }
+
+    #[test]
+    fn a_hidden_file_is_not_named() {
+        let mut file = Attachment {
+            kind: AttachmentKind::Image,
+            name: "she-wins.png".into(),
+            ..Default::default()
+        };
+        assert_eq!(file.summary_with(1), "Image: she-wins.png and 1 more");
+        file.spoiler = Some("the end".into());
+        assert_eq!(file.summary(), "Image: [spoiler]");
+        assert_eq!(file.summary_with(1), "Image: [spoiler] and 1 more");
     }
 
     #[test]

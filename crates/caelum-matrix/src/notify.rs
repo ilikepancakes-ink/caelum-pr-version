@@ -473,7 +473,7 @@ pub async fn describe_event(
     }
     let text = match missed {
         Some(call) => call.text(false),
-        None => event_text(&event)?,
+        None => event_text(&event, raw)?,
     };
     let (sender, mut avatar) = member_profile(room, event.sender()).await;
     let direct = room.direct_targets_length() > 0;
@@ -500,7 +500,7 @@ pub async fn describe_event(
 
 /// What a notifying event says, or `None` to stay quiet about it. Calls ring
 /// by themselves (see `calls`).
-fn event_text(event: &AnySyncTimelineEvent) -> Option<String> {
+fn event_text(event: &AnySyncTimelineEvent, raw: &Raw<AnySyncTimelineEvent>) -> Option<String> {
     let AnySyncTimelineEvent::MessageLike(event) = event else {
         return None;
     };
@@ -516,7 +516,9 @@ fn event_text(event: &AnySyncTimelineEvent) -> Option<String> {
             let body = convert::open_text(body, convert::rich(msgtype));
             match attachment {
                 Some(attachment) if body.is_empty() => {
-                    attachment.summary_with(crate::gallery::files(msgtype).len() - 1)
+                    let more = crate::gallery::files(msgtype).len() - 1;
+                    let hidden = crate::spoiler::of_json(Some(raw), None);
+                    convert::files_line(attachment, more, hidden)
                 }
                 _ => body,
             }

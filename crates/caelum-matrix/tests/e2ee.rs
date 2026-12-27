@@ -2593,6 +2593,161 @@ async fn forwarding_messages() {
     anemo.stop().await;
 }
 
+/// The name of a file its sender hides may give away what it shows, so
+/// nothing that cannot hide it says it.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs CAELUM_TEST_HOMESERVER"]
+async fn hidden_files_are_not_named() {
+    const LINE: &str = "File: [spoiler]";
+    let hs = homeserver();
+    let me = unique("me");
+    let friend = unique("friend");
+    register(&hs, &me).await;
+    register(&hs, &friend).await;
+    let other = OtherDevice::sign_in(&hs, &friend).await;
+    let my_id = format!("@{me}:{}", other.client.user_id().unwrap().server_name());
+    let mut create = create_room::v3::Request::new();
+    create.invite = vec![my_id.as_str().try_into().unwrap()];
+    let room = other.client.create_room(create).await.unwrap();
+    let id = ConversationId(room.room_id().to_string());
+    let anemo = Anemo::sign_in(&hs, &me);
+    anemo.handle.send(RoomCommand::Join {
+        target: id.0.clone(),
+        via: Vec::new(),
+    });
+    expect_listed(&anemo, "joined", &id, Some(&|c| c.invite.is_none())).await;
+
+    let sent = room
+        .send_raw(
+            "m.room.message",
+            serde_json::json!({
+                "msgtype": "m.file",
+                "body": "she wins.txt",
+                "url": "mxc://example.org/end",
+                "page.codeberg.everypizza.msc4193.spoiler": true,
+            }),
+        )
+        .await
+        .unwrap()
+        .response
+        .event_id;
+    // In the list of chats and in a notification.
+    let (mut listed, mut notified) = (None, None);
+    let (listed, notified) = anemo
+        .expect("the hidden file", |event| {
+            match event {
+                BackendEvent::Notify(n) if n.conversation == id && n.sender.is_some() => {
+                    notified = Some(n.text.clone());
+                }
+                BackendEvent::Room(RoomEvent::ConversationsReset(list)) => {
+                    let here = list.iter().find(|c| c.id == id);
+                    let line = here.and_then(|c| c.last_message.clone());
+                    listed = line.filter(|line| line.contains("File"));
+                }
+                _ => {}
+            }
+            listed.clone().zip(notified.clone())
+        })
+        .await;
+    assert_eq!(listed, format!("{friend}: {LINE}"));
+    assert_eq!(notified, LINE);
+
+    // Where another message quotes it.
+    anemo
+        .handle
+        .send(ConversationCommand::OpenConversation(id.clone()));
+    let mut reply = RoomMessageEventContent::text_plain("I knew it");
+    reply.relates_to = Some(Relation::Reply(
+        matrix_sdk::ruma::events::relation::Reply::with_event_id(sent.clone()),
+    ));
+    room.send(reply).await.unwrap();
+    let quote = expect_timeline(&anemo, "the quoted file", &id, |messages| {
+        let reply = messages.iter().find(|m| m.body == "I knew it")?;
+        let quote = reply.reply_to.clone()?.body;
+        (quote != "Loading…").then_some(quote)
+    })
+    .await;
+    assert_eq!(quote, LINE);
+
+    // Among the threads.
+    let mut in_thread = RoomMessageEventContent::text_plain("did she?");
+    let thread = Thread::plain(sent.clone(), sent.clone());
+    in_thread.relates_to = Some(Relation::Thread(thread));
+    room.send(in_thread).await.unwrap();
+    expect_timeline(&anemo, "the thread", &id, |messages| {
+        messages.iter().find_map(|m| m.thread.clone())
+    })
+    .await;
+    anemo.handle.send(ThreadCommand::ListThreads {
+        conversation: id.clone(),
+        more: false,
+    });
+    let root = anemo
+        .expect("the list of threads", |e| match e {
+            BackendEvent::Timeline(TimelineEvent::ThreadList { entries, .. }) => {
+                Some(entries[0].body.clone())
+            }
+            _ => None,
+        })
+        .await;
+    assert_eq!(root, LINE);
+
+    // A search finds it by its name, and does not say that.
+    anemo.handle.send(ConversationCommand::Search {
+        conversation: id.clone(),
+        query: "wins".into(),
+    });
+    let found = anemo
+        .expect("the search", |e| match e {
+            BackendEvent::Timeline(TimelineEvent::SearchResults { messages, .. }) => {
+                Some(messages.clone())
+            }
+            _ => None,
+        })
+        .await;
+    let found: Vec<&str> = found.iter().map(|m| m.body.as_str()).collect();
+    assert_eq!(found, [LINE]);
+
+    // One's own, from the moment it is sent.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("he loses.txt");
+    std::fs::write(&path, "sorry").unwrap();
+    anemo.handle.send(MessageCommand::SendFile {
+        conversation: id.clone(),
+        path,
+        caption: String::new(),
+        hidden: true,
+        reply_to: None,
+        mentions: Vec::new(),
+        thread: None,
+    });
+    let (mut line, mut arrived) = (false, false);
+    anemo
+        .expect("the user's own hidden file", |event| {
+            match event {
+                BackendEvent::Room(RoomEvent::ConversationsReset(list)) => {
+                    let here = list.iter().find(|c| c.id == id).unwrap();
+                    let last = here.last_message.clone().unwrap_or_default();
+                    assert!(!last.contains("loses"), "{last}");
+                    line |= last.ends_with(LINE);
+                }
+                BackendEvent::Timeline(TimelineEvent::TimelineReset { messages, .. }) => {
+                    arrived |= messages.iter().any(|m| {
+                        let named = m
+                            .attachment
+                            .as_ref()
+                            .is_some_and(|a| a.name.contains("loses"));
+                        named && m.state == MessageState::Sent
+                    });
+                }
+                _ => {}
+            }
+            (line && arrived).then_some(())
+        })
+        .await;
+    anemo.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs CAELUM_TEST_HOMESERVER"]
 async fn several_files_in_one_message() {

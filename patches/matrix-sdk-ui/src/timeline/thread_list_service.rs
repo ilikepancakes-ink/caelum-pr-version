@@ -28,7 +28,9 @@ use matrix_sdk::{
     task_monitor::BackgroundTaskHandle,
 };
 use matrix_sdk_common::serde_helpers::extract_thread_root;
-use ruma::{MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedUserId};
+use ruma::{
+    MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedUserId, events::AnySyncTimelineEvent, serde::Raw,
+};
 use tokio::sync::Mutex as AsyncMutex;
 use tracing::{error, trace, warn};
 
@@ -87,6 +89,9 @@ pub struct ThreadListItemEvent {
     /// [`TimelineItemContent`] variant (e.g. an unsupported or redacted event
     /// type).
     pub content: Option<TimelineItemContent>,
+
+    /// Caelum patch: the event as it came, for what `content` leaves out.
+    pub original_json: Raw<AnySyncTimelineEvent>,
 }
 
 /// The pagination state of a [`ThreadListService`].
@@ -365,8 +370,17 @@ impl ThreadListService {
         let is_own = room.own_user_id() == sender;
         let sender_profile =
             TimelineDetails::from_initial_value(Profile::load(room, &sender).await);
+        let original_json = timeline_event.raw().clone();
         let content = TimelineItemContent::from_event(room, timeline_event).await;
-        Some(ThreadListItemEvent { event_id, timestamp, sender, is_own, sender_profile, content })
+        Some(ThreadListItemEvent {
+            event_id,
+            timestamp,
+            sender,
+            is_own,
+            sender_profile,
+            content,
+            original_json,
+        })
     }
 
     /// The main loop of the event-cache listener task.

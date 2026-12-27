@@ -16,7 +16,9 @@ use std::sync::Arc;
 
 use imbl::Vector;
 use matrix_sdk::deserialized_responses::TimelineEvent;
-use ruma::{MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedUserId};
+use ruma::{
+    MilliSecondsSinceUnixEpoch, OwnedEventId, OwnedUserId, events::AnySyncTimelineEvent, serde::Raw,
+};
 use tracing::{debug, instrument, warn};
 
 use super::TimelineItemContent;
@@ -76,6 +78,10 @@ pub struct EmbeddedEvent {
     /// This is the transaction ID for a local echo that has not been sent and
     /// the event ID for a local echo that has been sent or a remote event.
     pub identifier: TimelineEventItemId,
+    /// Caelum patch: the event as it came, for what `content` leaves out.
+    pub original_json: Option<Raw<AnySyncTimelineEvent>>,
+    /// Caelum patch: its latest edit as it came, where the timeline has it.
+    pub latest_edit_json: Option<Raw<AnySyncTimelineEvent>>,
 }
 
 impl EmbeddedEvent {
@@ -87,6 +93,8 @@ impl EmbeddedEvent {
             sender_profile: timeline_item.sender_profile.clone(),
             timestamp: timeline_item.timestamp,
             identifier: timeline_item.identifier(),
+            original_json: timeline_item.original_json().cloned(),
+            latest_edit_json: timeline_item.latest_edit_json().cloned(),
         }
     }
 
@@ -139,7 +147,15 @@ impl EmbeddedEvent {
                 let sender_profile = TimelineDetails::from_initial_value(
                     room_data_provider.profile_from_user_id(&sender).await,
                 );
-                Ok(Some(Self { content, sender, sender_profile, timestamp, identifier }))
+                Ok(Some(Self {
+                    content,
+                    sender,
+                    sender_profile,
+                    timestamp,
+                    identifier,
+                    original_json: Some(raw_event),
+                    latest_edit_json: None,
+                }))
             }
             [TimelineAction::HandleAggregation { kind, .. }] => {
                 // As an exception, edits are allowed to be embedded events.
@@ -186,7 +202,15 @@ impl EmbeddedEvent {
                     let sender_profile = TimelineDetails::from_initial_value(
                         room_data_provider.profile_from_user_id(&sender).await,
                     );
-                    Ok(Some(Self { content, sender, sender_profile, timestamp, identifier }))
+                    Ok(Some(Self {
+                        content,
+                        sender,
+                        sender_profile,
+                        timestamp,
+                        identifier,
+                        original_json: Some(raw_event),
+                        latest_edit_json: None,
+                    }))
                 } else {
                     Ok(None)
                 }

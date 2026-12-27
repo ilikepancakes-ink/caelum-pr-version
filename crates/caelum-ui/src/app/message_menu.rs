@@ -362,8 +362,15 @@ impl CaelumApp {
         // Android has no dialog to ask where; it saves to the downloads.
         let can_save = self.hooks.save_download.is_some() || !cfg!(target_os = "android");
         if message.attachment.is_some() && can_save && message.state != MessageState::Sending {
-            for file in std::iter::once(message.clone()).chain(message.further_files()) {
+            let files = std::iter::once(message.clone()).chain(message.further_files());
+            for (file, n) in files.zip(1..) {
                 let label = match &file.attachment {
+                    // Its name may give away what it shows.
+                    Some(_)
+                        if !message.more_files.is_empty() && self.chat.read(cx).covers(&file) =>
+                    {
+                        format!("Save file {n}")
+                    }
                     Some(attachment) if !message.more_files.is_empty() => {
                         format!("Save {}", attachment.name)
                     }

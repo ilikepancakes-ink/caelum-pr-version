@@ -5,7 +5,7 @@ Apache-2.0). The workspace uses this copy through `[patch.crates-io]`.
 Every change is in `patches/matrix-sdk-ui.patch`, which `scripts/vendor.py` checks and
 applies.
 
-Four changes to the code, marked "Caelum patch" in the source:
+Five changes to the code, marked "Caelum patch" in the source:
 
 - The timeline reads polls by their names in the Matrix specification
   (`m.poll.start`, `m.poll.response`, `m.poll.end`), which upstream leaves out,
@@ -20,8 +20,13 @@ Four changes to the code, marked "Caelum patch" in the source:
 - `SyncService` stops with an error where the server says that the account is
   locked (`M_USER_LOCKED`), rather than go offline: as the server can be
   reached, it would come back at once and ask again, without end.
+- `EmbeddedEvent` (a quoted message or a thread's latest) and
+  `ThreadListItemEvent` keep the event's JSON, as `EventTimelineItem` does:
+  their content has only the fields that ruma knows, so not that a file is
+  hidden (MSC4193).
 
 The tests in `tests/` are left out, and with them their entry in `Cargo.toml`.
 
 Drop this patch once a matrix-sdk-ui release reads stable polls, keeps the
-time zone, lists spaces at every level and stops syncing locked accounts.
+time zone, lists spaces at every level, stops syncing locked accounts and
+gives the JSON of quoted messages and threads.
