@@ -288,13 +288,13 @@ impl CaelumApp {
             .section("Notifications".into())
             .child(self.notify_choices(conversation, info.protocol, palette, cx));
         let chosen = self.chat.read(cx).active().and_then(|a| a.media_previews);
-        let pictures = (chosen.is_some() && !conversation.pending()).then(|| {
+        let pictures = (chosen.is_some() && conversation.joined()).then(|| {
             info.section("Pictures".into())
                 .child(self.picture_choices(conversation, palette, cx))
         });
         // Contacts are in the roster's groups; rooms are not in it.
         let grouped = can.groups_rooms || info.details.is_some_and(|d| d.can_remove);
-        let organize = (grouped && !conversation.pending()).then(|| {
+        let organize = (grouped && conversation.joined()).then(|| {
             let title = if can.organize { "Organize" } else { "Groups" };
             info.section(title.into()).child(self.render_organize(
                 can.organize,

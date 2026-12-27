@@ -55,6 +55,7 @@ mod strangers;
 mod threads;
 mod topic;
 mod uploads;
+mod visit;
 #[cfg(target_family = "wasm")]
 mod web;
 mod while_away;
@@ -835,6 +836,10 @@ struct Session {
     threads: HashMap<ConversationId, OpenThread>,
     /// The rooms that show their messages from a day on.
     pasts: HashMap<ConversationId, past::OpenPast>,
+    /// The room the user reads without being in it.
+    visit: Option<visit::OpenVisit>,
+    /// Whether the app is in front, for what is only worth asking then.
+    in_front: tokio::sync::watch::Sender<bool>,
     thread_list: Option<threads::List>,
     grant: Option<qr_login::Grant>,
     /// Sees to messages that come while the user is signed out everywhere.
@@ -1113,6 +1118,8 @@ impl Session {
             timelines: HashMap::new(),
             threads: HashMap::new(),
             pasts: HashMap::new(),
+            visit: None,
+            in_front: tokio::sync::watch::Sender::new(true),
             thread_list: None,
             grant: None,
             while_away,
@@ -1395,6 +1402,9 @@ impl Session {
                             }
                         }
                     }
+                    if let Err(e) = self.settle_visit().await {
+                        log::warn!("the room the user was reading: {e:#}");
+                    }
                     let listed: Vec<Room> = rooms.iter().map(|room| (**room).clone()).collect();
                     previews.refresh(&listed).await;
                     for room in &listed {
@@ -1578,6 +1588,7 @@ impl Session {
                         BackendCommand::Shutdown => break,
                         BackendCommand::SetInForeground(foreground) => {
                             in_background = !foreground;
+                            self.in_front.send_replace(foreground);
                             if foreground && std::mem::take(&mut poll_due) {
                                 self.ask_again(&asked_people);
                             }
@@ -1732,6 +1743,18 @@ impl Session {
     fn is_invite(&self, id: &ConversationId) -> bool {
         self.room(id)
             .is_ok_and(|room| matches!(room.state(), RoomState::Invited | RoomState::Knocked))
+    }
+
+    /// Shows a room the user was invited to, or asked to join.
+    fn open_invite(&mut self, id: ConversationId) {
+        self.ctx.events.send(TimelineEvent::TimelineReset {
+            conversation: id.clone(),
+            messages: Vec::new(),
+        });
+        self.ctx
+            .events
+            .send(TimelineEvent::HistoryExhausted(id.clone()));
+        self.open_invites.insert(id);
     }
 
     /// Joins a room the user was invited to, or declines the invitation.
@@ -2094,6 +2117,7 @@ impl Session {
             open.abort();
         }
         self.pasts.clear();
+        self.visit = None;
         for (_, thread) in self.threads.drain() {
             thread.task.abort();
             thread.follow.abort();
@@ -2187,8 +2211,9 @@ impl Session {
             .context("forwarding the message")
     }
 
-    /// A message of the room's timeline, of its open thread or of those from a
-    /// day on, with the timeline that holds it.
+    /// A message of the room's timeline, of its open thread, of those from a
+    /// day on or of a room the user is not in, with the timeline that holds
+    /// it.
     async fn find_message(
         &mut self,
         conversation: &ConversationId,
@@ -2201,6 +2226,10 @@ impl Session {
                 .ok_or_else(|| anyhow!("that thread is no longer open"))?
         } else if message_id.starts_with(past::PAST_IDS) {
             self.past_timeline(conversation)?
+        } else if message_id.starts_with(visit::VISIT_IDS) {
+            self.visit_to(conversation)
+                .ok_or_else(|| anyhow!("that room is no longer open"))?
+                .timeline()?
         } else {
             self.timeline(conversation).await?
         };
@@ -2238,6 +2267,12 @@ impl Session {
         let (id, first) = (conversation.clone(), root.clone());
         let mut retention = self.retention.clone();
         let mut waiting = self.uploads.waiting();
+        // In a room the user is not in, the SDK knows nobody's name.
+        let names = self.visit_to(&conversation).map(visit::OpenVisit::names);
+        let names = names.unwrap_or_default();
+        let mut named = names.changes();
+        let there = room.clone();
+        let visiting = self.visit_to(&conversation).is_some();
         let task = caelum_core::rt::spawn(async move {
             let mut items: Vector<Arc<TimelineItem>> = items;
             let mut fetched = HashSet::new();
@@ -2247,6 +2282,10 @@ impl Session {
                             waiting: &uploads::Waiting| {
                 let items: Vec<Arc<TimelineItem>> = items.iter().cloned().collect();
                 let mut messages = convert::messages(&items, &own, &HashMap::new(), &mut converted);
+                if visiting {
+                    names.look_up(&there, &messages);
+                    names.apply(&mut messages);
+                }
                 waiting.mark(&items, &mut messages);
                 retention.keep_current(&mut messages);
                 events.send(TimelineEvent::ThreadReset {
@@ -2268,6 +2307,11 @@ impl Session {
                             break;
                         }
                         fetch_replies(&fetcher, &items, &mut fetched);
+                    }
+                    Ok(()) = named.changed() => {
+                        if !send(&items, &retention.borrow(), &waiting.borrow()) {
+                            break;
+                        }
                     }
                     // Messages expired.
                     Ok(()) = retention.changed() => {

@@ -32,16 +32,19 @@ impl Session {
         command: ConversationCommand,
     ) -> Result<()> {
         match command {
+            // What there is of a room the user is not in is on its way since
+            // they asked to read it, and nobody hears what they do there.
+            ConversationCommand::OpenConversation(id)
+            | ConversationCommand::MarkRead(id)
+            | ConversationCommand::SetTyping {
+                conversation: id, ..
+            } if self.visit_to(&id).is_some() => {}
+            ConversationCommand::LoadOlder(id) if self.visit_to(&id).is_some() => {
+                self.load_older_in_visit(id)
+            }
             // An invited room has no timeline until the user joins.
             ConversationCommand::OpenConversation(id) if self.is_invite(&id) => {
-                self.ctx.events.send(TimelineEvent::TimelineReset {
-                    conversation: id.clone(),
-                    messages: Vec::new(),
-                });
-                self.ctx
-                    .events
-                    .send(TimelineEvent::HistoryExhausted(id.clone()));
-                self.open_invites.insert(id);
+                self.open_invite(id)
             }
             ConversationCommand::LoadOlder(id) | ConversationCommand::MarkRead(id)
                 if self.is_invite(&id) => {}
@@ -54,6 +57,7 @@ impl Session {
                 self.thread_list = None;
                 self.close_thread(&id);
                 self.pasts.remove(&id);
+                self.end_visit(&id);
                 if let Some(open) = self.timelines.remove(&id) {
                     open.abort();
                     self.update_subscriptions().await;

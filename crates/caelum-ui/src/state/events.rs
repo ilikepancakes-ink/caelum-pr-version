@@ -347,14 +347,23 @@ impl ChatState {
         match event {
             RoomEvent::ConversationsReset(list) => {
                 account.connection = Connection::Online;
-                let invited = invited(account);
+                let outside = outside(account);
                 let read = read_since(account, &list);
                 account.request_avatars(list.iter().filter_map(|c| c.avatar.as_ref()));
+                // The room the user reads without being in it is not one of
+                // those the server lists.
+                let visited = account.conversations.items().iter();
+                let visited = visited.filter(|c| c.visit.is_some()).cloned();
+                let mut visited: Vec<_> = visited.collect();
+                visited.retain(|c| !list.iter().any(|listed| listed.id == c.id));
                 account.conversations.reset(list);
+                for visited in visited {
+                    account.conversations.upsert(visited);
+                }
                 for (conversation, thread) in read {
                     self.dismiss_notification(&id, &conversation, thread, cx);
                 }
-                self.joined_from_invites(&id, invited);
+                self.joined_from_outside(&id, outside);
                 self.open_ready_conversation(cx);
             }
             RoomEvent::ConversationReady(conversation) => {
@@ -366,14 +375,14 @@ impl ChatState {
                 if is_active && active_conversation.as_ref() == Some(&conversation.id) {
                     conversation.unread = conversation.thread_unread.values().sum();
                 }
-                let invited = invited(account);
+                let outside = outside(account);
                 let read = read_since(account, std::slice::from_ref(&conversation));
                 account.request_avatars(conversation.avatar.as_ref());
                 account.conversations.upsert(conversation);
                 for (conversation, thread) in read {
                     self.dismiss_notification(&id, &conversation, thread, cx);
                 }
-                self.joined_from_invites(&id, invited);
+                self.joined_from_outside(&id, outside);
                 self.open_ready_conversation(cx);
             }
             RoomEvent::ConversationRemoved(conversation) => {
@@ -783,12 +792,14 @@ fn read_since(
     read
 }
 
-fn invited(account: &Account) -> Vec<ConversationId> {
+/// The conversations the user is not in: invited, waiting to be let in, or
+/// only reading.
+fn outside(account: &Account) -> Vec<ConversationId> {
     account
         .conversations
         .items()
         .iter()
-        .filter(|c| c.invite.is_some())
+        .filter(|c| !c.joined())
         .map(|c| c.id.clone())
         .collect()
 }

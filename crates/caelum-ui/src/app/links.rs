@@ -84,7 +84,7 @@ impl CaelumApp {
                 let id = ConversationId(room.clone());
                 let known = self.chat.read(cx).active().is_some_and(|account| {
                     let conversation = account.conversations.get(&id);
-                    conversation.is_some_and(|c| c.invite.is_none())
+                    conversation.is_some_and(|c| c.invite.is_none() && c.visit.is_none())
                         || account.spaces.iter().any(|s| s.id == id)
                 });
                 match known {

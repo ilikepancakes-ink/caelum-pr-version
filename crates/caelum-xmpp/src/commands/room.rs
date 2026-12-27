@@ -80,9 +80,8 @@ impl Session {
             | RoomCommand::SetInSpace { .. }
             | RoomCommand::MoveInSpace { .. }
             | RoomCommand::SetSuggested { .. }
-            | RoomCommand::PreviewRoom { .. }) => {
-                caelum_core::unsupported(Protocol::Xmpp, &command)
-            }
+            | RoomCommand::PreviewRoom { .. }
+            | RoomCommand::Visit(_)) => caelum_core::unsupported(Protocol::Xmpp, &command),
             command @ (RoomCommand::SetPinned { .. }
             | RoomCommand::SetJoinRule { .. }
             | RoomCommand::SetHistoryVisibility { .. }

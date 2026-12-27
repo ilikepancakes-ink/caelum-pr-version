@@ -41,7 +41,8 @@ spec features and MSCs one by one.
 - Start direct chats by user ID, join rooms by alias or ID, and accept or
   decline invitations. Before you join a room by its address, Anemo shows its
   name, topic, members and who can join. Joining a room that takes requests
-  asks to join; its members let you in from the list of them.
+  asks to join; its members let you in from the list of them. A room that
+  anyone may read can be read first, without joining it.
 - Keep strangers out: decline an invitation and block its sender or their whole
   server from inviting you again, or have your server turn all invitations
   down (MSC4155, MSC4380). Pictures in public rooms, or in all of them, can

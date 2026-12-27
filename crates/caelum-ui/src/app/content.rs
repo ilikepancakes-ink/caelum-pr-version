@@ -56,6 +56,8 @@ impl CaelumApp {
         cx: &Context<Self>,
     ) -> AnyElement {
         let results = poll.shows_results();
+        // Those who only read a room have no vote in it.
+        let open = !poll.ended && !self.chat.read(cx).visits();
         let total: usize = poll.answers.iter().map(|a| a.votes).sum::<usize>().max(1);
         let answers =
             poll.answers.iter().enumerate().map(|(ix, answer)| {
@@ -91,14 +93,13 @@ impl CaelumApp {
                     } else {
                         palette.field
                     },
-                    match (poll.ended, chosen) {
-                        (true, true) => palette.accent_subtle,
-                        (true, false) => palette.field,
-                        (false, true) => palette.accent_subtle,
-                        (false, false) => palette.fill_selected,
+                    match (open, chosen) {
+                        (_, true) => palette.accent_subtle,
+                        (false, false) => palette.field,
+                        (true, false) => palette.fill_selected,
                     },
                 )
-                .when(!poll.ended, |d| {
+                .when(open, |d| {
                     d.cursor_pointer()
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.chat

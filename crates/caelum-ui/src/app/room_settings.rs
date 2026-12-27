@@ -78,7 +78,7 @@ impl CaelumApp {
         let conversation = account
             .conversations
             .get(chat.active_conversation.as_ref()?)?;
-        if conversation.pending() || self.room_pages(cx).is_empty() {
+        if !conversation.joined() || self.room_pages(cx).is_empty() {
             return None;
         }
         Some(match conversation.kind {

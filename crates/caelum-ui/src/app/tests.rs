@@ -17,7 +17,7 @@ use caelum_core::{
     ConversationCommand, ConversationId, ConversationKind, FoundMessage, JoinRule, Location,
     MediaCommand, MediaEvent, Message, MessageCommand, MessageKind, PackChange, Protocol,
     RoomCommand, RoomEvent, RoomPreview, SettingsField, SettingsForm, SettingsInput,
-    SettingsOption, Space, SpaceChild, Storage, ThreadCommand, TimelineEvent,
+    SettingsOption, Space, SpaceChild, Storage, ThreadCommand, ThreadSummary, TimelineEvent, Visit,
 };
 use gpui::{AppContext as _, Focusable as _, TestAppContext, VisualTestContext};
 
@@ -2632,6 +2632,158 @@ fn a_room_is_shown_before_it_is_joined(cx: &mut TestAppContext) {
     assert!(answered(&cx));
     draw(&mut cx);
     assert!(room_commands(&rx).is_empty(), "looking does not join");
+}
+
+#[gpui::test]
+fn a_room_can_be_read_before_it_is_joined(cx: &mut TestAppContext) {
+    let (mut cx, app, chat, rx, _dir, id) = chat_fixture(cx);
+    let cats = ConversationId("!cats:example.org".into());
+    let preview = |world_readable, space| RoomPreview {
+        room: SpaceChild {
+            id: cats.clone(),
+            name: "Cats".into(),
+            topic: None,
+            avatar: None,
+            members: 3,
+            joined: false,
+            space,
+            suggested: false,
+            alias: None,
+        },
+        join_rule: Some(JoinRule::Public),
+        world_readable,
+    };
+    let apply = |cx: &mut VisualTestContext, event| {
+        chat.update(cx, |chat, cx| {
+            chat.apply_test_event(id.clone(), BackendEvent::Room(event), cx)
+        });
+        cx.run_until_parked();
+        draw(cx);
+    };
+    let look = |cx: &mut VisualTestContext, preview| {
+        chat.update(cx, |chat, cx| chat.look_at(cats.0.clone(), cx));
+        let event = RoomEvent::RoomPreview {
+            target: cats.0.clone(),
+            result: Ok(preview),
+        };
+        apply(cx, event);
+        cx.debug_bounds("preview-read").is_some()
+    };
+    assert!(!look(&mut cx, preview(false, false)), "its members' only");
+    assert!(
+        !look(&mut cx, preview(true, true)),
+        "spaces have no messages"
+    );
+    assert!(look(&mut cx, preview(true, false)));
+    room_commands(&rx);
+    chat.update(&mut cx, |chat, cx| chat.visit_previewed(cx));
+    assert!(matches!(
+        &room_commands(&rx)[..],
+        [RoomCommand::Visit(asked)] if **asked == preview(true, false)
+    ));
+
+    // Its messages show, and nothing that takes being in it.
+    let mut visited = Conversation::new(cats.0.clone(), "Cats", ConversationKind::Group);
+    visited.visit = Some(Visit {
+        join_rule: Some(JoinRule::Public),
+    });
+    apply(&mut cx, RoomEvent::ConversationUpserted(visited));
+    apply(&mut cx, RoomEvent::ConversationReady(cats.clone()));
+    let mut message = Message::text("m1", "@bo:example.org", "Meow", 1);
+    message.event_id = Some("$m1".into());
+    message.thread = Some(ThreadSummary {
+        replies: 1,
+        latest: None,
+    });
+    let mut alone = Message::text("m2", "@bo:example.org", "Purr", 2);
+    alone.event_id = Some("$m2".into());
+    chat.update(&mut cx, |chat, cx| {
+        assert_eq!(chat.active_conversation.as_ref(), Some(&cats));
+        assert!(chat.visits());
+        let event = TimelineEvent::TimelineReset {
+            conversation: cats.clone(),
+            messages: vec![message, alone],
+        };
+        chat.apply_test_event(id.clone(), BackendEvent::Timeline(event), cx);
+    });
+    cx.run_until_parked();
+    draw(&mut cx);
+    assert!(cx.debug_bounds("visit-join").is_some());
+    for absent in ["search", "room-menu", "threads"] {
+        assert!(cx.debug_bounds(absent).is_none(), "{absent}");
+    }
+    let menu = |cx: &mut VisualTestContext, message: &str| {
+        app.update(cx, |app, cx| {
+            app.open_message_menu(message.into(), gpui::Point::default(), cx)
+        });
+        menu_labels(&app, cx)
+    };
+    assert_eq!(menu(&mut cx, "m1"), ["Open thread", "Copy text", "Forward"]);
+    assert_eq!(menu(&mut cx, "m2"), ["Copy text", "Forward"]);
+    app.update(&mut cx, |app, cx| app.close_message_menu(cx));
+
+    // It is there while it is open, whatever the server lists.
+    let listed = |ids: &[&str]| {
+        let rooms = ids.iter();
+        let rooms = rooms.map(|id| Conversation::new(*id, "Room", ConversationKind::Group));
+        RoomEvent::ConversationsReset(rooms.collect())
+    };
+    apply(&mut cx, listed(&["!a:example.org"]));
+    assert!(chat.read_with(&cx, |chat, _| chat.visits()));
+    conversation_commands(&rx);
+    chat.update(&mut cx, |chat, _| chat.join_visited());
+    assert!(matches!(
+        &room_commands(&rx)[..],
+        [RoomCommand::Join { target, .. }] if *target == cats.0
+    ));
+    apply(&mut cx, listed(&["!a:example.org", &cats.0]));
+    assert!(!chat.read_with(&cx, |chat, _| chat.visits()));
+    assert!(
+        conversation_commands(&rx)
+            .iter()
+            .any(|c| matches!(c, ConversationCommand::LoadOlder(room) if *room == cats)),
+        "its live messages load"
+    );
+    assert!(cx.debug_bounds("visit-join").is_none());
+    assert!(cx.debug_bounds("search").is_some());
+}
+
+#[gpui::test]
+fn a_room_read_without_joining_is_gone_once_closed(cx: &mut TestAppContext) {
+    use super::sidebar::SidebarRow;
+    let (mut cx, app, chat, _rx, _dir, id) = chat_fixture(cx);
+    let cats = ConversationId("!cats:example.org".into());
+    let sections = |cx: &mut VisualTestContext| {
+        app.update(cx, |app, cx| {
+            let rows = app.sidebar_rows(cx).into_iter();
+            let rows = rows.filter_map(|row| match row {
+                SidebarRow::Section { label, .. } => Some(label),
+                _ => None,
+            });
+            rows.collect::<Vec<_>>()
+        })
+    };
+    chat.update(&mut cx, |chat, cx| {
+        let mut visited = Conversation::new(cats.0.clone(), "Cats", ConversationKind::Group);
+        visited.visit = Some(Visit::default());
+        for event in [
+            RoomEvent::ConversationUpserted(visited),
+            RoomEvent::ConversationReady(cats.clone()),
+        ] {
+            chat.apply_test_event(id.clone(), BackendEvent::Room(event), cx);
+        }
+    });
+    assert_eq!(
+        sections(&mut cx),
+        ["Not joined", "Direct messages", "Rooms"]
+    );
+    chat.update(&mut cx, |chat, cx| {
+        chat.open_conversation(ConversationId("!a:example.org".into()), cx);
+        let account = chat.active().unwrap();
+        assert!(account.conversations.get(&cats).is_none());
+        assert!(account.timelines.get(&cats).is_none());
+    });
+    assert_eq!(sections(&mut cx), ["Direct messages", "Rooms"]);
 }
 
 #[gpui::test]

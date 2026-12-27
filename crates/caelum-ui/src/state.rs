@@ -15,7 +15,7 @@ use caelum_core::{
     AccountCommand, AccountHandle, AccountId, AttachmentKind, BackendCommand, BackendEvent,
     BackendTask, Capabilities, Conversation, ConversationCommand, ConversationDetails,
     ConversationId, ConversationList, ConversationSecurity, Device, EncryptionCommand,
-    EncryptionStatus, IdentityChange, ImagePack, InviteRules, KeyTrust, LinkedAddress,
+    EncryptionStatus, Features, IdentityChange, ImagePack, InviteRules, KeyTrust, LinkedAddress,
     LoginRequest, MediaCommand, MediaPreviews, Member, Message, MessageCommand, MessageKind,
     MessageState, Notification, NotifyLevel, OwnPresence, PackChange, PreviewSource, PreviewedLink,
     Protocol, PushEndpoint, ResetAuth, RoomCommand, Runtime, SessionEnd, SignInCode, SignInQr,
@@ -293,7 +293,7 @@ impl Account {
             || self
                 .conversations
                 .get(&room.id)
-                .is_some_and(|c| c.invite.is_none())
+                .is_some_and(|c| c.invite.is_none() && c.visit.is_none())
     }
 
     /// The picture known by `key`, once loaded.
@@ -1136,6 +1136,11 @@ impl ChatState {
         self.active_account.as_ref().and_then(|id| self.account(id))
     }
 
+    fn active_mut(&mut self) -> Option<&mut Account> {
+        let id = self.active_account.clone()?;
+        self.account_mut(&id)
+    }
+
     /// What the active account can do, or nothing without one.
     pub fn capabilities(&self) -> Capabilities {
         self.active()
@@ -1519,7 +1524,7 @@ impl ChatState {
             .conversations
             .items()
             .iter()
-            .filter(|c| c.kind == caelum_core::ConversationKind::Group && !c.pending())
+            .filter(|c| c.kind == caelum_core::ConversationKind::Group && c.joined())
             .map(|c| (c.id.clone(), c.name.clone()));
         let spaces = account
             .spaces
@@ -1867,9 +1872,16 @@ impl ChatState {
         self.past = None;
         self.thread_list = None;
         if let (Some(conversation), Some(account)) =
-            (self.active_conversation.take(), self.active())
+            (self.active_conversation.take(), self.active_mut())
         {
-            account.send(ConversationCommand::CloseConversation(conversation));
+            account.send(ConversationCommand::CloseConversation(conversation.clone()));
+            // One the user is not in is there only while they read it.
+            let known = account.conversations.get(&conversation);
+            if known.is_some_and(|c| c.visit.is_some()) {
+                account.conversations.remove(&conversation);
+                account.timelines.remove(&conversation);
+                account.details.remove(&conversation);
+            }
         }
         self.before_page = None;
         self.marked_read = None;
@@ -3097,6 +3109,60 @@ impl ChatState {
         }
     }
 
+    /// Whether the open conversation is a room the user reads without being
+    /// in it.
+    pub fn visits(&self) -> bool {
+        let open = self.active().zip(self.active_conversation.as_ref());
+        open.and_then(|(account, id)| account.conversations.get(id))
+            .is_some_and(|c| c.visit.is_some())
+    }
+
+    /// What can be done with the messages of the open conversation.
+    pub fn features(&self) -> Features {
+        let all = self
+            .active()
+            .map_or(Features::NONE, |a| a.protocol.features());
+        match self.visits() {
+            // Only those in a room write there; anyone reads its threads.
+            true => Features {
+                threads: all.threads,
+                ..Features::NONE
+            },
+            false => all,
+        }
+    }
+
+    /// Whether the user can read the room shown in the dialog without joining
+    /// it.
+    pub fn can_visit(&self, preview: &caelum_core::RoomPreview) -> bool {
+        let known = |a: &Account| a.conversations.get(&preview.room.id).is_some();
+        preview.world_readable && !preview.room.space && self.active().is_some_and(|a| !known(a))
+    }
+
+    /// Shows the messages of the room shown in the dialog, which the user does
+    /// not join.
+    pub fn visit_previewed(&mut self, cx: &mut Context<Self>) {
+        let Some(room) = self.previewed.take() else {
+            return;
+        };
+        if let Some(Ok(preview)) = room.result {
+            // One room at a time is read so.
+            if self.visits() {
+                self.close_conversation(cx);
+            }
+            self.after_joining = room.message;
+            self.send_active(RoomCommand::Visit(Box::new(preview)));
+        }
+        cx.notify();
+    }
+
+    /// Joins the open room, which the user only reads until then.
+    pub fn join_visited(&mut self) {
+        if let Some(room) = self.active_conversation.clone().filter(|_| self.visits()) {
+            self.join(room.0);
+        }
+    }
+
     fn join_at(&mut self, target: String, via: Vec<String>, message: Option<String>) {
         self.after_joining = message;
         self.send_active(RoomCommand::Join { target, via });
@@ -3192,21 +3258,18 @@ impl ChatState {
         }
     }
 
-    /// After the user joined conversations they were invited to: their
-    /// timelines start over, so history can load, and the open one loads it.
-    fn joined_from_invites(&mut self, account_id: &AccountId, invited: Vec<ConversationId>) {
+    /// After the user joined some of the conversations they were `outside` of:
+    /// their timelines start over, so history can load, and the open one
+    /// loads it.
+    fn joined_from_outside(&mut self, account_id: &AccountId, outside: Vec<ConversationId>) {
         let active = (self.active_account.as_ref() == Some(account_id))
             .then(|| self.active_conversation.clone())
             .flatten();
         let Some(account) = self.account_mut(account_id) else {
             return;
         };
-        for id in invited {
-            if account
-                .conversations
-                .get(&id)
-                .is_none_or(|c| c.invite.is_some())
-            {
+        for id in outside {
+            if account.conversations.get(&id).is_none_or(|c| !c.joined()) {
                 continue;
             }
             let timeline = account.timelines.entry(id.clone());

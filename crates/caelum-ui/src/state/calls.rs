@@ -263,7 +263,7 @@ impl ChatState {
         };
         let group = conversation.kind == caelum_core::ConversationKind::Group;
         self.calls.device.is_some()
-            && !conversation.pending()
+            && conversation.joined()
             && (!group || account.protocol.capabilities().group_calls)
     }
 

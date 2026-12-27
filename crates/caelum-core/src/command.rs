@@ -460,6 +460,11 @@ pub enum RoomCommand {
         /// Servers to reach it through.
         via: Vec<String>,
     },
+    /// Show the messages of a room, as `RoomPreview` gave it, that anyone may
+    /// read, without joining it; answered by `ConversationReady`, with the
+    /// room as one the user [visits](crate::Conversation::visit). It ends when
+    /// the conversation closes.
+    Visit(Box<RoomPreview>),
     /// Create a group chat and invite people to it; answered by
     /// `ConversationReady` once it is set up. A `private` one is for its
     /// members only, and encrypted.

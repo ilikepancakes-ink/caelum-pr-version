@@ -322,11 +322,9 @@ impl Session {
             Err(e) => return Err(e).into_anyhow(),
         };
         crate::forget_not_encrypted(&room).await;
-        self.ctx
-            .events
-            .send(RoomEvent::ConversationReady(ConversationId(
-                room.room_id().to_string(),
-            )));
+        let id = ConversationId(room.room_id().to_string());
+        self.settle_visit().await?;
+        self.ctx.events.send(RoomEvent::ConversationReady(id));
         Ok(())
     }
 }

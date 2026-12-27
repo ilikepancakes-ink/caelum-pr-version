@@ -3,7 +3,7 @@
 
 //! The menu of a message: quick reactions, and what can be done with it.
 
-use caelum_core::{Features, MessageKind, MessageState, Protocol, ReportTarget, RoomCommand};
+use caelum_core::{MessageKind, MessageState, Protocol, ReportTarget, RoomCommand};
 use gpui::{
     Bounds, Context, IntoElement, ParentElement as _, Pixels, Point, SharedString, Styled as _,
     Window, div,
@@ -102,12 +102,9 @@ impl CaelumApp {
         else {
             return items;
         };
-        let features = self
-            .chat
-            .read(cx)
-            .active()
-            .map(|a| a.protocol.features())
-            .unwrap_or(Features::NONE);
+        let features = self.chat.read(cx).features();
+        // In a room the user only reads, there is nobody to tell anything.
+        let visits = self.chat.read(cx).visits();
         let entity = cx.entity();
         // Leaves the menu open, as for asking before deleting.
         let stay = |act: fn(&mut Self, &mut Context<Self>)| {
@@ -252,14 +249,16 @@ impl CaelumApp {
             && sent
             && self.chat.read(cx).thread.is_none()
             && message.kind != MessageKind::Redacted
+            // Those not in the room start none.
+            && (!visits || message.in_thread.is_some() || message.thread.is_some())
         {
             let root = super::message::thread_root(&message);
             items.push(MenuItem::action(
                 format!("reply-in-thread-{}", message.id),
                 Icon::MessagesSquare,
-                match message.in_thread {
-                    Some(_) => "Open thread",
-                    None => "Reply in a thread",
+                match visits || message.in_thread.is_some() {
+                    true => "Open thread",
+                    false => "Reply in a thread",
                 },
                 self.menu_action(cx, move |this, window, cx| {
                     this.open_thread(root.clone(), window, cx);
@@ -436,7 +435,7 @@ impl CaelumApp {
             && message.kind != MessageKind::Redacted;
         let report = report_id
             .zip(room_id)
-            .filter(|_| !message.own && message.state != MessageState::Sending);
+            .filter(|_| !visits && !message.own && message.state != MessageState::Sending);
         if (report.is_some() || deletable)
             && items
                 .last()

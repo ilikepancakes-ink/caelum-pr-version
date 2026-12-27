@@ -205,6 +205,10 @@ impl Timelines {
     pub fn entry(&mut self, id: ConversationId) -> &mut Timeline {
         self.0.entry(id).or_default()
     }
+
+    pub fn remove(&mut self, id: &ConversationId) {
+        self.0.remove(id);
+    }
 }
 
 #[cfg(test)]

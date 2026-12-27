@@ -66,7 +66,7 @@ impl CaelumApp {
             .active()
             .zip(chat.active_conversation.as_ref())
             .and_then(|(account, id)| account.conversations.get(id))
-            .is_some_and(|c| c.kind == ConversationKind::Group && !c.pending());
+            .is_some_and(|c| c.kind == ConversationKind::Group && c.joined());
         if group && self.show_members && chat.open_members().is_none() {
             self.chat.update(cx, |chat, _| chat.list_members());
         }

@@ -255,10 +255,7 @@ impl CaelumApp {
     }
 
     fn message_features(&self, cx: &gpui::App) -> Features {
-        self.chat
-            .read(cx)
-            .active()
-            .map_or(Features::NONE, |a| a.protocol.features())
+        self.chat.read(cx).features()
     }
 
     /// Whether the user verified this device, or never has to.

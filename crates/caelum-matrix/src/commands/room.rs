@@ -37,6 +37,7 @@ impl Session {
                 suggested,
             } => self.set_suggested(space, room, suggested).await?,
             RoomCommand::PreviewRoom { target, via } => self.preview_room(target, &via),
+            RoomCommand::Visit(preview) => self.visit(*preview)?,
             RoomCommand::Invite {
                 conversation,
                 address,

@@ -366,7 +366,7 @@ impl CaelumApp {
                 .zip(chat.active_conversation.as_ref())
                 .and_then(|(account, id)| account.conversations.get(id));
             (
-                conversation.is_some_and(|c| c.kind == ConversationKind::Group && !c.pending()),
+                conversation.is_some_and(|c| c.kind == ConversationKind::Group && c.joined()),
                 conversation.and_then(|c| c.peer.as_ref().map(|p| p.user_id.clone())),
             )
         };
@@ -399,7 +399,7 @@ impl CaelumApp {
             .active()
             .zip(chat.active_conversation.as_ref())
             .and_then(|(account, id)| account.conversations.get(id))
-            .filter(|c| !c.pending())?;
+            .filter(|c| c.joined())?;
         let group = conversation.kind == ConversationKind::Group;
         if self.open.show_details {
             return Some(match group {
@@ -759,7 +759,7 @@ impl CaelumApp {
                 let open = chat.active_conversation.as_ref().is_some_and(|id| {
                     chat.active()
                         .and_then(|a| a.conversations.get(id))
-                        .is_some_and(|c| !c.pending())
+                        .is_some_and(|c| c.joined())
                 });
                 if open && chat.thread.is_none() {
                     this.open_search(window, cx);

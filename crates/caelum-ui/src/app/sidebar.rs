@@ -243,7 +243,7 @@ impl CaelumApp {
             .items()
             .iter()
             .filter(|c| in_view.as_ref().is_none_or(|v| v.contains(&c.id)))
-            .filter(|c| shown(c))
+            .filter(|c| c.visit.is_none() && shown(c))
             .collect();
         let request = |c: &&&Conversation| c.invite.is_some() || c.contact_request;
         let mut rows = Vec::new();
@@ -260,6 +260,11 @@ impl CaelumApp {
                     .map(|c| SidebarRow::Conversation(c.id.clone())),
             );
         };
+        // The room the user reads without being in it, whatever narrows the
+        // list: it is what is open.
+        let visited = account.conversations.items().iter();
+        let visited: Vec<&Conversation> = visited.filter(|c| c.visit.is_some()).collect();
+        push(&mut rows, "Not joined", None, visited.iter().collect());
         push(
             &mut rows,
             "Requests",

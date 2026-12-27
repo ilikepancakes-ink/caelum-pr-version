@@ -1781,6 +1781,17 @@ impl Client {
         self.base_client().get_room(room_id).map(|room| Room::new(self.clone(), room))
     }
 
+    /// Get a room to read without being in it, which works where its history
+    /// is world-readable.
+    ///
+    /// Caelum patch: upstream has [`Room`]s only for those the user is in, was
+    /// in or was invited to. One that is not known yet counts as left. Nothing
+    /// syncs it.
+    pub fn room_to_read(&self, room_id: &RoomId) -> Room {
+        let room = self.base_client().get_or_create_room(room_id, RoomState::Left);
+        Room::new(self.clone(), room)
+    }
+
     /// Gets the preview of a room, whether the current user has joined it or
     /// not.
     pub async fn get_room_preview(

@@ -51,9 +51,12 @@ use matrix_sdk::ruma::events::key::verification::VerificationMethod;
 use matrix_sdk::ruma::events::key::verification::request::ToDeviceKeyVerificationRequestEvent;
 use matrix_sdk::ruma::events::receipt::ReceiptThread;
 use matrix_sdk::ruma::events::relation::Thread;
+use matrix_sdk::ruma::events::room::history_visibility::{
+    HistoryVisibility, RoomHistoryVisibilityEventContent,
+};
 use matrix_sdk::ruma::events::room::message::{MessageType, Relation, RoomMessageEventContent};
 use matrix_sdk::ruma::events::{
-    AnySyncMessageLikeEvent, AnySyncTimelineEvent, SyncMessageLikeEvent,
+    AnySyncMessageLikeEvent, AnySyncTimelineEvent, InitialStateEvent, SyncMessageLikeEvent,
 };
 use matrix_sdk_crypto::store::types::DehydratedDeviceKey;
 use tokio::sync::mpsc;
@@ -1043,6 +1046,186 @@ async fn a_room_shows_its_messages_from_a_day_on() {
         })
         .await;
     assert_eq!(reason, "There are no messages from that day on.");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a homeserver; see the module docs"]
+async fn a_public_room_is_read_without_joining_it() {
+    let hs = homeserver();
+    let (user, friend) = (unique("user"), unique("friend"));
+    for name in [&user, &friend] {
+        register(&hs, name).await;
+    }
+    let friend = OtherDevice::sign_in(&hs, &friend).await.client;
+    let account = friend.account();
+    account.set_display_name(Some("Frida")).await.unwrap();
+    let mut request = create_room::v3::Request::new();
+    request.preset = Some(create_room::v3::RoomPreset::PublicChat);
+    request.name = Some("Open house".into());
+    request.topic = Some("Come and look".into());
+    let closed = ConversationId({
+        let room = friend.create_room(request.clone()).await.unwrap();
+        room.room_id().to_string()
+    });
+    let visibility = RoomHistoryVisibilityEventContent::new(HistoryVisibility::WorldReadable);
+    request.initial_state = vec![InitialStateEvent::with_empty_state_key(visibility).to_raw_any()];
+    let room = friend.create_room(request).await.unwrap();
+    let id = ConversationId(room.room_id().to_string());
+    let say = async |body: String| {
+        let content = RoomMessageEventContent::text_plain(body);
+        room.send(content).await.unwrap().response.event_id
+    };
+    let mut root = None;
+    for n in 0..60 {
+        root = Some(say(format!("message {n}")).await);
+    }
+    let root = root.unwrap();
+    // The newest event is a reply in a thread, which is not one of the room's
+    // own messages.
+    let mut reply = RoomMessageEventContent::text_plain("in the thread");
+    reply.relates_to = Some(Relation::Thread(Thread::plain(root.clone(), root.clone())));
+    room.send(reply).await.unwrap();
+
+    let anemo = Anemo::sign_in(&hs, &user);
+    let preview = async |room: &ConversationId| {
+        anemo.handle.send(RoomCommand::PreviewRoom {
+            target: room.0.clone(),
+            via: Vec::new(),
+        });
+        anemo
+            .expect("what the server says about it", |e| match e {
+                BackendEvent::Room(RoomEvent::RoomPreview { target, result })
+                    if *target == room.0 =>
+                {
+                    Some(result.clone())
+                }
+                _ => None,
+            })
+            .await
+            .unwrap()
+    };
+
+    // Only its members may read it.
+    let closed = preview(&closed).await;
+    assert!(!closed.world_readable);
+    anemo.handle.send(RoomCommand::Visit(Box::new(closed)));
+    let error = anemo
+        .expect("why it cannot be read", |e| match e {
+            BackendEvent::Error(error) => Some(error.clone()),
+            _ => None,
+        })
+        .await;
+    assert!(error.contains("cannot show this room"), "{error}");
+
+    let open = preview(&id).await;
+    assert!(open.world_readable && !open.room.joined);
+    anemo.handle.send(RoomCommand::Visit(Box::new(open)));
+    anemo
+        .expect("the room", |e| match e {
+            BackendEvent::Room(RoomEvent::ConversationUpserted(c)) if c.id == id => {
+                (c.visit.is_some() && c.name == "Open house").then_some(())
+            }
+            _ => None,
+        })
+        .await;
+    assert_eq!(anemo.ready("its messages").await, id);
+    for command in [
+        ConversationCommand::OpenConversation(id.clone()),
+        ConversationCommand::MarkRead(id.clone()),
+    ] {
+        anemo.handle.send(command);
+    }
+    let bodies = |messages: &[Message]| -> Vec<String> {
+        let texts = messages.iter().filter(|m| m.kind != MessageKind::Change);
+        texts.map(|m| m.body.clone()).collect()
+    };
+    let shown = expect_timeline(&anemo, "names", &id, |messages| {
+        let texts = || messages.iter().filter(|m| m.kind == MessageKind::Text);
+        let named = texts().count() > 0 && texts().all(|m| m.sender_name == "Frida");
+        named.then(|| messages.to_vec())
+    })
+    .await;
+    let newest = shown.iter().rfind(|m| m.kind == MessageKind::Text).unwrap();
+    assert_eq!(newest.body, "message 59");
+    assert_eq!(newest.thread.as_ref().map(|t| t.replies), Some(1));
+
+    // Back to the first one.
+    let mut all = shown;
+    for _ in 0..20 {
+        if bodies(&all).contains(&"message 0".into()) {
+            break;
+        }
+        let known = all.len();
+        anemo
+            .handle
+            .send(ConversationCommand::LoadOlder(id.clone()));
+        all = expect_timeline(&anemo, "older messages", &id, |messages| {
+            (messages.len() > known).then(|| messages.to_vec())
+        })
+        .await;
+    }
+    let wanted: Vec<_> = (0..60).map(|n| format!("message {n}")).collect();
+    assert_eq!(bodies(&all), wanted);
+
+    // What is sent meanwhile, more than once.
+    for body in ["just now", "and now"] {
+        say(body.into()).await;
+        expect_timeline(&anemo, body, &id, |messages| {
+            (bodies(messages).last()? == body).then_some(())
+        })
+        .await;
+    }
+
+    anemo.handle.send(ThreadCommand::OpenThread {
+        conversation: id.clone(),
+        root: root.to_string(),
+    });
+    anemo
+        .handle
+        .send(ThreadCommand::LoadOlderInThread(id.clone()));
+    expect_thread(&anemo, "the thread, with names", &id, |messages| {
+        let reply = messages.iter().find(|m| m.body == "in the thread")?;
+        (reply.sender_name == "Frida").then_some(())
+    })
+    .await;
+    // Nobody is told.
+    let members = room
+        .members(matrix_sdk::RoomMemberships::all())
+        .await
+        .unwrap();
+    assert_eq!(members.len(), 1);
+
+    // Once the user is in, it goes on as any other.
+    anemo.handle.send(RoomCommand::Join {
+        target: id.0.clone(),
+        via: Vec::new(),
+    });
+    assert_eq!(anemo.ready("joined").await, id);
+    let joined = |c: &caelum_core::Conversation| c.joined();
+    expect_listed(&anemo, "one of the user's", &id, Some(&joined)).await;
+    anemo.handle.send(MessageCommand::SendText {
+        conversation: id.clone(),
+        body: "Hello from inside".into(),
+        reply_to: None,
+        mentions: Vec::new(),
+        thread: None,
+        preview: None,
+    });
+    expect_timeline(&anemo, "the user's own message", &id, |messages| {
+        let own = messages.iter().find(|m| m.body == "Hello from inside")?;
+        (own.own && matches!(own.state, MessageState::Sent | MessageState::Read)).then_some(())
+    })
+    .await;
+    let start = std::time::Instant::now();
+    say("Welcome".into()).await;
+    expect_timeline(&anemo, "an answer", &id, |messages| {
+        (bodies(messages).last()? == "Welcome").then_some(())
+    })
+    .await;
+    assert!(
+        start.elapsed() < Duration::from_secs(8),
+        "it comes by sync, not by asking now and then"
+    );
 }
 
 /// Waits for the open thread's timeline, as `expect_timeline` does.

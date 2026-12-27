@@ -10,7 +10,7 @@ use super::info::Info;
 use super::open::{Panel, SideTab};
 use caelum_core::{
     AccountId, ContactStatus, Conversation, ConversationDetails, ConversationKind, DeviceTrust,
-    IdentityTrust, Protocol, Voice,
+    IdentityTrust, JoinRule, Protocol, Visit, Voice,
 };
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -63,7 +63,7 @@ impl CaelumApp {
     ) -> Option<AnyElement> {
         // The details, where they are open, ask themselves.
         let asked_in_details =
-            self.open.show_details && self.open.tab == SideTab::Info && !conversation.pending();
+            self.open.show_details && self.open.tab == SideTab::Info && conversation.joined();
         let (tone, mark, text, actions) = if self.open.confirm_leave && !asked_in_details {
             (
                 Tone::Warning,
@@ -490,6 +490,7 @@ impl CaelumApp {
         let room = details
             .and_then(|d| d.room.as_ref())
             .filter(|_| !in_thread && !pending);
+        let visit = conversation.visit;
         let voice = details.map(|d| d.voice).unwrap_or_default();
         let drop_wash = palette.brand_wash;
         div()
@@ -501,7 +502,10 @@ impl CaelumApp {
             .bg(palette.background)
             // Files dragged here from the desktop are attached when dropped.
             .when(
-                !pending && voice == Voice::Granted && ended.is_none() && past.is_none(),
+                conversation.joined()
+                    && voice == Voice::Granted
+                    && ended.is_none()
+                    && past.is_none(),
                 |d| {
                     d.drag_over::<gpui::ExternalPaths>(move |style, _, _, _| style.bg(drop_wash))
                         .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| {
@@ -526,6 +530,7 @@ impl CaelumApp {
                 _ if let Some(from_ms) = past => {
                     d.child(self.render_past_bar(from_ms, palette, cx))
                 }
+                _ if let Some(visit) = visit => d.child(self.render_visit_bar(visit, palette, cx)),
                 Voice::Granted => d.child(self.render_composer(palette, window, cx)),
                 _ => d.child(self.render_voiceless(voice, palette, cx)),
             })
@@ -545,6 +550,47 @@ impl CaelumApp {
             Icon::UserRound,
             "Your server signed this device out.",
             vec![action.into_any_element()],
+            palette,
+        )
+        // At the pane's foot, its line is on the messages' side.
+        .border_b_0()
+        .border_t_1()
+        .into_any_element()
+    }
+
+    /// In place of the composer in a room the user reads without being in it.
+    fn render_visit_bar(
+        &self,
+        visit: Visit,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let join = match visit.join_rule {
+            Some(JoinRule::Invite) => None,
+            Some(JoinRule::Knock) => Some("Ask to join"),
+            _ => Some("Join"),
+        };
+        let text = match join {
+            Some(_) => "You are reading this room without being in it.",
+            None => "You are reading this room without being in it. Only people invited can join.",
+        };
+        let join = join.map(|label| {
+            button(
+                "visit-join",
+                label,
+                ButtonKind::Primary,
+                palette,
+                cx.listener(|this, _, _, cx| {
+                    this.chat.update(cx, |chat, _| chat.join_visited());
+                }),
+            )
+            .into_any_element()
+        });
+        notice(
+            Tone::Info,
+            Icon::Eye,
+            text,
+            join.into_iter().collect(),
             palette,
         )
         // At the pane's foot, its line is on the messages' side.
@@ -613,7 +659,7 @@ impl CaelumApp {
         let protocol = account.protocol;
         match panel {
             Panel::Days => self.render_days(palette, cx).into_iter().collect(),
-            Panel::Notify if conversation.pending() => Vec::new(),
+            Panel::Notify if !conversation.joined() => Vec::new(),
             Panel::Notify => vec![
                 self.render_notify(conversation, protocol, palette, cx)
                     .into_any_element(),

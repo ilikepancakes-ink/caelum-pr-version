@@ -26,6 +26,11 @@ The changes to the code, marked "Caelum patch" in the source:
   fresh one after the client was restarted. Upstream does that every week, but
   only for as long as the client runs that opened the secret storage.
   `DehydratedDevices::cache_key` is public.
+- `Client::room_to_read` gives a `Room` for one the user is not in, to read it
+  where its history is world-readable.
+- A timeline around an event (`TimelineFocus::Event`) can go on forwards after
+  it reached the newest, and then finds what came meanwhile. Upstream gives up
+  there for good.
 
 The integration tests are left out, and with them their entry in `Cargo.toml`.
 

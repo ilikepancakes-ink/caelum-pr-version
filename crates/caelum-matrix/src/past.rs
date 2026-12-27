@@ -22,6 +22,7 @@ use matrix_sdk_ui::timeline::{
 };
 
 use crate::error::SdkResult as _;
+use crate::visit::OpenVisit;
 use crate::{Session, convert, fetch_replies, load_page};
 
 /// What the ids of the messages start with, for finding their timeline.
@@ -52,6 +53,10 @@ impl Session {
         let room = self.room(&conversation)?;
         let events = self.ctx.events.clone();
         let mut retention = self.retention.clone();
+        // In a room the user is not in, the SDK knows nobody's name.
+        let names = self.visit_to(&conversation).map(OpenVisit::names);
+        let visiting = names.is_some();
+        let names = names.unwrap_or_default();
         let place = Arc::new(OnceLock::new());
         let found = place.clone();
         let id = conversation.clone();
@@ -71,10 +76,15 @@ impl Session {
             let own = convert::Own::of(&room);
             let mut converted = convert::Converted::default();
             let mut fetched = HashSet::new();
+            let mut named = names.changes();
             let (mut items, mut stream) = timeline.subscribe().await;
             loop {
                 let shown: Vec<_> = items.iter().cloned().collect();
                 let mut messages = convert::messages(&shown, &own, &HashMap::new(), &mut converted);
+                if visiting {
+                    names.look_up(&room, &messages);
+                    names.apply(&mut messages);
+                }
                 retention.borrow_and_update().keep_current(&mut messages);
                 let conversation = id.clone();
                 if !events.send(TimelineEvent::PastReset {
@@ -92,6 +102,7 @@ impl Session {
                             diff.apply(&mut items);
                         }
                     }
+                    Ok(()) = named.changed() => {}
                     // Messages expired.
                     Ok(()) = retention.changed() => {}
                 }

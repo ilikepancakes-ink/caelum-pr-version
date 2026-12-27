@@ -173,7 +173,20 @@ impl CaelumApp {
                 None => this.chat.update(cx, |chat, cx| chat.join_previewed(cx)),
             }),
         );
-        Some(self.preview_dialog(body, Some(go.into_any_element()), palette, cx))
+        let read = found.filter(|p| chat.can_visit(p)).map(|_| {
+            button(
+                "preview-read",
+                "Read first",
+                ButtonKind::Secondary,
+                palette,
+                cx.listener(|this, _, _, cx| {
+                    this.chat.update(cx, |chat, cx| chat.visit_previewed(cx));
+                }),
+            )
+            .into_any_element()
+        });
+        let actions = read.into_iter().chain([go.into_any_element()]).collect();
+        Some(self.preview_dialog(body, actions, palette, cx))
     }
 
     /// The dialog about the person whom the user followed a link to.
@@ -256,7 +269,7 @@ impl CaelumApp {
             )
             .into_any_element()
         });
-        Some(self.preview_dialog(body, write, palette, cx))
+        Some(self.preview_dialog(body, write.into_iter().collect(), palette, cx))
     }
 
     /// A dialog about someone or something, with what the user may do about
@@ -264,7 +277,7 @@ impl CaelumApp {
     fn preview_dialog(
         &self,
         body: gpui::Div,
-        action: Option<AnyElement>,
+        actions: Vec<AnyElement>,
         palette: &Palette,
         cx: &Context<Self>,
     ) -> AnyElement {
@@ -275,9 +288,9 @@ impl CaelumApp {
             .flex()
             .items_center()
             .justify_center();
-        let close = match action {
-            Some(_) => "Cancel",
-            None => "Close",
+        let close = match actions.is_empty() {
+            false => "Cancel",
+            true => "Close",
         };
         self.hooks
             .pad_dialog(overlay, 16.)
@@ -311,7 +324,7 @@ impl CaelumApp {
                                     this.chat.update(cx, |chat, cx| chat.close_preview(cx));
                                 }),
                             ))
-                            .children(action),
+                            .children(actions),
                     ),
             )
             .into_any_element()

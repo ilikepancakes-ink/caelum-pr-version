@@ -369,7 +369,7 @@ impl CaelumApp {
             ));
         }
         if account.protocol.capabilities().finds_dates
-            && !conversation.pending()
+            && conversation.joined()
             && chat.thread.is_none()
         {
             items.push(MenuItem::action(
@@ -667,7 +667,7 @@ impl CaelumApp {
             for c in account.conversations.items() {
                 // A message goes to a conversation the user is in, other
                 // than its own.
-                if forwarding.is_some_and(|f| f.conversation == c.id || c.pending()) {
+                if forwarding.is_some_and(|f| f.conversation == c.id || !c.joined()) {
                     continue;
                 }
                 let name = c.name.to_lowercase();

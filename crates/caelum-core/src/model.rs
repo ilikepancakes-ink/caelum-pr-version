@@ -426,6 +426,9 @@ pub struct Conversation {
     /// The user asked to join this room and waits for a member to let
     /// them in (Matrix knock).
     pub knocked: bool,
+    /// The user reads it without being in it (Matrix): it is open, but not one
+    /// of theirs, and gone once they close it.
+    pub visit: Option<Visit>,
     /// Pictures others send here show once the user asks for them (Matrix,
     /// as [`MediaPreviews`] says, or `pictures`).
     pub hides_pictures: bool,
@@ -435,6 +438,13 @@ pub struct Conversation {
     /// The user's server writes to them here (Matrix `m.server_notice`
     /// tag, which the server sets).
     pub from_server: bool,
+}
+
+/// What there is to know about a room the user reads without being in it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Visit {
+    /// Who may join it; `None` where the server did not say.
+    pub join_rule: Option<JoinRule>,
 }
 
 /// What in a conversation notifies the user. Matrix keeps it in the
@@ -908,6 +918,7 @@ impl Conversation {
             status: None,
             time_zone: None,
             knocked: false,
+            visit: None,
             hides_pictures: false,
             pictures: None,
             from_server: false,
@@ -919,6 +930,12 @@ impl Conversation {
     /// read or write.
     pub fn pending(&self) -> bool {
         self.invite.is_some() || self.knocked
+    }
+
+    /// Whether the user is in it, rather than [waiting to](Self::pending) or
+    /// only reading.
+    pub fn joined(&self) -> bool {
+        !self.pending() && self.visit.is_none()
     }
 
     /// Whether the list shows it as having something to read: unread

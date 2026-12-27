@@ -487,6 +487,10 @@ impl EventFocusedCacheState {
         };
 
         let hit_end = new_token.is_none();
+        // Caelum patch: a token after which there is nothing yet stays, so
+        // that paginating again later finds what was sent meanwhile. Upstream
+        // drops it, and never asks again.
+        let new_token = new_token.or_else(|| events.is_empty().then_some(token));
         let new_gap = new_token.map(|t| Gap { token: t });
 
         let hide_thread_events = match &self.pagination_mode {

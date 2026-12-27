@@ -38,7 +38,8 @@ impl CaelumApp {
             .active()
             .map_or(Features::NONE, |a| a.protocol.features());
         let in_thread = chat.thread.is_some();
-        let pending = conversation.pending();
+        // Nothing but its messages is there for those who are not in it.
+        let pending = !conversation.joined();
         let clickable = !pending && !in_thread;
         let (title, subtitle) = if in_thread {
             ("Thread".to_owned(), conversation.name.clone())
@@ -189,7 +190,10 @@ impl CaelumApp {
                 ))
             })
             .when_some(
-                chat.thread.as_ref().and_then(|t| t.followed),
+                chat.thread
+                    .as_ref()
+                    .and_then(|t| t.followed)
+                    .filter(|_| conversation.joined()),
                 |d, followed| {
                     d.child(icon_button_in(
                         "follow-thread",

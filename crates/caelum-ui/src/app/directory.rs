@@ -71,7 +71,7 @@ impl CaelumApp {
                     || account
                         .conversations
                         .get(&room.id)
-                        .is_some_and(|c| c.invite.is_none());
+                        .is_some_and(|c| c.invite.is_none() && c.visit.is_none());
                 let detail = [
                     room.alias.clone(),
                     Some(member_count(room.members).to_string()),
