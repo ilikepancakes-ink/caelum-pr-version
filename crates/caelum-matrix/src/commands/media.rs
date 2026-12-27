@@ -11,7 +11,7 @@ use caelum_core::{
 };
 
 use crate::error::SdkResult as _;
-use crate::{Session, convert, media, packs, preview};
+use crate::{Session, convert, held, media, packs, preview};
 
 impl Session {
     pub(super) async fn media_command(&mut self, command: MediaCommand) -> Result<()> {
@@ -170,17 +170,20 @@ impl Session {
             });
             return Ok(());
         }
-        let prepared = self.prepared_previews.clone();
+        let prepared = (source == PreviewSource::Draft).then(|| {
+            let (tx, preparing) = held::Preparing::new();
+            let link = (conversation.clone(), url.clone());
+            self.prepared_previews.insert(link, preparing);
+            tx
+        });
         caelum_core::rt::spawn(async move {
-            let result = match source {
-                PreviewSource::Draft => {
+            let result = match prepared {
+                Some(prepared) => {
                     let (result, entry) = preview::prepare(&client, &url).await;
-                    if let (Some(entry), Ok(mut prepared)) = (entry, prepared.lock()) {
-                        prepared.insert((conversation.clone(), url.clone()), entry);
-                    }
+                    let _ = prepared.send(entry);
                     result
                 }
-                _ => preview::fetch(&client, &url).await,
+                None => preview::fetch(&client, &url).await,
             };
             events.send(MediaEvent::LinkPreview {
                 conversation,

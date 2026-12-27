@@ -222,8 +222,9 @@ pub enum MessageCommand {
         mentions: Vec<Member>,
         /// The open thread to send it in: its first message's id.
         thread: Option<String>,
-        /// The link in it whose preview goes along, once that was fetched
-        /// for the draft ([`PreviewSource::Draft`]).
+        /// The link in it whose preview goes along, as fetched for the draft
+        /// ([`PreviewSource::Draft`]). The message waits a few seconds for
+        /// one that is still being fetched, then goes without.
         preview: Option<String>,
     },
     /// Upload a file and send it as a message.

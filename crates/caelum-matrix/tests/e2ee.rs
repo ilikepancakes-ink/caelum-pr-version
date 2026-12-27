@@ -17,6 +17,7 @@
 mod common;
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use caelum_core::{
@@ -2856,9 +2857,9 @@ async fn several_files_in_one_message() {
     anemo.stop().await;
 }
 
-/// Serves a page at `/page` that says what it is about, with a picture.
+/// Serves a page at `/page` that says what it is about, with a picture. The
+/// page at `/after-N` is the same and takes N seconds to answer.
 async fn page_server() -> String {
-    use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let page = format!(
@@ -2873,33 +2874,44 @@ async fn page_server() -> String {
             image::ImageFormat::Png,
         )
         .unwrap();
+    let served = Arc::new((page.into_bytes(), picture));
     tokio::spawn(async move {
         loop {
             let (stream, _) = listener.accept().await.unwrap();
-            let mut stream = tokio::io::BufReader::new(stream);
-            let mut lines = Vec::new();
-            loop {
-                let mut line = String::new();
-                let read = stream.read_line(&mut line).await.unwrap_or(0);
-                if read == 0 || line.trim_end().is_empty() {
-                    break;
-                }
-                lines.push(line);
-            }
-            let asked = lines.first().map(String::as_str).unwrap_or_default();
-            let (kind, body) = match asked.contains("/bean.png") {
-                true => ("image/png", picture.as_slice()),
-                false => ("text/html; charset=utf-8", page.as_bytes()),
-            };
-            let head = format!(
-                "HTTP/1.1 200 OK\r\ncontent-type: {kind}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
-                body.len()
-            );
-            let answer = [head.as_bytes(), body].concat();
-            let _ = stream.get_mut().write_all(&answer).await;
+            tokio::spawn(serve_page(stream, served.clone()));
         }
     });
     base
+}
+
+async fn serve_page(stream: tokio::net::TcpStream, served: Arc<(Vec<u8>, Vec<u8>)>) {
+    use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _};
+    let mut stream = tokio::io::BufReader::new(stream);
+    let mut asked = String::new();
+    loop {
+        let mut line = String::new();
+        let read = stream.read_line(&mut line).await.unwrap_or(0);
+        if read == 0 || line.trim_end().is_empty() {
+            break;
+        }
+        if asked.is_empty() {
+            asked = line;
+        }
+    }
+    if let Some((_, rest)) = asked.split_once("/after-") {
+        let seconds = rest.split_whitespace().next().unwrap().parse().unwrap();
+        tokio::time::sleep(Duration::from_secs(seconds)).await;
+    }
+    let (kind, body) = match asked.contains("/bean.png") {
+        true => ("image/png", &served.1),
+        false => ("text/html; charset=utf-8", &served.0),
+    };
+    let head = format!(
+        "HTTP/1.1 200 OK\r\ncontent-type: {kind}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+        body.len()
+    );
+    let answer = [head.as_bytes(), body].concat();
+    let _ = stream.get_mut().write_all(&answer).await;
 }
 
 /// What a link shows goes along with an encrypted message, so that its
@@ -3062,6 +3074,100 @@ async fn encrypted_messages_bring_link_previews() {
     });
     let kept = friend_gets(&edited, "/content/m.new_content").await;
     assert_eq!(kept, sent);
+    anemo.stop().await;
+}
+
+/// A message sent before its preview is there shows at once and waits for it,
+/// though not for long, and those sent after it wait behind it.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs CAELUM_TEST_HOMESERVER"]
+async fn a_message_waits_for_its_link_preview() {
+    use caelum_core::PreviewSource;
+    let hs = homeserver();
+    let (me, friend) = (unique("me"), unique("friend"));
+    register(&hs, &me).await;
+    register(&hs, &friend).await;
+    let other = OtherDevice::sign_in(&hs, &friend).await;
+    let my_id = format!("@{me}:{}", other.client.user_id().unwrap().server_name());
+    let mut create = create_room::v3::Request::new();
+    create.invite = vec![my_id.as_str().try_into().unwrap()];
+    let room = other.client.create_room(create).await.unwrap();
+    room.enable_encryption().await.unwrap();
+    let id = ConversationId(room.room_id().to_string());
+    let anemo = Anemo::sign_in(&hs, &me);
+    anemo.handle.send(RoomCommand::Join {
+        target: id.0.clone(),
+        via: Vec::new(),
+    });
+    anemo.ready("joined the room").await;
+    expect_listed(&anemo, "encryption", &id, Some(&|c| c.encrypted)).await;
+    anemo
+        .handle
+        .send(ConversationCommand::OpenConversation(id.clone()));
+    let pages = page_server().await;
+
+    let say = |body: &str, preview: Option<String>| {
+        anemo.handle.send(MessageCommand::SendText {
+            conversation: id.clone(),
+            body: body.to_owned(),
+            reply_to: None,
+            mentions: Vec::new(),
+            thread: None,
+            preview,
+        });
+    };
+    // Says the link's text and another at once, and gives what the friend
+    // gets of them, oldest first, and how long that took.
+    let sent = async |link: String| {
+        anemo.handle.send(MediaCommand::FetchLinkPreview {
+            conversation: id.clone(),
+            url: link.clone(),
+            source: PreviewSource::Draft,
+            asked: true,
+        });
+        let (with, after) = (format!("see {link}"), format!("after {link}"));
+        let start = std::time::Instant::now();
+        say(&with, Some(link.clone()));
+        say(&after, None);
+        expect_timeline(&anemo, "both on their way", &id, |messages| {
+            let waits = |body: &str| {
+                let mut found = messages.iter().filter(|m| m.body == body);
+                found.any(|m| m.state == MessageState::Sending)
+            };
+            (waits(&with) && waits(&after)).then_some(())
+        })
+        .await;
+        assert!(start.elapsed() < Duration::from_secs(1), "they show late");
+        let got: Vec<serde_json::Value> = tokio::time::timeout(STEP, async {
+            loop {
+                let options = MessagesOptions::backward();
+                let chunk = room.messages(options).await.unwrap().chunk;
+                let contents = chunk.iter().rev().filter_map(|event| {
+                    let event: serde_json::Value =
+                        serde_json::from_str(event.raw().json().get()).ok()?;
+                    let ours = event["content"]["body"].as_str()?.ends_with(&link);
+                    ours.then(|| event["content"].clone())
+                });
+                let contents: Vec<_> = contents.collect();
+                if contents.len() == 2 {
+                    break contents;
+                }
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        })
+        .await
+        .expect("the friend got both");
+        assert_eq!(got[0]["body"], with);
+        assert_eq!(got[1]["body"], after);
+        let previews = got[0]["com.beeper.linkpreviews"].clone();
+        (previews, start.elapsed())
+    };
+
+    let (previews, _) = sent(format!("{pages}/after-2")).await;
+    assert_eq!(previews[0]["og:title"], "Growing beans", "{previews}");
+    let (previews, took) = sent(format!("{pages}/after-25")).await;
+    assert!(previews.is_null(), "{previews}");
+    assert!(took < Duration::from_secs(15), "{took:?}");
     anemo.stop().await;
 }
 

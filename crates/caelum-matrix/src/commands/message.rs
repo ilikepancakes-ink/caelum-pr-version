@@ -19,7 +19,7 @@ use matrix_sdk_ui::timeline::{AttachmentConfig, EventTimelineItem, Timeline};
 
 use crate::error::SdkResult as _;
 use crate::{
-    Session, find_event, gallery, mention, packs, poll, preview, send_attachment, send_event,
+    Session, find_event, gallery, held, mention, packs, poll, preview, send_attachment, send_event,
     send_with_extra, spoiler, uploads,
 };
 
@@ -34,12 +34,9 @@ impl Session {
                 thread,
                 preview,
             } => {
-                let preview = preview.and_then(|url| {
-                    let mut prepared = self.prepared_previews.lock().ok()?;
-                    prepared.remove(&(conversation.clone(), url))
-                });
-                let extra = preview.map(|entry| preview::content(vec![entry]));
-                self.send_text(conversation, body, extra, reply_to, mentions, thread)
+                let link = preview.map(|url| (conversation.clone(), url));
+                let preview = link.and_then(|link| self.prepared_previews.remove(&link));
+                self.send_text(conversation, body, preview, reply_to, mentions, thread)
                     .await?
             }
             MessageCommand::ToggleReaction {
@@ -251,12 +248,18 @@ impl Session {
         &mut self,
         conversation: ConversationId,
         body: String,
-        extra: Option<serde_json::Map<String, serde_json::Value>>,
+        preview: Option<held::Preparing>,
         reply_to: Option<String>,
         mentions: Vec<Member>,
         thread: Option<String>,
     ) -> Result<()> {
         let timeline = self.send_timeline(&conversation, thread).await?;
+        let (preview, preparing) = match preview.map(held::Preparing::ready) {
+            Some(Ok(entry)) => (entry, None),
+            Some(Err(preparing)) => (None, Some(preparing)),
+            None => (None, None),
+        };
+        let extra = preview.map(|entry| preview::content(vec![entry]));
         let emoticons = Box::pin(packs::emoticons_for(timeline.room(), &self.spaces, &body)).await;
         let mut content = mention::text_message(body, &mentions);
         packs::add_emoticons(&mut content.msgtype, &emoticons);
@@ -264,7 +267,14 @@ impl Session {
             Some(id) => Some(replied_to(&timeline, &id).await?),
             None => None,
         };
-        send_with_extra(&timeline, content, in_reply_to, extra).await
+        let Some(preparing) = preparing else {
+            return send_with_extra(&timeline, content, in_reply_to, extra).await;
+        };
+        let body = content.msgtype.body().to_owned();
+        let hold = self.holds.hold(timeline.room().clone());
+        send_with_extra(&timeline, content, in_reply_to, None).await?;
+        hold.bring(&body, preparing).await;
+        Ok(())
     }
 
     /// Sends a file with its caption, which may be empty, and the members

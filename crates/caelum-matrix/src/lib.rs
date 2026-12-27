@@ -23,6 +23,7 @@ mod convert;
 mod crypto;
 mod error;
 mod gallery;
+mod held;
 mod history;
 mod html;
 mod identity;
@@ -872,6 +873,8 @@ struct Session {
     /// What links show, by conversation and link, for messages being
     /// written to bring along.
     prepared_previews: PreparedPreviews,
+    /// Rooms whose messages wait for one.
+    holds: held::Holds,
     /// The room version the server makes new rooms with, once asked
     /// (`Some(None)` when the server did not say).
     default_room_version: std::sync::Mutex<Option<Option<String>>>,
@@ -908,10 +911,10 @@ struct Session {
     searching_further: Option<JoinHandle<()>>,
 }
 
-/// A person's availability, or `None` where the server does not share it.
 /// See [`Session::prepared_previews`].
-type PreparedPreviews = Arc<std::sync::Mutex<HashMap<(ConversationId, String), serde_json::Value>>>;
+type PreparedPreviews = HashMap<(ConversationId, String), held::Preparing>;
 
+/// A person's availability, or `None` where the server does not share it.
 pub(crate) type PresenceFound = (OwnedUserId, Option<(caelum_core::Presence, Option<String>)>);
 
 /// How often a locked account asks whether it still is.
@@ -1125,6 +1128,7 @@ impl Session {
             allowed,
             published: Default::default(),
             prepared_previews: Default::default(),
+            holds: Default::default(),
             default_room_version: Default::default(),
             directory: None,
             presence_found: mpsc::unbounded_channel(),
