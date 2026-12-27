@@ -99,7 +99,7 @@ use matrix_sdk::ruma::events::room::message::{
     RoomMessageEventContentWithoutRelation,
 };
 use matrix_sdk::ruma::events::{
-    AnySyncMessageLikeEvent, AnySyncTimelineEvent, RoomAccountDataEvent,
+    AnyMessageLikeEventContent, AnySyncMessageLikeEvent, AnySyncTimelineEvent, RoomAccountDataEvent,
 };
 use matrix_sdk::ruma::serde::Raw;
 use matrix_sdk::ruma::{DeviceId, OwnedEventId, OwnedRoomId, OwnedUserId, RoomId, UInt, UserId};
@@ -118,8 +118,8 @@ use matrix_sdk_ui::room_list_service::filters::{
 use matrix_sdk_ui::spaces::SpaceService;
 use matrix_sdk_ui::sync_service::{self, SyncService};
 use matrix_sdk_ui::timeline::{
-    AttachmentConfig, AttachmentSource, EventTimelineItem, RoomExt as _, Timeline, TimelineFocus,
-    TimelineItem,
+    AttachmentConfig, AttachmentSource, EventTimelineItem, RoomExt as _, Timeline, TimelineBuilder,
+    TimelineFocus, TimelineItem,
 };
 use tokio::sync::mpsc;
 
@@ -220,7 +220,7 @@ pub const BACKEND: caelum_core::Backend = caelum_core::Backend {
 /// Runs one Matrix account until it logs out, shuts down or the UI goes away.
 pub async fn run(mut ctx: BackendContext) {
     let events = ctx.events.clone();
-    let mut client = match connect(&ctx).await {
+    let mut client = match Box::pin(connect(&ctx)).await {
         Ok(client) => client,
         Err(e) => {
             log::error!("matrix login failed: {e:#}");
@@ -232,7 +232,7 @@ pub async fn run(mut ctx: BackendContext) {
                 return;
             }
             // An account that can't start can still be signed out of.
-            match again::wait(&ctx).await {
+            match Box::pin(again::wait(&ctx)).await {
                 Some(client) => client,
                 None => return,
             }
@@ -241,8 +241,8 @@ pub async fn run(mut ctx: BackendContext) {
     // Drop the sign-in credentials or QR payload once the client owns the session.
     ctx.mode = StartMode::Restore;
     loop {
-        let ending = match Session::new(client, ctx.clone()).await {
-            Ok(session) => session.run().await,
+        let ending = match Box::pin(Session::new(client, ctx.clone())).await {
+            Ok(session) => Box::pin(session.run()).await,
             Err(e) => Err(e),
         };
         match ending {
@@ -250,7 +250,7 @@ pub async fn run(mut ctx: BackendContext) {
             Ok(Ending::Ended(end)) => {
                 log::warn!("the server ended the session: {end:?}");
                 events.send(BackendEvent::SessionEnded(end));
-                match again::wait(&ctx).await {
+                match Box::pin(again::wait(&ctx)).await {
                     Some(signed_in) => client = signed_in,
                     None => return,
                 }
@@ -1807,19 +1807,13 @@ impl Session {
         let own = convert::Own::of(&room);
         // SDK item numbers restart on each open. Give each timeline its own
         // namespace so late media results cannot match a different item.
-        let timeline = Arc::new(
-            room.timeline_builder()
-                .with_focus(TimelineFocus::Live {
-                    hide_threaded_events: true,
-                })
-                .with_internal_id_prefix(format!(
-                    "room-{}:",
-                    matrix_sdk::ruma::TransactionId::new()
-                ))
-                .build()
-                .await
-                .into_anyhow()?,
-        );
+        let timeline = room
+            .timeline_builder()
+            .with_focus(TimelineFocus::Live {
+                hide_threaded_events: true,
+            })
+            .with_internal_id_prefix(format!("room-{}:", matrix_sdk::ruma::TransactionId::new()));
+        let timeline = Arc::new(build(timeline).await?);
         // Before the UI marks it read.
         self.ctx.events.send(TimelineEvent::ReadUpTo {
             conversation: id.clone(),
@@ -1973,19 +1967,17 @@ impl Session {
                 return;
             };
             let own = convert::Own::of(&room);
-            let timeline = match room
+            let timeline = room
                 .timeline_builder()
                 .with_focus(TimelineFocus::PinnedEvents)
                 .with_internal_id_prefix(format!(
                     "{PINNED_IDS}{}:",
                     matrix_sdk::ruma::TransactionId::new()
-                ))
-                .build()
-                .await
-            {
+                ));
+            let timeline = match build(timeline).await {
                 Ok(timeline) => timeline,
                 Err(e) => {
-                    log::debug!("pinned messages of {conversation}: {e}");
+                    log::debug!("pinned messages of {conversation}: {e:#}");
                     return;
                 }
             };
@@ -2134,13 +2126,8 @@ impl Session {
             },
         };
         let room = self.room(conversation)?;
-        Ok(Arc::new(
-            room.timeline_builder()
-                .with_focus(focus)
-                .build()
-                .await
-                .into_anyhow()?,
-        ))
+        let timeline = room.timeline_builder().with_focus(focus);
+        Ok(Arc::new(build(timeline).await?))
     }
 
     /// Sends a copy of a message to another room: its latest text, or its
@@ -2175,12 +2162,9 @@ impl Session {
             .add_mentions(matrix_sdk::ruma::events::Mentions::new())
             .with_relation(None);
         until_joined(timeline.room()).await;
-        timeline
-            .send_with_extra_content(content.into(), extra)
+        send_event(&timeline, content.into(), extra)
             .await
-            .into_anyhow()
-            .context("forwarding the message")?;
-        Ok(())
+            .context("forwarding the message")
     }
 
     /// A message of the room's timeline, of its open thread or of those from a
@@ -2218,19 +2202,16 @@ impl Session {
         let thread_id = OwnedEventId::try_from(root.as_str())?;
         let room = self.room(&conversation)?;
         let own = convert::Own::of(&room);
-        let timeline = Arc::new(
-            room.timeline_builder()
-                .with_focus(TimelineFocus::Thread {
-                    thread_id: thread_id.clone(),
-                })
-                .with_internal_id_prefix(format!(
-                    "{THREAD_IDS}{}:",
-                    matrix_sdk::ruma::TransactionId::new()
-                ))
-                .build()
-                .await
-                .into_anyhow()?,
-        );
+        let timeline = room
+            .timeline_builder()
+            .with_focus(TimelineFocus::Thread {
+                thread_id: thread_id.clone(),
+            })
+            .with_internal_id_prefix(format!(
+                "{THREAD_IDS}{}:",
+                matrix_sdk::ruma::TransactionId::new()
+            ));
+        let timeline = Arc::new(build(timeline).await?);
         let (items, mut stream) = timeline.subscribe().await;
         let events = self.ctx.events.clone();
         let fetcher = timeline.clone();
@@ -2594,9 +2575,28 @@ async fn send_with_extra(
             room.make_reply_event(content, reply).await.into_anyhow()?
         }
     };
-    let sending = timeline.send_with_extra_content(content.into(), extra);
+    send_event(timeline, content.into(), extra).await
+}
+
+/// Sends an event by a timeline, with fields that ruma does not have.
+///
+/// What the SDK needs for this takes 12 KB. Awaited in place, that is part of
+/// every function that leads here, once for each way it does, and in debug
+/// builds these took most of a thread's 2 MB of stack. So it goes on the heap,
+/// as in [`build`].
+async fn send_event(
+    timeline: &Timeline,
+    content: AnyMessageLikeEventContent,
+    extra: Option<serde_json::Map<String, serde_json::Value>>,
+) -> Result<()> {
+    let sending = Box::pin(timeline.send_with_extra_content(content, extra));
     sending.await.into_anyhow()?;
     Ok(())
+}
+
+/// Builds a timeline, on the heap for the reason [`send_event`] gives.
+async fn build(timeline: TimelineBuilder) -> Result<Timeline> {
+    Box::pin(timeline.build()).await.into_anyhow()
 }
 
 /// The largest thumbnail sent with a picture, in pixels each way.

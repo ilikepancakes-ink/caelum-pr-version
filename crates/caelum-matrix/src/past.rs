@@ -144,7 +144,8 @@ impl Session {
 /// The timeline around a room's first message from `from_ms` on.
 async fn around(room: &Room, from_ms: i64) -> Result<Timeline> {
     let target = first_since(room, from_ms).await?;
-    room.timeline_builder()
+    let timeline = room
+        .timeline_builder()
         .with_focus(TimelineFocus::Event {
             target,
             num_context_events: AROUND,
@@ -155,10 +156,9 @@ async fn around(room: &Room, from_ms: i64) -> Result<Timeline> {
         .with_internal_id_prefix(format!(
             "{PAST_IDS}{}:",
             matrix_sdk::ruma::TransactionId::new()
-        ))
-        .build()
+        ));
+    crate::build(timeline)
         .await
-        .into_anyhow()
         .context("loading the messages of that day")
 }
 

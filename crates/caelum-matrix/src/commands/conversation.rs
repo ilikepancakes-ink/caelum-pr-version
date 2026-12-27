@@ -11,7 +11,8 @@ use matrix_sdk::{Room, RoomState};
 
 use crate::error::SdkResult as _;
 use crate::{
-    Session, mark_notified_read, mention, notify, read_all, request_history, search, strangers,
+    Session, mark_notified_read, mention, notify, read_all, request_history, search, send_event,
+    strangers,
 };
 
 /// The room and those it was upgraded from, as far as they are known here.
@@ -323,8 +324,8 @@ impl Session {
                 log::warn!("mark as read from a notification: {e:#}");
             }
             let content = mention::text_message(body, &[]).with_relation(None);
-            if let Err(e) = timeline.send(content.into()).await {
-                events.error(format!("Could not send your reply: {e}"));
+            if let Err(e) = send_event(&timeline, content.into(), None).await {
+                events.error(format!("Could not send your reply: {e:#}"));
             }
         });
         Ok(())

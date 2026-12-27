@@ -392,12 +392,9 @@ pub async fn send_sticker(
     let body = image.body.clone().unwrap_or_else(|| shortcode.to_owned());
     let info = image.info.clone().unwrap_or_else(ImageInfo::new);
     let content = StickerEventContent::new(body, info, image.url.clone());
-    timeline
-        .send(content.into())
+    crate::send_event(timeline, content.into(), None)
         .await
-        .into_anyhow()
-        .context("sending the sticker")?;
-    Ok(())
+        .context("sending the sticker")
 }
 
 /// The custom emoji `room` can use, when `body` might name one; the first

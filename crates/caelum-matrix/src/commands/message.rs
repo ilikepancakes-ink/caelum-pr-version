@@ -15,12 +15,12 @@ use matrix_sdk::ruma::events::room::message::{
     TextMessageEventContent,
 };
 use matrix_sdk::ruma::{OwnedEventId, UInt};
-use matrix_sdk_ui::timeline::{AttachmentConfig, Timeline};
+use matrix_sdk_ui::timeline::{AttachmentConfig, EventTimelineItem, Timeline};
 
 use crate::error::SdkResult as _;
 use crate::{
-    Session, find_event, gallery, mention, packs, poll, preview, send_attachment, send_with_extra,
-    spoiler, uploads,
+    Session, find_event, gallery, mention, packs, poll, preview, send_attachment, send_event,
+    send_with_extra, spoiler, uploads,
 };
 
 impl Session {
@@ -104,7 +104,7 @@ impl Session {
             } => {
                 let timeline = self.send_timeline(&conversation, thread).await?;
                 let content = poll::start(&poll)?;
-                timeline.send(content.into()).await.into_anyhow()?;
+                send_event(&timeline, content.into(), None).await?;
             }
             MessageCommand::EditPoll {
                 conversation,
@@ -113,10 +113,9 @@ impl Session {
             } => {
                 let (timeline, event) = self.find_message(&conversation, &message_id).await?;
                 match poll::change(&event, &poll)? {
-                    poll::Change::Edit(content) => timeline
-                        .edit(&event.identifier(), *content)
-                        .await
-                        .into_anyhow()?,
+                    poll::Change::Edit(content) => {
+                        edit(&timeline, &event, *content, None).await?;
+                    }
                     poll::Change::Send(content) => {
                         timeline.room().send(*content).await.into_anyhow()?;
                     }
@@ -157,7 +156,7 @@ impl Session {
                     place.description = location.description;
                 }
                 let content = RoomMessageEventContent::new(MessageType::Location(content));
-                timeline.send(content.into()).await.into_anyhow()?;
+                send_event(&timeline, content.into(), None).await?;
             }
             MessageCommand::VotePoll {
                 conversation,
@@ -170,7 +169,7 @@ impl Session {
                     .ok_or_else(|| anyhow!("that poll is still sending"))?
                     .to_owned();
                 let content = poll::vote(&event, answers, poll);
-                timeline.send(content).await.into_anyhow()?;
+                send_event(&timeline, content, None).await?;
             }
             MessageCommand::EndPoll {
                 conversation,
@@ -182,7 +181,7 @@ impl Session {
                     .ok_or_else(|| anyhow!("that poll is still sending"))?
                     .to_owned();
                 let content = poll::end(&event, poll);
-                timeline.send(content).await.into_anyhow()?;
+                send_event(&timeline, content, None).await?;
             }
             MessageCommand::EditMessage {
                 conversation,
@@ -197,22 +196,7 @@ impl Session {
                 packs::add_emoticons(&mut message, &emoticons);
                 let content = RoomMessageEventContentWithoutRelation::new(message);
                 let content = EditedContent::RoomMessage(content);
-                match (previews, event.event_id()) {
-                    // As `Timeline::edit` does it, with these.
-                    (Some(previews), Some(id)) => {
-                        let edit = timeline.room().make_edit_event(id, content);
-                        let edit = edit.await.into_anyhow()?;
-                        let extra = [("m.new_content".to_owned(), previews.into())];
-                        timeline
-                            .send_with_extra_content(edit, Some(extra.into_iter().collect()))
-                            .await
-                            .into_anyhow()?;
-                    }
-                    _ => timeline
-                        .edit(&event.identifier(), content)
-                        .await
-                        .into_anyhow()?,
-                }
+                edit(&timeline, &event, content, previews).await?;
             }
             MessageCommand::ResendMessage {
                 conversation,
@@ -387,4 +371,27 @@ async fn replied_to(timeline: &Timeline, id: &str) -> Result<OwnedEventId> {
         .event_id()
         .map(ToOwned::to_owned)
         .ok_or_else(|| anyhow!("that message is still sending; reply once it is sent"))
+}
+
+/// Edits a message, with the link previews that stay on it. On the heap for
+/// the reason [`send_event`] gives.
+async fn edit(
+    timeline: &Timeline,
+    event: &EventTimelineItem,
+    content: EditedContent,
+    previews: Option<serde_json::Map<String, serde_json::Value>>,
+) -> Result<()> {
+    match (previews, event.event_id()) {
+        // As `Timeline::edit` does it, with these.
+        (Some(previews), Some(id)) => {
+            let edit = Box::pin(timeline.room().make_edit_event(id, content));
+            let edit = edit.await.into_anyhow()?;
+            let extra = [("m.new_content".to_owned(), previews.into())];
+            send_event(timeline, edit, Some(extra.into_iter().collect())).await
+        }
+        _ => {
+            let id = event.identifier();
+            Box::pin(timeline.edit(&id, content)).await.into_anyhow()
+        }
+    }
 }
