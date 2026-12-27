@@ -63,7 +63,7 @@ pub fn send(
     timeline: Arc<Timeline>,
     files: Vec<LocalFile>,
     (caption, mentions): (Option<TextMessageEventContent>, Option<Mentions>),
-    hidden: bool,
+    spoiler: Option<String>,
     in_reply_to: Option<OwnedEventId>,
     events: &EventSink,
 ) {
@@ -74,7 +74,7 @@ pub fn send(
         while let Some(files) = messages.next() {
             let mut gallery = GalleryConfig::new();
             for file in files {
-                match item(file, hidden).await {
+                match item(file, spoiler.as_deref()).await {
                     Ok(item) => gallery = gallery.add_item(item),
                     Err(e) => {
                         events.error(format!("Could not send {}: {e}", file.name));
@@ -100,7 +100,7 @@ pub fn send(
     });
 }
 
-async fn item(file: &LocalFile, hidden: bool) -> std::io::Result<GalleryItemInfo> {
+async fn item(file: &LocalFile, spoiler: Option<&str>) -> std::io::Result<GalleryItemInfo> {
     let path = file.path.clone();
     let bytes = caelum_core::rt::spawn_blocking(move || caelum_core::fs::read(path)).await?;
     let mut attachment_info = info(file);
@@ -117,7 +117,7 @@ async fn item(file: &LocalFile, hidden: bool) -> std::io::Result<GalleryItemInfo
         attachment_info,
         caption: None,
         thumbnail,
-        extra_content: hidden.then(|| spoiler::content("")),
+        extra_content: spoiler.map(spoiler::content),
     })
 }
 

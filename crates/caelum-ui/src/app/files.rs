@@ -6,9 +6,19 @@
 use std::path::PathBuf;
 
 use caelum_core::{AttachmentKind, Member, Message};
-use gpui::{Context, Window};
+use gpui::{Context, Entity, Subscription, Window};
+use gpui_base::input::InputState;
 
 use super::CaelumApp;
+use super::setup::{new_field, on_enter};
+use crate::ime::Field;
+
+/// What hides the files in the composer from those who get them.
+pub(super) struct SpoilerDraft {
+    /// Why, which shows in place of the files.
+    pub reason: Entity<InputState>,
+    _enter: Subscription,
+}
 
 impl CaelumApp {
     /// Lets the user pick a file to send to the open conversation.
@@ -44,10 +54,28 @@ impl CaelumApp {
         .detach();
     }
 
+    /// Hides the files in the composer from those who get them, until they ask
+    /// to see them, or stops that.
+    pub(super) fn hide_attached(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open.hides_attached = match self.open.hides_attached {
+            Some(_) => None,
+            None => {
+                let reason = new_field("Reason (optional)", Field::Prose, &self.hooks, window, cx);
+                // The text comes next.
+                let write = |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                    this.composer.update(cx, |s, cx| s.focus(window, cx));
+                };
+                let _enter = on_enter(&reason, write, window, cx);
+                Some(SpoilerDraft { reason, _enter })
+            }
+        };
+        cx.notify();
+    }
+
     /// Takes the files out of the composer again.
     pub(super) fn detach(&mut self) {
         self.open.attached.clear();
-        self.open.hides_attached = false;
+        self.open.hides_attached = None;
         self.open.joins_attached = false;
     }
 
@@ -74,21 +102,22 @@ impl CaelumApp {
         cx: &mut Context<Self>,
     ) {
         let mut files = std::mem::take(&mut self.open.attached);
-        let hidden = std::mem::take(&mut self.open.hides_attached);
+        let hidden = self.open.hides_attached.take();
+        let spoiler = hidden.map(|draft| draft.reason.read(cx).value().trim().to_owned());
         let joined = std::mem::take(&mut self.open.joins_attached) && files.len() > 1;
         let reply_to = self.open.replying_to.take().map(|(id, _)| id);
         if joined {
             self.chat.update(cx, |chat, _| {
-                chat.send_files(files, text, hidden, reply_to, mentions)
+                chat.send_files(files, text, spoiler, reply_to, mentions)
             });
             return;
         }
         let Some(last) = files.pop() else { return };
         self.chat.update(cx, |chat, _| {
             for path in files {
-                chat.send_file(path, String::new(), hidden, None, Vec::new());
+                chat.send_file(path, String::new(), spoiler.clone(), None, Vec::new());
             }
-            chat.send_file(last, text, hidden, reply_to, mentions);
+            chat.send_file(last, text, spoiler, reply_to, mentions);
         });
     }
 

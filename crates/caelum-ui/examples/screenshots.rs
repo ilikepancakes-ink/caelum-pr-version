@@ -103,6 +103,8 @@ enum Security {
     Poll,
     /// Not a prompt: a place to share.
     Location,
+    /// Not a prompt: files to send as a spoiler.
+    Attached,
     /// Not a prompt: the calendar to go to a day from.
     Days,
     /// Not a prompt: whom an @ may mean.
@@ -686,6 +688,24 @@ const SHOTS: &[Shot] = &[
         security: Security::Poll,
     },
     Shot {
+        name: "attached",
+        width: 1100.,
+        height: 700.,
+        dark: false,
+        demo: true,
+        open: true,
+        security: Security::Attached,
+    },
+    Shot {
+        name: "phone-attached",
+        width: 390.,
+        height: 800.,
+        dark: true,
+        demo: true,
+        open: true,
+        security: Security::Attached,
+    },
+    Shot {
         name: "location-editor",
         width: 1100.,
         height: 700.,
@@ -1190,6 +1210,7 @@ fn security_events(security: Security) -> Vec<BackendEvent> {
         | Security::Ringing
         | Security::Poll
         | Security::Location
+        | Security::Attached
         | Security::Days
         | Security::Mentions
         | Security::ReadOnly
@@ -1310,6 +1331,7 @@ fn open_late(
         Security::SpaceSettings => view.update(cx, |view, cx| view.demo_space_settings(window, cx)),
         Security::Poll => view.update(cx, |view, cx| view.demo_poll(window, cx)),
         Security::Location => view.update(cx, |view, cx| view.demo_location(window, cx)),
+        Security::Attached => view.update(cx, |view, cx| view.demo_attached(window, cx)),
         Security::Days => view.update(cx, |view, cx| view.demo_days(window, cx)),
         Security::Mentions => {
             view.update(cx, |view, cx| view.demo_mention(window, cx));

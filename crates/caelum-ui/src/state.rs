@@ -2004,13 +2004,14 @@ impl ChatState {
         }
     }
 
-    /// Sends a file, `hidden` until its reader asks for it. Its caption may
-    /// be empty; `mentions` are those in it.
+    /// Sends a file. As a `spoiler` it is hidden until its reader asks for it,
+    /// for the reason that has, which may be empty, as may the caption;
+    /// `mentions` are those in that.
     pub fn send_file(
         &mut self,
         path: PathBuf,
         caption: String,
-        hidden: bool,
+        spoiler: Option<String>,
         reply_to: Option<String>,
         mentions: Vec<Member>,
     ) {
@@ -2019,7 +2020,7 @@ impl ChatState {
             conversation,
             path,
             caption,
-            hidden,
+            spoiler,
             reply_to,
             mentions,
             thread,
@@ -2031,7 +2032,7 @@ impl ChatState {
         &mut self,
         paths: Vec<PathBuf>,
         caption: String,
-        hidden: bool,
+        spoiler: Option<String>,
         reply_to: Option<String>,
         mentions: Vec<Member>,
     ) {
@@ -2040,7 +2041,7 @@ impl ChatState {
             conversation,
             paths,
             caption,
-            hidden,
+            spoiler,
             reply_to,
             mentions,
             thread,

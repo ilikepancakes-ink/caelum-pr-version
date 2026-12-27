@@ -16,8 +16,8 @@ use crate::state::{LinkPreview, ShownLink, page_link};
 use crate::theme::space;
 use crate::theme::{Palette, Type as _};
 use crate::widgets::{
-    Anchor, avatar, composer_field, icon_button_in, room_for_handles, selectable_in_order,
-    target_size,
+    Anchor, avatar, bare_text_field, composer_field, icon_button_in, room_for_handles,
+    selectable_in_order, target_size,
 };
 use crate::zoom::px;
 
@@ -378,7 +378,7 @@ impl CaelumApp {
                     )
                     .children(self.render_reply_strip(palette, cx))
                     .children(self.render_edit_strip(palette, cx))
-                    .children(self.render_attached(palette, cx))
+                    .children(self.render_attached(palette, window, cx))
                     .children(self.render_draft_link(palette, cx))
                     .child(input_row),
             )
@@ -625,7 +625,12 @@ impl CaelumApp {
     }
 
     /// The files that go with the message, each with a way to leave it out.
-    fn render_attached(&self, palette: &Palette, cx: &Context<Self>) -> Option<gpui::Div> {
+    fn render_attached(
+        &self,
+        palette: &Palette,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Option<gpui::Div> {
         if self.open.attached.is_empty() || self.open.editing.is_some() {
             return None;
         }
@@ -681,30 +686,38 @@ impl CaelumApp {
         let can = account.map_or(caelum_core::Capabilities::NONE, |account| {
             account.protocol.capabilities()
         });
-        let choice =
-            |id: &'static str, label, on, change: fn(&mut super::open::OpenConversation)| {
-                super::choice_chip(id.into(), label, None, on, palette)
-                    .debug_selector(|| id.to_owned())
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        change(&mut this.open);
-                        cx.notify();
-                    }))
-            };
+        let choice = |id: &'static str, label, on| {
+            super::choice_chip(id.into(), label, None, on, palette).debug_selector(|| id.to_owned())
+        };
+        let hides = self.open.hides_attached.as_ref();
         let hidden = can.hides_files.then(|| {
-            choice(
-                "hide-attached",
-                "Send as spoiler",
-                self.open.hides_attached,
-                |open| open.hides_attached = !open.hides_attached,
-            )
+            choice("hide-attached", "Send as spoiler", hides.is_some())
+                .on_click(cx.listener(|this, _, window, cx| this.hide_attached(window, cx)))
         });
         let joined = (can.galleries && self.open.attached.len() > 1).then(|| {
-            choice(
-                "join-attached",
-                "Send as one message",
-                self.open.joins_attached,
-                |open| open.joins_attached = !open.joins_attached,
-            )
+            let joins = self.open.joins_attached;
+            choice("join-attached", "Send as one message", joins).on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.open.joins_attached = !this.open.joins_attached;
+                    cx.notify();
+                },
+            ))
+        });
+        let reason = hides.map(|draft| {
+            div()
+                .debug_selector(|| "spoiler-reason".to_owned())
+                .flex_1()
+                .min_w(px(160.))
+                .child(bare_text_field(
+                    "spoiler-reason",
+                    "Reason for the spoiler",
+                    &draft.reason,
+                    None,
+                    false,
+                    palette,
+                    window,
+                    cx,
+                ))
         });
         let how = (hidden.is_some() || joined.is_some()).then(|| {
             crate::layout::chip_row()
@@ -712,8 +725,10 @@ impl CaelumApp {
                 .py_1()
                 .border_b_1()
                 .border_color(palette.border)
-                .children(hidden)
+                .items_center()
                 .children(joined)
+                .children(hidden)
+                .children(reason)
         });
         Some(
             div()

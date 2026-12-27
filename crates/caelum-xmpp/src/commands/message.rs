@@ -49,7 +49,7 @@ impl Session {
                 path,
                 caption,
                 // Not offered here.
-                hidden: _,
+                spoiler: _,
                 reply_to,
                 mentions,
                 thread,

@@ -304,6 +304,17 @@ impl CaelumApp {
         cx.notify();
     }
 
+    /// Puts files in the composer, to go as a spoiler.
+    pub fn demo_attached(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open.attached = ["harvest.jpg", "plan.pdf"].map(Into::into).into();
+        self.hide_attached(window, cx);
+        if let Some(draft) = &self.open.hides_attached {
+            draft
+                .reason
+                .update(cx, |s, cx| s.set_value("what won the prize", window, cx));
+        }
+    }
+
     /// Opens the editor of a new poll.
     pub fn demo_poll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.start_poll(window, cx);

@@ -54,13 +54,13 @@ impl Session {
                 conversation,
                 path,
                 caption,
-                hidden,
+                spoiler,
                 reply_to,
                 mentions,
                 thread,
             } => {
                 let text = (caption, mentions);
-                let hidden = hidden.then(|| spoiler::content(""));
+                let hidden = spoiler.map(|reason| spoiler::content(&reason));
                 self.send_file(conversation, path, text, hidden, reply_to, thread)
                     .await?
             }
@@ -68,7 +68,7 @@ impl Session {
                 conversation,
                 paths,
                 caption,
-                hidden,
+                spoiler,
                 reply_to,
                 mentions,
                 thread,
@@ -82,7 +82,7 @@ impl Session {
                 };
                 let text = self.caption(&timeline, caption, &mentions).await;
                 let events = &self.ctx.events;
-                gallery::send(timeline, files, text, hidden, in_reply_to, events);
+                gallery::send(timeline, files, text, spoiler, in_reply_to, events);
             }
             MessageCommand::SendVoice {
                 conversation,

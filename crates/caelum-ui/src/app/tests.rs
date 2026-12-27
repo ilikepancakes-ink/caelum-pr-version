@@ -1675,25 +1675,40 @@ fn attached_files_can_be_sent_hidden(cx: &mut TestAppContext) {
     for path in &paths {
         std::fs::write(path, "x").unwrap();
     }
-    let mut send = |hide: bool| -> Vec<bool> {
+    let mut send = |reason: Option<&str>| -> Vec<Option<String>> {
         app.update(&mut cx, |app, cx| app.attach_paths(&paths, cx));
         draw(&mut cx);
         let button = cx.debug_bounds("hide-attached").expect("the choice");
-        if hide {
+        assert!(cx.debug_bounds("spoiler-reason").is_none());
+        if let Some(reason) = reason {
             cx.simulate_click(button.center(), gpui::Modifiers::default());
+            draw(&mut cx);
+            let field = cx.debug_bounds("spoiler-reason").expect("the field");
+            cx.simulate_click(field.center(), gpui::Modifiers::default());
+            cx.simulate_input(reason);
+            // Enter goes on to the text.
+            cx.simulate_keystrokes("enter");
+            assert!(sent(&rx).is_empty());
+            app.update_in(&mut cx, |app, window, cx| {
+                let composer = app.composer.read(cx).focus_handle(cx);
+                assert!(composer.is_focused(window));
+            });
         }
         app.update_in(&mut cx, |app, window, cx| app.send(window, cx));
         sent(&rx)
             .into_iter()
             .map(|command| match command {
-                MessageCommand::SendFile { hidden, .. } => hidden,
+                MessageCommand::SendFile { spoiler, .. } => spoiler,
                 other => panic!("{other:?}"),
             })
             .collect()
     };
-    assert_eq!(send(true), [true, true]);
+    let why = Some("the end".to_owned());
+    assert_eq!(send(Some("the end ")), [why.clone(), why]);
     // The next ones are on their own again.
-    assert_eq!(send(false), [false, false]);
+    assert_eq!(send(None), [None, None]);
+    let no_reason = Some(String::new());
+    assert_eq!(send(Some("")), [no_reason.clone(), no_reason]);
 }
 
 #[gpui::test]

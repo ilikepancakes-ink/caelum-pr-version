@@ -234,8 +234,9 @@ pub enum MessageCommand {
         /// Text that belongs to the file, or nothing.
         caption: String,
         /// Those who get it see it only once they ask to (where
-        /// [`Capabilities::hides_files`](crate::Capabilities::hides_files)).
-        hidden: bool,
+        /// [`Capabilities::hides_files`](crate::Capabilities::hides_files)),
+        /// and why: empty without a reason.
+        spoiler: Option<String>,
         /// As for `SendText`: about the caption.
         reply_to: Option<String>,
         mentions: Vec<Member>,
@@ -249,7 +250,7 @@ pub enum MessageCommand {
         conversation: ConversationId,
         paths: Vec<std::path::PathBuf>,
         caption: String,
-        hidden: bool,
+        spoiler: Option<String>,
         reply_to: Option<String>,
         mentions: Vec<Member>,
         thread: Option<String>,

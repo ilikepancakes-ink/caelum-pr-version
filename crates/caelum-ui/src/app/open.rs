@@ -14,6 +14,7 @@ use gpui_base::CalendarState;
 
 use super::MenuKind;
 use super::emoji::EmojiTarget;
+use super::files::SpoilerDraft;
 use super::location::LocationDraft;
 use super::poll::PollDraft;
 use super::room_settings::RoomPage;
@@ -77,7 +78,7 @@ pub(super) struct OpenConversation {
     /// Files to send with what the composer holds.
     pub attached: Vec<PathBuf>,
     /// They are sent hidden, for their readers to ask for.
-    pub hides_attached: bool,
+    pub hides_attached: Option<SpoilerDraft>,
     /// They are sent as one message, if there are several.
     pub joins_attached: bool,
     /// The link in the composer's text whose preview is to go along.

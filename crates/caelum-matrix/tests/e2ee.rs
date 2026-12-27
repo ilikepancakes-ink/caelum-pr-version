@@ -2232,7 +2232,7 @@ async fn send_and_fetch_files() {
             conversation: room_id.clone(),
             path: path.clone(),
             caption: String::new(),
-            hidden: false,
+            spoiler: None,
             reply_to: None,
             mentions: Vec::new(),
             thread: None,
@@ -2261,7 +2261,7 @@ async fn send_and_fetch_files() {
         conversation: room_id.clone(),
         path: captioned,
         caption: "the *whole* list".into(),
-        hidden: false,
+        spoiler: None,
         reply_to: Some(file.id.clone()),
         mentions: Vec::new(),
         thread: None,
@@ -2439,7 +2439,7 @@ async fn send_and_fetch_files() {
         conversation: room_id.clone(),
         path: big,
         caption: String::new(),
-        hidden: false,
+        spoiler: None,
         reply_to: None,
         mentions: Vec::new(),
         thread: None,
@@ -2526,7 +2526,7 @@ async fn forwarding_messages() {
         conversation: from.clone(),
         path: notes.clone(),
         caption: String::new(),
-        hidden: true,
+        spoiler: Some(String::new()),
         reply_to: None,
         mentions: Vec::new(),
         thread: None,
@@ -2717,7 +2717,7 @@ async fn hidden_files_are_not_named() {
         conversation: id.clone(),
         path,
         caption: String::new(),
-        hidden: true,
+        spoiler: Some("the end".into()),
         reply_to: None,
         mentions: Vec::new(),
         thread: None,
@@ -2783,7 +2783,7 @@ async fn several_files_in_one_message() {
         conversation: room.clone(),
         paths: paths.to_vec(),
         caption: "the *garden*".into(),
-        hidden: true,
+        spoiler: Some("the end".into()),
         reply_to: None,
         mentions: Vec::new(),
         thread: None,
@@ -2802,7 +2802,11 @@ async fn several_files_in_one_message() {
             .collect();
         let names: Vec<&str> = files.iter().map(|a| a.name.as_str()).collect();
         assert_eq!(names, ["rose.png", "bee.png", "plan.txt"]);
-        assert!(files.iter().all(|a| a.spoiler.as_deref() == Some("")));
+        assert!(
+            files
+                .iter()
+                .all(|a| a.spoiler.as_deref() == Some("the end"))
+        );
         assert_eq!(files[0].dimensions, Some((900, 900)));
         assert!(files[0].blurhash.is_some() && files[1].blurhash.is_some());
         further
@@ -2853,7 +2857,7 @@ async fn several_files_in_one_message() {
     check(&copy);
     let single = single.attachment.unwrap();
     assert_eq!(single.name, "plan.txt");
-    assert_eq!(single.spoiler.as_deref(), Some(""));
+    assert_eq!(single.spoiler.as_deref(), Some("the end"));
     anemo.stop().await;
 }
 
@@ -8122,7 +8126,7 @@ async fn large_files_follow_their_messages() {
             conversation: id.clone(),
             path: path.clone(),
             caption: "all of it".into(),
-            hidden: true,
+            spoiler: Some(String::new()),
             reply_to: None,
             mentions: Vec::new(),
             thread: None,
@@ -8186,7 +8190,7 @@ async fn large_files_follow_their_messages() {
         .await;
     }
     status.store(0, Ordering::Relaxed);
-    for ((_, id), file) in rooms.iter().zip(&files) {
+    for file in &files {
         // Whoever opens the file meanwhile waits for it.
         let request = matrix_sdk::media::MediaRequestParameters {
             source: file.source.clone(),
@@ -8195,14 +8199,26 @@ async fn large_files_follow_their_messages() {
         let media = other.client.media();
         let received = media.get_media_content(&request, false).await.unwrap();
         assert!(received == data, "the file came through whole");
-        expect_timeline(&anemo, "the file sent", id, |messages| {
+    }
+    // In whichever order.
+    let mut going: Vec<&ConversationId> = rooms.iter().map(|(_, id)| id).collect();
+    anemo
+        .expect("the files sent", |e| {
+            let BackendEvent::Timeline(TimelineEvent::TimelineReset {
+                conversation,
+                messages,
+            }) = e
+            else {
+                return None;
+            };
             let message = messages.iter().find(|m| m.body == "all of it")?;
             let file = message.attachment.as_ref()?;
             assert_eq!(file.spoiler.as_deref(), Some(""));
-            (message.state != MessageState::Sending).then_some(())
+            let sent = message.state != MessageState::Sending;
+            going.retain(|id| !(sent && *id == conversation));
+            going.is_empty().then_some(())
         })
         .await;
-    }
 
     // One the server will not have after all is deleted.
     status.store(403, Ordering::Relaxed);
