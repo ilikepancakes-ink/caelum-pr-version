@@ -21,7 +21,8 @@ matrix-sdk-ui = { workspace = true, features = ["unstable-msc4274", "unstable-ms
 # For `IdentityState`, which matrix-sdk does not re-export.
 matrix-sdk-common = { version = "0.21", default-features = false }
 matrix-sdk-crypto = { version = "0.21", default-features = false }
-# For how the media store keeps a file, which matrix-sdk does not re-export.
+# For how the media store keeps a file and what a room is known to be, which
+# matrix-sdk does not re-export.
 matrix-sdk-base = { version = "0.21", default-features = false }
 # Reads the HTML of formatted messages; matrix-sdk already depends on it.
 ruma-html = "0.10"

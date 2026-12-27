@@ -111,6 +111,7 @@ use matrix_sdk::utils::local_server::{
     LocalServerBuilder, LocalServerIpAddress, LocalServerResponse,
 };
 use matrix_sdk::{Client, Room, RoomState, SessionMeta, ThreadingSupport};
+use matrix_sdk_base::RoomInfoNotableUpdateReasons;
 use matrix_sdk_ui::room_list_service::RoomListLoadingState;
 use matrix_sdk_ui::room_list_service::filters::{
     new_filter_all, new_filter_any, new_filter_invite, new_filter_non_left, new_filter_not,
@@ -1731,6 +1732,7 @@ impl Session {
             return Ok(());
         }
         room.join().await.into_anyhow().context("joining")?;
+        forget_not_encrypted(&room).await;
         if self.open_invites.remove(&id) {
             self.open(id.clone()).await?;
         }
@@ -2549,6 +2551,22 @@ async fn until_joined(room: &Room) {
         .is_err()
     {
         log::warn!("writing in a room that the user is still invited to");
+    }
+}
+
+/// To call on a room just joined. That it is not encrypted is from the
+/// invitation, and may have changed since: until the next sync, the SDK would
+/// send messages in the clear. Now it asks the server first.
+async fn forget_not_encrypted(room: &Room) {
+    if room.encryption_state().is_encrypted() {
+        return;
+    }
+    let forget = room.update_and_save_room_info(|mut info| {
+        info.mark_encryption_state_missing();
+        (info, RoomInfoNotableUpdateReasons::empty())
+    });
+    if let Err(e) = forget.await {
+        log::warn!("whether a room is encrypted: {e}");
     }
 }
 

@@ -622,7 +622,8 @@ impl Session {
                 via.push(own.server_name().to_owned());
             }
             via.dedup();
-            self.client
+            let room = self
+                .client
                 .join_room_by_id_or_alias(
                     <&matrix_sdk::ruma::RoomOrAliasId>::from(&*successor),
                     &via,
@@ -630,6 +631,7 @@ impl Session {
                 .await
                 .into_anyhow()
                 .context("joining the new room")?;
+            crate::forget_not_encrypted(&room).await;
         }
         self.ctx
             .events

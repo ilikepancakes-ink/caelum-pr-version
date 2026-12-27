@@ -2861,6 +2861,68 @@ async fn several_files_in_one_message() {
     anemo.stop().await;
 }
 
+/// The invitation says that the room is not encrypted, which has changed
+/// since. What the user writes there right after joining is encrypted.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs CAELUM_TEST_HOMESERVER"]
+async fn the_first_message_in_a_joined_room_is_encrypted() {
+    let hs = homeserver();
+    let (me, friend) = (unique("me"), unique("friend"));
+    register(&hs, &me).await;
+    register(&hs, &friend).await;
+    let other = OtherDevice::sign_in(&hs, &friend).await;
+    let my_id = format!("@{me}:{}", other.client.user_id().unwrap().server_name());
+    let anemo = Anemo::sign_in(&hs, &me);
+    // By the invitation, and by its ID.
+    for accept in [true, false] {
+        let mut create = create_room::v3::Request::new();
+        create.invite = vec![my_id.as_str().try_into().unwrap()];
+        let room = other.client.create_room(create).await.unwrap();
+        let id = ConversationId(room.room_id().to_string());
+        expect_listed(&anemo, "invited", &id, Some(&|c| c.invite.is_some())).await;
+        room.enable_encryption().await.unwrap();
+        match accept {
+            true => anemo.handle.send(ConversationCommand::AnswerInvite {
+                conversation: id.clone(),
+                accept,
+            }),
+            false => anemo.handle.send(RoomCommand::Join {
+                target: id.0.clone(),
+                via: Vec::new(),
+            }),
+        }
+        anemo.handle.send(MessageCommand::SendText {
+            conversation: id.clone(),
+            body: "just us?".into(),
+            reply_to: None,
+            mentions: Vec::new(),
+            thread: None,
+            preview: None,
+        });
+        let arrived = tokio::time::timeout(STEP, async {
+            loop {
+                let options = MessagesOptions::backward();
+                let chunk = room.messages(options).await.unwrap().chunk;
+                // What the friend cannot decrypt yet is encrypted too.
+                let sealed = chunk.iter().find_map(|event| {
+                    let kind = event.raw().get_field::<String>("type").ok()??;
+                    match kind.as_str() {
+                        "m.room.message" => Some(event.encryption_info().is_some()),
+                        "m.room.encrypted" => Some(true),
+                        _ => None,
+                    }
+                });
+                if let Some(sealed) = sealed {
+                    break sealed;
+                }
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        });
+        assert!(arrived.await.expect("it arrived"), "it went in the clear");
+    }
+    anemo.stop().await;
+}
+
 /// Serves a page at `/page` that says what it is about, with a picture. The
 /// page at `/after-N` is the same and takes N seconds to answer.
 async fn page_server() -> String {

@@ -321,6 +321,7 @@ impl Session {
             }
             Err(e) => return Err(e).into_anyhow(),
         };
+        crate::forget_not_encrypted(&room).await;
         self.ctx
             .events
             .send(RoomEvent::ConversationReady(ConversationId(
