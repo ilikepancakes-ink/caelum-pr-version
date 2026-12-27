@@ -68,8 +68,9 @@ and XEPs one by one, as [`vireo.doap`](vireo.doap) does for machines (XEP-0453).
   (XEP-0363), with their name, size and hash (XEP-0447), which received files
   are checked against. Large pictures go with a small copy in the message
   (XEP-0264), which shows before the picture loads, and for people outside
-  your contacts instead of it. What you type goes with the file as its
-  caption; clients without XEP-0447 show it as a message before the file.
+  your contacts instead of it. Videos go with one of their first picture, and
+  with their size and length. What you type goes with the file as its caption;
+  clients without XEP-0447 show it as a message before the file.
 - Locations: share a place from the attach button, by its coordinates or a
   link to a map, or, on Android and in the browser, where you are. It goes as
   its `geo:` address, as in Conversations.

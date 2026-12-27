@@ -1899,6 +1899,7 @@ impl Session {
         };
         let http = self.http.clone();
         let done = self.internal_tx.clone();
+        let stills = self.ctx.read_still.clone();
         caelum_core::rt::spawn(async move {
             let headers: Vec<(&'static str, String)> = slot
                 .put
@@ -1909,10 +1910,24 @@ impl Session {
             let result = async {
                 let path = upload.file.path.clone();
                 let encrypt = upload.encrypt;
-                let picture = upload.file.kind == AttachmentKind::Image;
+                let kind = upload.file.kind;
+                let still = match &stills {
+                    Some(stills) if kind == AttachmentKind::Video => {
+                        caelum_core::media::still(stills, &path, sharing::LARGEST_THUMBNAIL).await
+                    }
+                    _ => None,
+                };
+                let (dimensions, duration_ms) = match &still {
+                    Some(still) => (Some(still.size), still.duration_ms),
+                    None => (upload.file.dimensions, upload.duration_ms),
+                };
                 let sealed = caelum_core::rt::spawn_blocking(move || {
                     let body = caelum_core::fs::read(path)?;
-                    let thumbnail = picture.then(|| sharing::thumbnail(&body)).flatten();
+                    let thumbnail = match &still {
+                        Some(still) => sharing::video_thumbnail(still),
+                        None if kind == AttachmentKind::Image => sharing::thumbnail(&body),
+                        None => None,
+                    };
                     let size = body.len() as u64;
                     let hash = sharing::hash(&body, &Algo::Sha_256);
                     std::io::Result::Ok(if encrypt {
@@ -1933,8 +1948,8 @@ impl Session {
                     mime: upload.file.mime.clone(),
                     size,
                     hash,
-                    dimensions: upload.file.dimensions,
-                    duration_ms: upload.duration_ms,
+                    dimensions,
+                    duration_ms,
                     url: slot.get.url,
                     key,
                     thumbnail,
@@ -2006,6 +2021,9 @@ impl Session {
             mut stanza,
             body: caption,
         } = *draft;
+        if let Some(file) = share.as_read(!caption.is_empty()) {
+            self.timelines.describe(&to, &id, file);
+        }
         stanza.payloads.push(ChatState::Active.into());
         if !group {
             stanza.payloads.push(receipts::Request.into());
@@ -2229,12 +2247,16 @@ impl Session {
         thumbnail: bool,
     ) -> Result<()> {
         let jid = BareJid::new(&conversation.0)?;
+        let message = self.timelines.get(&jid, &message_id);
+        let file = message.and_then(|m| m.file(&message_id)?.attachment);
+        let picture = file.is_some_and(|file| file.kind == AttachmentKind::Image);
         // The small picture its message holds, if any, shows at once, and
-        // alone where the file does not load by itself.
+        // alone where the file does not load by itself. An own picture is
+        // at hand itself.
         let held = thumbnail
             .then(|| self.timelines.thumbnail(&jid, &message_id))
             .flatten()
-            .filter(|_| !self.uploads.contains_key(&message_id));
+            .filter(|_| !picture || !self.uploads.contains_key(&message_id));
         let shown = held.is_some();
         if let Some(data) = held {
             self.ctx.events.send(MediaEvent::Media {
@@ -2244,9 +2266,7 @@ impl Session {
                 whole: false,
                 result: Ok(data),
             });
-            let message = self.timelines.get(&jid, &message_id);
-            let file = message.and_then(|m| m.file(&message_id)?.attachment);
-            if file.is_none_or(|file| file.kind != AttachmentKind::Image) {
+            if !picture {
                 return Ok(());
             }
         }

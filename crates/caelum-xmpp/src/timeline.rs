@@ -33,7 +33,7 @@ use tokio_xmpp::jid::BareJid;
 use crate::calls::CallSaid;
 use crate::index::Known;
 use crate::parse::{Action, Parsed, ReplyRef};
-use crate::sharing::{Described, Remote};
+use crate::sharing::{Described, Further, Remote};
 use crate::stickers::PackRef;
 
 #[derive(Default)]
@@ -324,6 +324,23 @@ impl Timelines {
             && record.message.kind != MessageKind::Redacted
         {
             record.media = Some(media);
+            self.touch(conversation, id);
+        }
+    }
+
+    /// Records what the message of an own upload says of the file, some of
+    /// which was not known when it began to show.
+    pub fn describe(&mut self, conversation: &BareJid, id: &str, file: Further) {
+        if let Some(record) = self
+            .conversations
+            .get_mut(conversation)
+            .and_then(|c| c.records.get_mut(id))
+            && let Some(attachment) = &mut record.message.attachment
+        {
+            attachment.dimensions = file.attachment.dimensions;
+            attachment.duration_ms = file.attachment.duration_ms;
+            attachment.has_thumbnail = file.attachment.has_thumbnail;
+            record.file = Some(file.described);
             self.touch(conversation, id);
         }
     }
@@ -1256,6 +1273,39 @@ mod tests {
         let out = t.apply(parsed("r", FRIEND, "", 9, deleted));
         assert!(out[0].more_files.is_empty());
         assert!(t.media(&room(), &files[0].id).is_none());
+    }
+
+    #[test]
+    fn an_own_upload_is_described_once_it_is_sent() {
+        let mut t = Timelines::default();
+        let mut film = parsed("m1", ME, "Look", 1, Action::New);
+        film.message.attachment = Some(caelum_core::Attachment::default());
+        t.apply(film);
+        t.describe(
+            &room(),
+            "m1",
+            Further {
+                remote: None,
+                attachment: caelum_core::Attachment {
+                    dimensions: Some((4, 3)),
+                    duration_ms: Some(1500),
+                    ..Default::default()
+                },
+                described: Described::named("file"),
+            },
+        );
+        t.set_media(&room(), "m1", Remote::link("https://example.org/a.mp4"));
+        let shown = t.get(&room(), "m1").unwrap().attachment.as_ref().unwrap();
+        assert_eq!(shown.dimensions, Some((4, 3)));
+        assert_eq!(shown.duration_ms, Some(1500));
+        // The room sends back the link that followed, which is part of it.
+        let action = Action::Source {
+            target: "m1".into(),
+            file: Some("file".into()),
+        };
+        let mut link = parsed("s1", ME, "", 2, action);
+        link.media = Some(Remote::link("https://example.org/a.mp4"));
+        assert!(t.apply(link).is_empty());
     }
 
     #[test]

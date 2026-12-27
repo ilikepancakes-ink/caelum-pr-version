@@ -207,6 +207,11 @@ struct Vireo {
 
 impl Vireo {
     fn sign_in(server: &Server, jid: &str) -> Self {
+        Self::sign_in_with(server, jid, None)
+    }
+
+    /// Signs in on a device that plays videos where it has `stills`.
+    fn sign_in_with(server: &Server, jid: &str, stills: Option<caelum_core::StillReader>) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let id = AccountId::generate(Protocol::Xmpp);
         let mode = StartMode::Login(LoginRequest {
@@ -221,7 +226,7 @@ impl Vireo {
             token: None,
             reset: None,
         });
-        Self::start(jid, id, mode, dir)
+        Self::start_with(jid, id, mode, dir, stills)
     }
 
     /// Creates the account at sign-in, as the sign-in form's **Create an
@@ -290,11 +295,22 @@ impl Vireo {
     }
 
     fn start(jid: &str, id: AccountId, mode: StartMode, dir: tempfile::TempDir) -> Self {
+        Self::start_with(jid, id, mode, dir, None)
+    }
+
+    fn start_with(
+        jid: &str,
+        id: AccountId,
+        mode: StartMode,
+        dir: tempfile::TempDir,
+        stills: Option<caelum_core::StillReader>,
+    ) -> Self {
         // The storage holds XMPP accounts only for Vireo.
         caelum_core::start_app(&caelum_core::VIREO, caelum_xmpp::BACKEND);
         let storage = Storage::new(dir.path(), false).unwrap();
         let (tx, events) = async_channel::unbounded();
-        let (handle, ctx) = account_channels(id.clone(), mode, tx, storage);
+        let (handle, mut ctx) = account_channels(id.clone(), mode, tx, storage);
+        ctx.read_still = stills;
         let task = tokio::spawn(caelum_xmpp::run(ctx));
         Self {
             jid: jid.into(),
@@ -1449,6 +1465,133 @@ async fn pictures_come_with_a_small_copy() {
         assert!(whole);
         assert_eq!(*picture.expect("download"), large_picture());
     }
+    for session in [alice, bob] {
+        session.shutdown().await;
+    }
+}
+
+/// A video's message says how large and long it is and holds a small
+/// picture, for others and in the own timeline, encrypted or not.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a test XMPP server; see the module docs"]
+async fn videos_show_before_they_play() {
+    let server = server();
+    let alice_jid = server.register("alice").await;
+    let bob_jid = server.register("bob").await;
+    // A device that plays all but one of them.
+    let stills: caelum_core::StillReader = std::sync::Arc::new(|path, max| {
+        let (found, still) = async_channel::bounded(1);
+        if !path.ends_with("odd.mp4") {
+            let _ = found.try_send(caelum_core::Still {
+                size: (1920, 1080),
+                duration_ms: Some(61_500),
+                picture_size: (max, max / 2),
+                bgra: [200, 10, 10, 255].repeat((max * max / 2) as usize),
+            });
+        }
+        still
+    });
+    let alice = Vireo::sign_in_with(&server, &alice_jid, Some(stills));
+    let bob = Vireo::sign_in(&server, &bob_jid);
+    alice.online().await;
+    bob.online().await;
+    alice.open(&bob_jid);
+    bob.open(&alice_jid);
+    alice.send(RoomCommand::CreateRoom {
+        name: "Films".into(),
+        private: false,
+        invite: Vec::new(),
+        space: None,
+    });
+    let room = alice
+        .expect("the room created", |e| match e {
+            BackendEvent::Room(RoomEvent::ConversationReady(id)) => Some(id.0.clone()),
+            _ => None,
+        })
+        .await;
+    alice.open(&room);
+
+    let send = |to: &str, name: &str, caption: &str| {
+        let path = alice.dir.path().join(name);
+        std::fs::write(&path, name.repeat(100)).unwrap();
+        alice.send(MessageCommand::SendFile {
+            conversation: conversation(to),
+            path,
+            caption: caption.into(),
+            spoiler: None,
+            reply_to: None,
+            mentions: Vec::new(),
+            thread: None,
+        });
+    };
+    let sent = |name: &'static str| {
+        move |m: &Message| {
+            let file = m.attachment.as_ref().is_some_and(|a| a.name == name);
+            file && !matches!(m.state, MessageState::Sending)
+        }
+    };
+    let shows = async |who: &Vireo, peer: &str, message: &Message| {
+        let film = message.attachment.as_ref().unwrap();
+        assert_eq!(film.dimensions, Some((1920, 1080)));
+        assert_eq!(film.duration_ms, Some(61_500));
+        assert!(film.has_thumbnail);
+        who.send(MediaCommand::FetchMedia {
+            conversation: conversation(peer),
+            message_id: message.id.clone(),
+            thumbnail: true,
+        });
+        let (whole, picture) = who
+            .expect("the small picture", |e| match e {
+                BackendEvent::Media(MediaEvent::Media {
+                    message_id,
+                    whole,
+                    result,
+                    ..
+                }) if *message_id == message.id => Some((*whole, result.clone())),
+                _ => None,
+            })
+            .await;
+        assert!(!whole);
+        assert!(picture.expect("a picture").starts_with(b"\xff\xd8"));
+    };
+    for (name, encrypted) in [("clear.mp4", false), ("sealed.mp4", true)] {
+        alice.send(EncryptionCommand::SetEncryption {
+            conversation: conversation(&bob_jid),
+            enabled: encrypted,
+        });
+        send(&bob_jid, name, "");
+        let own = alice.message("the own video", &bob_jid, sent(name)).await;
+        assert_eq!(own.encrypted, encrypted);
+        shows(&alice, &bob_jid, &own).await;
+        let theirs = bob.message("the video", &alice_jid, sent(name)).await;
+        assert_eq!(theirs.encrypted, encrypted);
+        shows(&bob, &alice_jid, &theirs).await;
+    }
+    send(&bob_jid, "odd.mp4", "");
+    let odd = bob
+        .message("the odd one", &alice_jid, sent("odd.mp4"))
+        .await;
+    let odd = odd.attachment.unwrap();
+    assert_eq!((odd.dimensions, odd.duration_ms), (None, None));
+    assert!(!odd.has_thumbnail);
+
+    // A room sends its messages back, and the link after a caption with
+    // an id of its own.
+    send(&room, "shared.mp4", "Look");
+    let own = alice
+        .message("the video in the room", &room, sent("shared.mp4"))
+        .await;
+    assert_eq!(own.body, "Look");
+    alice.say(&room, "done");
+    // By the time that comes back, so did the link.
+    alice
+        .message("what follows", &room, |m| {
+            let film = m.attachment.is_some();
+            assert!(!film || m.id == own.id, "shown by itself: {m:?}");
+            m.body == "done" && m.state == MessageState::Sent
+        })
+        .await;
+    shows(&alice, &room, &own).await;
     for session in [alice, bob] {
         session.shutdown().await;
     }

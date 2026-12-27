@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use base64::Engine as _;
 use base64::prelude::BASE64_STANDARD;
-use caelum_core::{Attachment, AttachmentKind};
+use caelum_core::{Attachment, AttachmentKind, Still};
 use caelum_omemo::payload::{FileCipher, FileKey};
 use tokio_xmpp::minidom::Element;
 use tokio_xmpp::minidom::rxml::xml_ncname;
@@ -32,7 +32,9 @@ const NS_URL_DATA: &str = "http://jabber.org/protocol/url-data";
 const NS_THUMBNAIL: &str = "urn:xmpp:thumbs:1";
 /// The sizes of the thumbnails to send, in pixels each way, of which the
 /// first goes that is no larger than [`THUMBNAIL_BYTES`].
-const THUMBNAIL_SIZES: [u32; 3] = [256, 160, 96];
+const THUMBNAIL_SIZES: [u32; 3] = [LARGEST_THUMBNAIL, 160, 96];
+/// The largest of these.
+pub const LARGEST_THUMBNAIL: u32 = 256;
 /// As a `data:` address in base64 it has to stay within the 8192 bytes that
 /// the XML parser of Vireo, and of others, takes for an attribute: a longer
 /// one makes the whole message, or in the clear the stream, unreadable.
@@ -161,9 +163,24 @@ pub struct Thumbnail {
 /// A thumbnail for a picture, unless that is small itself or not one Vireo
 /// can read. It decodes the picture, so it belongs on a background thread.
 pub fn thumbnail(picture: &[u8]) -> Option<Thumbnail> {
+    small_enough(|size| caelum_image::thumbnail(picture, size).ok().flatten())
+}
+
+/// A thumbnail for a video, of the picture it starts with. Like
+/// [`thumbnail`], it belongs on a background thread.
+pub fn video_thumbnail(still: &Still) -> Option<Thumbnail> {
+    small_enough(|size| {
+        let made = caelum_image::still(still.picture_size, still.bgra.clone(), size);
+        Some(made.ok()?.0)
+    })
+}
+
+/// The largest thumbnail that `make` makes, given its size in pixels, and
+/// that a message can hold.
+fn small_enough(make: impl Fn(u32) -> Option<caelum_image::Thumbnail>) -> Option<Thumbnail> {
     THUMBNAIL_SIZES
-        .iter()
-        .map_while(|size| caelum_image::thumbnail(picture, *size).ok().flatten())
+        .into_iter()
+        .map_while(make)
         .find(|made| made.data.len() <= THUMBNAIL_BYTES)
         .map(|made| Thumbnail {
             data: made.data,
@@ -231,6 +248,12 @@ impl Share {
     /// The element that shares it in a message whose body is its caption.
     pub fn captioned(&self) -> Element {
         self.sharing(Some(FILE_ID))
+    }
+
+    /// What others read of it in its message, whose body is its caption or
+    /// not.
+    pub fn as_read(&self, captioned: bool) -> Option<Further> {
+        shared(&self.sharing(captioned.then_some(FILE_ID)))
     }
 
     /// The elements of the message with the link of a file that the message
@@ -592,6 +615,25 @@ mod tests {
         // By the parser of XMPP streams, and of envelopes in earlier versions.
         let file: Element = String::from(&share.file(None)).parse().unwrap();
         assert_eq!(*held_thumbnail(&file).unwrap(), [7; THUMBNAIL_BYTES]);
+    }
+
+    #[test]
+    fn a_videos_thumbnail_fits_in_its_message() {
+        fn still(shade: impl Fn(u32) -> u8) -> Still {
+            let pixel = |i| [shade(i), shade(i), shade(i), 255];
+            Still {
+                size: (1920, 1080),
+                duration_ms: None,
+                picture_size: (256, 144),
+                bgra: (0..256 * 144).flat_map(pixel).collect(),
+            }
+        }
+        let plain = video_thumbnail(&still(|_| 90)).unwrap();
+        assert_eq!((plain.width, plain.height), (256, 144));
+        // One with so much detail goes smaller.
+        let grain = still(|i| ((i / 4).wrapping_mul(2_654_435_761) >> 25) as u8);
+        let detailed = video_thumbnail(&grain).unwrap();
+        assert!(detailed.data.len() <= THUMBNAIL_BYTES && detailed.width < 256);
     }
 
     #[test]
