@@ -6,17 +6,21 @@
 use std::time::Duration;
 
 use anyhow::{Result, anyhow};
-use caelum_core::{AttachmentKind, ConversationId, LocalFile, Member, MessageCommand};
-use matrix_sdk::attachment::{AttachmentInfo, BaseAudioInfo, BaseFileInfo, BaseImageInfo};
+use caelum_core::{ConversationId, LocalFile, Member, MessageCommand};
+use matrix_sdk::attachment::{AttachmentInfo, BaseAudioInfo};
 use matrix_sdk::room::edit::EditedContent;
+use matrix_sdk::ruma::events::Mentions;
 use matrix_sdk::ruma::events::room::message::{
     MessageType, RoomMessageEventContent, RoomMessageEventContentWithoutRelation,
+    TextMessageEventContent,
 };
 use matrix_sdk::ruma::{OwnedEventId, UInt};
 use matrix_sdk_ui::timeline::{AttachmentConfig, Timeline};
 
 use crate::error::SdkResult as _;
-use crate::{Session, find_event, mention, packs, poll, send_attachment, spoiler, uploads};
+use crate::{
+    Session, find_event, gallery, mention, packs, poll, send_attachment, spoiler, uploads,
+};
 
 impl Session {
     pub(super) async fn message_command(&mut self, command: MessageCommand) -> Result<()> {
@@ -55,6 +59,26 @@ impl Session {
                 let hidden = hidden.then(|| spoiler::content(""));
                 self.send_file(conversation, path, text, hidden, reply_to, thread)
                     .await?
+            }
+            MessageCommand::SendFiles {
+                conversation,
+                paths,
+                caption,
+                hidden,
+                reply_to,
+                mentions,
+                thread,
+            } => {
+                let timeline = self.send_timeline(&conversation, thread).await?;
+                let files = paths.iter().map(|path| LocalFile::read(path));
+                let files = files.collect::<Result<Vec<_>>>()?;
+                let in_reply_to = match reply_to {
+                    Some(id) => Some(replied_to(&timeline, &id).await?),
+                    None => None,
+                };
+                let text = self.caption(&timeline, caption, &mentions).await;
+                let events = &self.ctx.events;
+                gallery::send(timeline, files, text, hidden, in_reply_to, events);
             }
             MessageCommand::SendVoice {
                 conversation,
@@ -262,35 +286,10 @@ impl Session {
             Some(id) => Some(replied_to(&timeline, &id).await?),
             None => None,
         };
-        let (caption, mentions) = if caption.is_empty() {
-            (None, None)
-        } else {
-            let emoticons = Box::pin(packs::emoticons_for(
-                timeline.room(),
-                &self.spaces,
-                &caption,
-            ))
-            .await;
-            let (text, mentions) = mention::caption(caption, &mentions);
-            let mut message = MessageType::Text(text);
-            packs::add_emoticons(&mut message, &emoticons);
-            match message {
-                MessageType::Text(text) => (Some(text), Some(mentions)),
-                _ => (None, None),
-            }
-        };
+        let (caption, mentions) = self.caption(&timeline, caption, &mentions).await;
         let mime: mime::Mime = file.mime.parse().unwrap_or(mime::APPLICATION_OCTET_STREAM);
-        let size = UInt::try_from(file.size).ok();
         let config = AttachmentConfig {
-            info: Some(match file.kind {
-                AttachmentKind::Image => AttachmentInfo::Image(BaseImageInfo {
-                    width: file.dimensions.map(|(w, _)| w.into()),
-                    height: file.dimensions.map(|(_, h)| h.into()),
-                    size,
-                    ..Default::default()
-                }),
-                _ => AttachmentInfo::File(BaseFileInfo { size }),
-            }),
+            info: Some(gallery::info(&file)),
             caption,
             mentions,
             in_reply_to,
@@ -307,6 +306,27 @@ impl Session {
             &self.ctx.events,
         );
         Ok(())
+    }
+
+    /// The text that goes with files, and whom it mentions.
+    async fn caption(
+        &self,
+        timeline: &Timeline,
+        text: String,
+        mentions: &[Member],
+    ) -> (Option<TextMessageEventContent>, Option<Mentions>) {
+        if text.is_empty() {
+            return (None, None);
+        }
+        let room = timeline.room();
+        let emoticons = Box::pin(packs::emoticons_for(room, &self.spaces, &text)).await;
+        let (text, mentions) = mention::caption(text, mentions);
+        let mut message = MessageType::Text(text);
+        packs::add_emoticons(&mut message, &emoticons);
+        match message {
+            MessageType::Text(text) => (Some(text), Some(mentions)),
+            _ => (None, None),
+        }
     }
 
     async fn send_voice(

@@ -48,6 +48,7 @@ impl CaelumApp {
     pub(super) fn detach(&mut self) {
         self.open.attached.clear();
         self.open.hides_attached = false;
+        self.open.joins_attached = false;
     }
 
     /// Puts files picked, dropped on the conversation or pasted into the
@@ -64,7 +65,8 @@ impl CaelumApp {
         cx.notify();
     }
 
-    /// Sends the attached files, the last one with `text` as its caption.
+    /// Sends the attached files, the last one with `text` as its caption, or
+    /// all as one message with that.
     pub(super) fn send_attached(
         &mut self,
         text: String,
@@ -72,9 +74,16 @@ impl CaelumApp {
         cx: &mut Context<Self>,
     ) {
         let mut files = std::mem::take(&mut self.open.attached);
-        let Some(last) = files.pop() else { return };
         let hidden = std::mem::take(&mut self.open.hides_attached);
+        let joined = std::mem::take(&mut self.open.joins_attached) && files.len() > 1;
         let reply_to = self.open.replying_to.take().map(|(id, _)| id);
+        if joined {
+            self.chat.update(cx, |chat, _| {
+                chat.send_files(files, text, hidden, reply_to, mentions)
+            });
+            return;
+        }
+        let Some(last) = files.pop() else { return };
         self.chat.update(cx, |chat, _| {
             for path in files {
                 chat.send_file(path, String::new(), hidden, None, Vec::new());

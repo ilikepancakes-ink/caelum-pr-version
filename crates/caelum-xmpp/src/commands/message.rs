@@ -108,6 +108,7 @@ impl Session {
             command @ (MessageCommand::ResendMessage { .. }
             | MessageCommand::StartLiveLocation { .. }
             | MessageCommand::StopLiveLocation(_)
+            | MessageCommand::SendFiles { .. }
             | MessageCommand::CreatePoll { .. }
             | MessageCommand::EditPoll { .. }
             | MessageCommand::VotePoll { .. }

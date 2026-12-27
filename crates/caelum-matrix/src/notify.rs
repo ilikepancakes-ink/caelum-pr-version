@@ -485,7 +485,9 @@ fn event_text(event: &AnySyncTimelineEvent) -> Option<String> {
             let (_, body, attachment) = convert::message_type(msgtype);
             let body = convert::open_text(body, convert::rich(msgtype));
             match attachment {
-                Some(attachment) if body.is_empty() => attachment.summary(),
+                Some(attachment) if body.is_empty() => {
+                    attachment.summary_with(crate::gallery::files(msgtype).len() - 1)
+                }
                 _ => body,
             }
         }

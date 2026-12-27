@@ -40,6 +40,10 @@ pub(super) const EMOTICON_REACTION: f32 = 18.;
 pub(super) const STICKER_MAX: f32 = 160.;
 /// Largest size an image shows at in a bubble.
 pub(super) const IMAGE_MAX: (f32, f32) = (260., 320.);
+/// The side of a picture beside others of the same message, and what is
+/// between them.
+const TILE: f32 = 128.;
+const TILE_GAP: f32 = 4.;
 
 /// How high a reaction under a message is.
 const REACTION: f32 = 24.;
@@ -329,18 +333,7 @@ impl CaelumApp {
             _ => None,
         };
         let link = self.render_link_preview(message, palette, cx);
-        // Attachments keep their own width rather than the row's.
-        let mut attachments = Vec::new();
-        let further: Vec<Message> = message.further_files().collect();
-        for file in std::iter::once(message).chain(&further) {
-            attachments.extend(file.attachment.as_ref().map(|a| {
-                div()
-                    .flex()
-                    .w_full()
-                    .max_w(px(480.))
-                    .child(self.render_attachment(file, a, fg, palette, cx))
-            }));
-        }
+        let attachments = self.render_attachments(message, fg, palette, cx);
         let rich = self.message_rich(message, cx);
         // An emote shows its sender's name before its text.
         let has_text = !message.body.is_empty() || message.kind == MessageKind::Emote;
@@ -948,17 +941,70 @@ impl CaelumApp {
             .into_any_element()
     }
 
-    /// An attachment inside a bubble: the image itself, or a file line.
+    /// The files of a message, pictures that follow each other side by side.
+    fn render_attachments(
+        &self,
+        message: &Message,
+        fg: Hsla,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Vec<gpui::Div> {
+        // They keep their own width rather than the row's.
+        let row = || div().flex().w_full().max_w(px(480.));
+        if message.more_files.is_empty() {
+            let file = message.attachment.as_ref();
+            let file = file.map(|a| self.render_attachment(message, a, None, fg, palette, cx));
+            return file.into_iter().map(|file| row().child(file)).collect();
+        }
+        let further: Vec<Message> = message.further_files().collect();
+        let files: Vec<(&Message, &Attachment)> = std::iter::once(message)
+            .chain(&further)
+            .filter_map(|file| Some((file, file.attachment.as_ref()?)))
+            .collect();
+        let pictured = |(file, a): &(&Message, &Attachment)| match a.kind {
+            AttachmentKind::Image => !a.sticker,
+            AttachmentKind::Video => matches!(
+                self.chat.read(cx).preview(&file.id),
+                Some(Preview::Ready { .. })
+            ),
+            _ => false,
+        };
+        let runs: Vec<(bool, &[(&Message, &Attachment)])> = files
+            .chunk_by(|a, b| pictured(a) && pictured(b))
+            .map(|run| (run.len() > 1, run))
+            .collect();
+        runs.into_iter()
+            .map(|(tiled, run)| {
+                let tile = tiled.then_some((TILE, TILE));
+                let shown = run
+                    .iter()
+                    .map(|(file, a)| self.render_attachment(file, a, tile, fg, palette, cx));
+                let shown: Vec<AnyElement> = shown.collect();
+                // Two in a row, or three where there is room.
+                let columns = if matches!(run.len(), 2 | 4) { 2. } else { 3. };
+                row().children(shown).when(tiled, |d| {
+                    d.my_1()
+                        .flex_wrap()
+                        .gap(px(TILE_GAP))
+                        .max_w(px(columns * (TILE + TILE_GAP)))
+                })
+            })
+            .collect()
+    }
+
+    /// An attachment inside a bubble: the image itself, or a file line. Of
+    /// several pictures side by side, each fills a `tile`.
     pub(super) fn render_attachment(
         &self,
         message: &Message,
         attachment: &Attachment,
+        tile: Option<(f32, f32)>,
         fg: Hsla,
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         if self.chat.read(cx).covers(message) {
-            return render_covered(message, attachment, palette, cx);
+            return render_covered(message, attachment, tile, palette, cx);
         }
         if attachment.kind == AttachmentKind::Audio {
             return self.render_audio(message, attachment, fg, cx);
@@ -981,7 +1027,13 @@ impl CaelumApp {
             } else {
                 (w, h)
             };
-            let frame = picture_frame(w, h, palette);
+            let (w, h) = tile.unwrap_or((w, h));
+            // As large as what is in it takes.
+            let at_least = |least: (f32, f32)| match tile {
+                Some(tile) => tile,
+                None => (w.max(least.0), h.max(least.1)),
+            };
+            let frame = picture_frame(w, h, palette).when(tile.is_some(), |d| d.my_0());
             return match preview {
                 Some(Preview::Ready { image, .. }) => frame
                     .id(gpui::ElementId::Name(format!("open-{}", message.id).into()))
@@ -1006,16 +1058,17 @@ impl CaelumApp {
                     .into_any_element(),
                 Some(Preview::Failed(reason)) => {
                     let id = message.id.clone();
+                    let (w, h) = at_least((160., 66. + space::CHIP));
                     frame
-                        // At least what the reason and the button take.
-                        .w(px(w.max(160.)))
-                        .h(px(h).max(px(66. + space::CHIP)))
+                        .w(px(w))
+                        .h(px(h))
                         .p_2()
                         .child(icon(Icon::Image, 22., palette.muted_foreground))
                         .child(
                             div()
                                 .t_meta()
                                 .text_center()
+                                .line_clamp(2)
                                 .text_color(palette.muted_foreground)
                                 .child(reason),
                         )
@@ -1038,8 +1091,7 @@ impl CaelumApp {
                 }
                 Some(Preview::Hidden) => {
                     let id = message.id.clone();
-                    // At least what the button takes.
-                    let (w, h) = (w.max(160.), h.max(48. + space::CHIP));
+                    let (w, h) = at_least((160., 48. + space::CHIP));
                     let blurred = blurred(attachment, w, h);
                     frame
                         .w(px(w))
@@ -1348,6 +1400,7 @@ fn over_picture(words: gpui::Div, palette: &Palette) -> gpui::Div {
 fn render_covered(
     message: &Message,
     attachment: &Attachment,
+    tile: Option<(f32, f32)>,
     palette: &Palette,
     cx: &Context<CaelumApp>,
 ) -> AnyElement {
@@ -1356,7 +1409,7 @@ fn render_covered(
         AttachmentKind::Audio | AttachmentKind::File => (220., 0.),
     };
     // At least what is in it takes.
-    let (w, h) = (w.max(180.), h.max(66. + space::CHIP));
+    let (w, h) = tile.unwrap_or((w.max(180.), h.max(66. + space::CHIP)));
     let show = match attachment.kind {
         _ if attachment.sticker => "Show sticker",
         AttachmentKind::Image => "Show picture",
@@ -1371,6 +1424,7 @@ fn render_covered(
     };
     let message = message.clone();
     picture_frame(w, h, palette)
+        .when(tile.is_some(), |d| d.my_0())
         .p_2()
         .children(blurred(attachment, w, h))
         .child(over_picture(

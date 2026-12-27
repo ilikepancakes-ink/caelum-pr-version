@@ -22,6 +22,7 @@ mod commands;
 mod convert;
 mod crypto;
 mod error;
+mod gallery;
 mod history;
 mod html;
 mod identity;
@@ -74,7 +75,7 @@ use caelum_core::{
 };
 use eyeball_im::Vector;
 use futures_util::{FutureExt as _, StreamExt as _};
-use matrix_sdk::attachment::{AttachmentInfo, Thumbnail};
+use matrix_sdk::attachment::{AttachmentInfo, BaseImageInfo, Thumbnail};
 use matrix_sdk::authentication::matrix::MatrixSession;
 use matrix_sdk::authentication::oauth::OAuthSession;
 use matrix_sdk::authentication::oauth::registration::{
@@ -2143,10 +2144,17 @@ impl Session {
         to: ConversationId,
     ) -> Result<()> {
         let (_, event) = self.find_message(&conversation, &message_id).await?;
-        let message = convert::forwardable(event.content())
+        let mut message = convert::forwardable(event.content())
             .ok_or_else(|| anyhow!("that message cannot be forwarded"))?;
+        let mut reasons = spoiler::of_event(&event);
+        // A further file of a gallery goes on its own.
+        let (_, file) = caelum_core::file_of(&message_id);
+        if file > 0 {
+            message = gallery::file(&message, file).ok_or_else(|| anyhow!("no such file"))?;
+            reasons = reasons.into_iter().skip(file).collect();
+        }
         // What is hidden here stays so there.
-        let hidden = spoiler::of_event(&event).map(|reason| spoiler::content(&reason));
+        let hidden = spoiler::copied(&message, reasons);
         // A copy mentions nobody: the people it named were in the
         // original's conversation.
         let content = RoomMessageEventContentWithoutRelation::new(message)
@@ -2520,7 +2528,9 @@ impl Session {
                 Ok(convert::sticker_request(sticker, thumbnail))
             }
             matrix_sdk_ui::timeline::MsgLikeKind::Message(message) => {
-                convert::media_request(message.msgtype(), thumbnail)
+                let (_, file) = caelum_core::file_of(message_id);
+                gallery::file(message.msgtype(), file)
+                    .and_then(|file| convert::media_request(&file, thumbnail))
                     .ok_or_else(|| anyhow!("that message has no attachment"))
             }
             _ => Err(anyhow!("that message has no attachment")),
@@ -2607,10 +2617,7 @@ fn send_attachment(
             }
         };
         if let Some(AttachmentInfo::Image(info)) = &mut config.info {
-            let looks = Looks::of(&bytes).await;
-            config.thumbnail = looks.thumbnail;
-            info.blurhash = looks.blurhash;
-            info.is_animated = looks.animated;
+            config.thumbnail = Looks::of(&bytes).await.put_in(info);
         }
         let filename = path
             .file_name()
@@ -2661,6 +2668,13 @@ impl Looks {
         looks
     }
 
+    /// Puts what belongs there in `info`, and gives the thumbnail.
+    fn put_in(self, info: &mut BaseImageInfo) -> Option<Thumbnail> {
+        info.blurhash = self.blurhash;
+        info.is_animated = self.animated;
+        self.thumbnail
+    }
+
     fn read(bytes: &[u8]) -> Self {
         let (made, blurhash) = caelum_image::likeness(bytes, THUMBNAIL_SIZE).unwrap_or_else(|e| {
             log::warn!("no thumbnail: {e:#}");
@@ -2708,8 +2722,9 @@ async fn read_all(timeline: &Timeline, receipt: ReceiptType) -> Result<()> {
     Ok(())
 }
 
-/// The event behind a message id the UI holds.
+/// The event behind a message id the UI holds, or that of one of its files.
 async fn find_event(timeline: &Timeline, message_id: &str) -> Result<EventTimelineItem> {
+    let (message_id, _) = caelum_core::file_of(message_id);
     timeline
         .items()
         .await

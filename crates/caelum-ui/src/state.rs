@@ -2010,6 +2010,27 @@ impl ChatState {
         });
     }
 
+    /// Sends files as one message. The rest is as for [`Self::send_file`].
+    pub fn send_files(
+        &mut self,
+        paths: Vec<PathBuf>,
+        caption: String,
+        hidden: bool,
+        reply_to: Option<String>,
+        mentions: Vec<Member>,
+    ) {
+        let thread = self.thread_root();
+        self.send_to_open(|conversation| MessageCommand::SendFiles {
+            conversation,
+            paths,
+            caption,
+            hidden,
+            reply_to,
+            mentions,
+            thread,
+        });
+    }
+
     pub fn create_poll(&mut self, poll: caelum_core::NewPoll) {
         let thread = self.thread_root();
         self.send_to_open(|conversation| MessageCommand::CreatePoll {

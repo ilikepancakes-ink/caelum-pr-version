@@ -303,7 +303,7 @@ fn summary(name: String, event: &TimelineItemContent) -> Option<Preview> {
             let (kind, body, _, attachment) = content(event)?;
             let body = open_text(body, formatted(event));
             match attachment {
-                Some(a) if body.is_empty() => by(a.summary()),
+                Some(a) if body.is_empty() => by(a.summary_with(further_files(event).len())),
                 _ if kind == MessageKind::Emote => about(format!("{name} {body}")),
                 _ => by(body),
             }
@@ -477,8 +477,12 @@ pub fn message(item: &TimelineItem, own: &Own) -> Option<Message> {
         (None, None) => content(event.content())?,
     };
     let mut state = send_state(event);
+    let mut more_files = further_files(event.content());
     if let Some(attachment) = &mut attachment {
-        attachment.spoiler = crate::spoiler::of_event(event);
+        let files = std::iter::once(&mut *attachment).chain(&mut more_files);
+        for (file, spoiler) in files.zip(crate::spoiler::of_event(event)) {
+            file.spoiler = spoiler;
+        }
         // Only the server's copy says whether it is hidden, and it shows
         // once it is sent.
         if event.is_local_echo() && state == MessageState::Sent {
@@ -533,7 +537,7 @@ pub fn message(item: &TimelineItem, own: &Own) -> Option<Message> {
             .collect(),
         reply_to: reply_preview(event),
         attachment,
-        more_files: Vec::new(),
+        more_files,
         thread: thread_summary(event),
         in_thread: None,
         sender_avatar: match event.sender_profile() {
@@ -613,6 +617,7 @@ pub fn rich(msgtype: &MessageType) -> Option<Rich> {
         MessageType::Video(video) => video.formatted_caption(),
         MessageType::Audio(audio) => audio.formatted_caption(),
         MessageType::File(file) => file.formatted_caption(),
+        MessageType::Gallery(gallery) => gallery.formatted.as_ref(),
         _ => None,
     }?;
     (formatted.format == MessageFormat::Html)
@@ -683,7 +688,7 @@ fn poll(state: &matrix_sdk_ui::timeline::PollState, own: &UserId) -> Poll {
 fn quoted(event: &EmbeddedEvent) -> String {
     content(&event.content)
         .map(|(_, body, _, attachment)| match attachment {
-            Some(a) if body.is_empty() => a.summary(),
+            Some(a) if body.is_empty() => a.summary_with(further_files(&event.content).len()),
             _ => open_text(body, formatted(&event.content)),
         })
         .unwrap_or_else(|| "Message".to_owned())
@@ -891,6 +896,19 @@ fn content(content: &TimelineItemContent) -> Option<Content> {
     })
 }
 
+/// The files of a gallery after the first, which counts as the message's.
+fn further_files(content: &TimelineItemContent) -> Vec<Attachment> {
+    let Some(message) = content.as_message() else {
+        return Vec::new();
+    };
+    if !matches!(message.msgtype(), MessageType::Gallery(_)) {
+        return Vec::new();
+    }
+    let files = crate::gallery::files(message.msgtype());
+    let further = files.iter().skip(1);
+    further.filter_map(|file| message_type(file).2).collect()
+}
+
 /// The kind and text of a message, and its attachment. A media message's
 /// text is its caption: empty when the body is only the file name.
 pub fn message_type(msgtype: &MessageType) -> (MessageKind, String, Option<Attachment>) {
@@ -1002,6 +1020,18 @@ pub fn message_type(msgtype: &MessageType) -> (MessageKind, String, Option<Attac
             },
             None,
         ),
+        // Its caption, and the first of the files; see [`crate::gallery::files`] for the rest.
+        MessageType::Gallery(gallery) => match crate::gallery::files(msgtype).first() {
+            Some(first) => {
+                let (kind, _, attachment) = message_type(first);
+                (kind, gallery.body.clone(), attachment)
+            }
+            None => (
+                MessageKind::Unsupported,
+                "Unsupported message".to_owned(),
+                None,
+            ),
+        },
         // Its body is a fallback saying the client cannot verify in chats.
         MessageType::VerificationRequest(_) => (
             MessageKind::Notice,
@@ -1160,9 +1190,9 @@ pub fn thread_entry(
         let body = event
             .content
             .as_ref()
-            .and_then(content)
-            .map(|(_, body, _, attachment)| match attachment {
-                Some(a) if body.is_empty() => a.summary(),
+            .and_then(|event| Some((content(event)?, further_files(event).len())))
+            .map(|((_, body, _, attachment), more)| match attachment {
+                Some(a) if body.is_empty() => a.summary_with(more),
                 _ => body,
             })
             .unwrap_or_else(|| "Message".to_owned());

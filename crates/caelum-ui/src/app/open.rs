@@ -77,6 +77,8 @@ pub(super) struct OpenConversation {
     pub attached: Vec<PathBuf>,
     /// They are sent hidden, for their readers to ask for.
     pub hides_attached: bool,
+    /// They are sent as one message, if there are several.
+    pub joins_attached: bool,
     /// The poll being written, in place of the composer.
     pub poll: Option<PollDraft>,
     /// The place being picked to share, there too.

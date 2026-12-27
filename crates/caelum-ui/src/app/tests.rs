@@ -1584,6 +1584,31 @@ fn attached_files_can_be_sent_hidden(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn attached_files_can_go_as_one_message(cx: &mut TestAppContext) {
+    let (mut cx, app, _chat, rx, dir, _id) = chat_fixture(cx);
+    let files = ["one.txt", "two.txt"].map(|name| dir.path().join(name));
+    for path in &files {
+        std::fs::write(path, "x").unwrap();
+    }
+    app.update_in(&mut cx, |app, window, cx| {
+        app.attach_paths(&files[..1], cx);
+        app.set_composer("both".into(), window, cx);
+    });
+    draw(&mut cx);
+    let choice = cx.debug_bounds("join-attached");
+    assert!(choice.is_none(), "there is only one");
+    app.update(&mut cx, |app, cx| app.attach_paths(&files[1..], cx));
+    draw(&mut cx);
+    let choice = cx.debug_bounds("join-attached").expect("the choice");
+    cx.simulate_click(choice.center(), gpui::Modifiers::default());
+    app.update_in(&mut cx, |app, window, cx| app.send(window, cx));
+    let [MessageCommand::SendFiles { paths, caption, .. }] = &sent(&rx)[..] else {
+        panic!("not one message");
+    };
+    assert_eq!((&paths[..], &caption[..]), (&files[..], "both"));
+}
+
+#[gpui::test]
 fn the_send_button_leaves_the_composer_as_it_was(cx: &mut TestAppContext) {
     let (mut cx, app, _chat, rx, _dir, _id) = chat_fixture(cx);
     for typing in [true, false] {

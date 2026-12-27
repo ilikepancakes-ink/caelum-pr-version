@@ -148,6 +148,29 @@ fn rust_timeline() -> Vec<Message> {
         sticker: true,
         ..Default::default()
     });
+    // Three pictures in one message, and one its sender hides.
+    let photo = |name: &str| Attachment {
+        kind: AttachmentKind::Image,
+        name: name.into(),
+        dimensions: Some((320, 200)),
+        blurhash: Some("LEHV6nWB2yk8pyo0adR*.7kCMdnj".into()),
+        ..Default::default()
+    };
+    let mut photos = message(
+        "r7",
+        "@lee:example.org",
+        "Lee",
+        "From the meetup",
+        58,
+        false,
+    );
+    photos.attachment = Some(photo("hall.jpg"));
+    photos.more_files = vec![photo("talk.jpg"), photo("dinner.jpg")];
+    let mut hidden = message("r8", "@kofi:example.org", "Kofi", "", 57, false);
+    hidden.attachment = Some(Attachment {
+        spoiler: Some("how the film ends".into()),
+        ..photo("ending.jpg")
+    });
     let mut reply = message(
         "r4",
         "@lee:example.org",
@@ -195,7 +218,7 @@ fn rust_timeline() -> Vec<Message> {
         place.accuracy = Some(20.);
         place
     });
-    vec![link, poll, sticker, reply, tip, place]
+    vec![link, poll, sticker, reply, tip, photos, hidden, place]
 }
 
 /// The conversation in the list's row `ix`, from its top.

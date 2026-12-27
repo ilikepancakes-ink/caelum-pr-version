@@ -60,6 +60,7 @@ impl Protocol {
                 styled_bodies: false,
                 video_thumbnails: true,
                 hides_files: true,
+                galleries: true,
                 fresh_timelines: true,
                 members_before_joining: true,
                 messages_through_room: false,
@@ -102,6 +103,7 @@ impl Protocol {
                 styled_bodies: true,
                 video_thumbnails: false,
                 hides_files: false,
+                galleries: false,
                 fresh_timelines: false,
                 members_before_joining: false,
                 messages_through_room: true,
@@ -169,6 +171,8 @@ pub struct Capabilities {
     pub video_thumbnails: bool,
     /// A file can be sent hidden until its reader asks to see it.
     pub hides_files: bool,
+    /// Several files can be sent as one message (`SendFiles`).
+    pub galleries: bool,
     /// Opening a conversation starts from its newest messages again, so
     /// older ones are asked for each time.
     pub fresh_timelines: bool,
@@ -241,6 +245,7 @@ impl Capabilities {
         styled_bodies: false,
         video_thumbnails: false,
         hides_files: false,
+        galleries: false,
         fresh_timelines: false,
         members_before_joining: false,
         messages_through_room: false,
@@ -1365,10 +1370,9 @@ impl Message {
             return place.preview();
         }
         match &self.attachment {
-            Some(attachment) if self.body.is_empty() => match self.more_files.len() {
-                0 => attachment.summary(),
-                more => format!("{} and {more} more", attachment.summary()),
-            },
+            Some(attachment) if self.body.is_empty() => {
+                attachment.summary_with(self.more_files.len())
+            }
             _ => self.open_text(),
         }
     }
@@ -1470,6 +1474,15 @@ pub struct Attachment {
 }
 
 impl Attachment {
+    /// [`summary`](Self::summary) for a message with `more` files after this
+    /// one.
+    pub fn summary_with(&self, more: usize) -> String {
+        match more {
+            0 => self.summary(),
+            more => format!("{} and {more} more", self.summary()),
+        }
+    }
+
     /// One line for conversation previews, such as "Image: cat.png".
     pub fn summary(&self) -> String {
         if self.voice {

@@ -663,27 +663,43 @@ impl CaelumApp {
             .max_h(px(160.))
             .overflow_y_scroll()
             .children(files);
-        let hides = self
-            .chat
-            .read(cx)
-            .active()
-            .is_some_and(|account| account.protocol.capabilities().hides_files);
-        let how = hides.then(|| {
-            let hidden = self.open.hides_attached;
-            let label = "Send as spoiler";
+        let account = self.chat.read(cx).active();
+        let can = account.map_or(caelum_core::Capabilities::NONE, |account| {
+            account.protocol.capabilities()
+        });
+        let choice =
+            |id: &'static str, label, on, change: fn(&mut super::open::OpenConversation)| {
+                super::choice_chip(id.into(), label, None, on, palette)
+                    .debug_selector(|| id.to_owned())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        change(&mut this.open);
+                        cx.notify();
+                    }))
+            };
+        let hidden = can.hides_files.then(|| {
+            choice(
+                "hide-attached",
+                "Send as spoiler",
+                self.open.hides_attached,
+                |open| open.hides_attached = !open.hides_attached,
+            )
+        });
+        let joined = (can.galleries && self.open.attached.len() > 1).then(|| {
+            choice(
+                "join-attached",
+                "Send as one message",
+                self.open.joins_attached,
+                |open| open.joins_attached = !open.joins_attached,
+            )
+        });
+        let how = (hidden.is_some() || joined.is_some()).then(|| {
             crate::layout::chip_row()
                 .px_2()
                 .py_1()
                 .border_b_1()
                 .border_color(palette.border)
-                .child(
-                    super::choice_chip("hide-attached".into(), label, None, hidden, palette)
-                        .debug_selector(|| "hide-attached".to_owned())
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.open.hides_attached = !this.open.hides_attached;
-                            cx.notify();
-                        })),
-                )
+                .children(hidden)
+                .children(joined)
         });
         Some(
             div()

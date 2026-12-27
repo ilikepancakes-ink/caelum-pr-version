@@ -2587,6 +2587,114 @@ async fn forwarding_messages() {
     anemo.stop().await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs CAELUM_TEST_HOMESERVER"]
+async fn several_files_in_one_message() {
+    let hs = homeserver();
+    let me = unique("me");
+    register(&hs, &me).await;
+    let anemo = Anemo::sign_in(&hs, &me);
+    anemo.handle.send(RoomCommand::CreateRoom {
+        name: "Garden".into(),
+        private: true,
+        invite: vec![],
+        space: None,
+    });
+    let room = anemo
+        .expect("a new room", |e| match e {
+            BackendEvent::Room(RoomEvent::ConversationReady(id)) => Some(id.clone()),
+            _ => None,
+        })
+        .await;
+    anemo
+        .handle
+        .send(ConversationCommand::OpenConversation(room.clone()));
+    let dir = tempfile::tempdir().unwrap();
+    let paths = ["rose.png", "bee.png", "plan.txt"].map(|name| dir.path().join(name));
+    for (path, side) in paths.iter().take(2).zip([900, 20]) {
+        image::RgbImage::from_pixel(side, side, image::Rgb([30, 140, 60]))
+            .save(path)
+            .unwrap();
+    }
+    std::fs::write(&paths[2], "hello file").unwrap();
+    anemo.handle.send(MessageCommand::SendFiles {
+        conversation: room.clone(),
+        paths: paths.to_vec(),
+        caption: "the *garden*".into(),
+        hidden: true,
+        reply_to: None,
+        mentions: Vec::new(),
+        thread: None,
+    });
+    let sent = expect_timeline(&anemo, "the files sent", &room, |messages| {
+        let message = messages.iter().find(|m| m.body == "the *garden*")?;
+        (message.state == MessageState::Sent).then(|| message.clone())
+    })
+    .await;
+    let check = |message: &Message| {
+        assert!(message.formatted.is_some() && message.encrypted);
+        let further: Vec<Message> = message.further_files().collect();
+        let files: Vec<_> = std::iter::once(message)
+            .chain(&further)
+            .map(|m| m.attachment.as_ref().unwrap())
+            .collect();
+        let names: Vec<&str> = files.iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(names, ["rose.png", "bee.png", "plan.txt"]);
+        assert!(files.iter().all(|a| a.spoiler.as_deref() == Some("")));
+        assert_eq!(files[0].dimensions, Some((900, 900)));
+        assert!(files[0].blurhash.is_some() && files[1].blurhash.is_some());
+        further
+    };
+    let further = check(&sent);
+
+    // Each is there to load, and to forward on its own.
+    let load = async |message_id: &str, thumbnail: bool| {
+        anemo.handle.send(MediaCommand::FetchMedia {
+            conversation: room.clone(),
+            message_id: message_id.to_owned(),
+            thumbnail,
+        });
+        anemo
+            .expect("a file", |e| match e {
+                BackendEvent::Media(MediaEvent::Media {
+                    message_id: loaded,
+                    result,
+                    ..
+                }) if loaded == message_id => Some(result.clone()),
+                _ => None,
+            })
+            .await
+            .expect("download")
+    };
+    let picture = std::fs::read(&paths[1]).unwrap();
+    assert_eq!(*load(&further[0].id, true).await, picture);
+    assert_eq!(*load(&further[1].id, false).await, b"hello file");
+    let whole = std::fs::read(&paths[0]).unwrap();
+    assert_ne!(*load(&sent.id, true).await, whole);
+    assert_eq!(*load(&sent.id, false).await, whole);
+
+    for id in [&sent.id, &further[1].id] {
+        anemo.handle.send(MessageCommand::Forward {
+            conversation: room.clone(),
+            message_id: id.clone(),
+            to: room.clone(),
+        });
+    }
+    let (copy, single) = expect_timeline(&anemo, "both forwarded", &room, |messages| {
+        let mut copies = messages.iter().filter(|m| m.id != sent.id);
+        let copy = copies.clone().find(|m| m.more_files.len() == 2)?;
+        let single = copies.find(|m| m.attachment.is_some() && m.more_files.is_empty())?;
+        (copy.state == MessageState::Sent && single.state == MessageState::Sent)
+            .then(|| (copy.clone(), single.clone()))
+    })
+    .await;
+    check(&copy);
+    let single = single.attachment.unwrap();
+    assert_eq!(single.name, "plan.txt");
+    assert_eq!(single.spoiler.as_deref(), Some(""));
+    anemo.stop().await;
+}
+
 const PNG: &[u8] = &[
     0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
     0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,

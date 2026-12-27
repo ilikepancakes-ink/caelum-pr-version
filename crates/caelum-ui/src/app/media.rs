@@ -100,13 +100,15 @@ pub(super) struct MediaKey {
 }
 
 impl MediaKey {
-    /// What the message goes by for as long as it is there.
-    fn lasting(&self) -> &str {
-        self.event_id.as_deref().unwrap_or(&self.message_id)
+    /// What the message goes by for as long as it is there, and which of its
+    /// files this is.
+    fn lasting(&self) -> (&str, usize) {
+        let (message, file) = caelum_core::file_of(&self.message_id);
+        (self.event_id.as_deref().unwrap_or(message), file)
     }
 
-    /// Whether both are the same message. Matrix gives a message another
-    /// `message_id` each time its conversation opens.
+    /// Whether both are the same file of the same message. Matrix gives a
+    /// message another `message_id` each time its conversation opens.
     fn is_same(&self, other: &Self) -> bool {
         self.account == other.account
             && self.conversation == other.conversation
@@ -827,7 +829,7 @@ impl CaelumApp {
         }
         let loading = chat.active_timeline().is_some_and(|t| t.loading_older);
         self.open.seeking = Some(Seeking {
-            id: caelum_core::file_of(key.lasting()).0.to_owned(),
+            id: key.lasting().0.to_owned(),
             sent_ms: None,
         });
         // Else once what is on its way is there.

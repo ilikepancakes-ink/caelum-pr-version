@@ -238,6 +238,18 @@ pub enum MessageCommand {
         /// As for `SendText`.
         thread: Option<String>,
     },
+    /// Upload files and send them as one message (where
+    /// [`Capabilities::galleries`](crate::Capabilities::galleries)). The rest
+    /// is as for `SendFile`, for all of them.
+    SendFiles {
+        conversation: ConversationId,
+        paths: Vec<std::path::PathBuf>,
+        caption: String,
+        hidden: bool,
+        reply_to: Option<String>,
+        mentions: Vec<Member>,
+        thread: Option<String>,
+    },
     /// Upload a recorded voice message and send it, with how long it lasts
     /// and its waveform (values up to [`WAVEFORM_MAX`]).
     SendVoice {
