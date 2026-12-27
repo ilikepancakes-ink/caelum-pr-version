@@ -1,0 +1,14 @@
+# Only the actions, which the workflows pin to commits. Crates are updated by
+# hand: GPUI's move together (see "Dependency pins" in the README), some are
+# vendored, and each update needs scripts/licenses.py.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: ci
+    groups:
+      actions:
+        patterns: ["*"]

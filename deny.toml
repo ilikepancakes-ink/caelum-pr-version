@@ -1,0 +1,10 @@
+# cargo-deny's settings; .github/workflows/dependencies.yml runs it.
+[advisories]
+yanked = "deny"
+ignore = [
+    { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained, not unsafe; matrix-sdk and xmpp-parsers need it too" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
