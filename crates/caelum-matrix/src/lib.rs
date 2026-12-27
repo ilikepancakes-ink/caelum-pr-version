@@ -73,6 +73,7 @@ use caelum_core::{
 };
 use eyeball_im::Vector;
 use futures_util::{FutureExt as _, StreamExt as _};
+use matrix_sdk::attachment::{AttachmentInfo, Thumbnail};
 use matrix_sdk::authentication::matrix::MatrixSession;
 use matrix_sdk::authentication::oauth::OAuthSession;
 use matrix_sdk::authentication::oauth::registration::{
@@ -2549,11 +2550,10 @@ fn send_attachment(
                 return;
             }
         };
-        if matches!(
-            config.info,
-            Some(matrix_sdk::attachment::AttachmentInfo::Image(_))
-        ) {
-            config.thumbnail = thumbnail(&bytes).await;
+        if let Some(AttachmentInfo::Image(info)) = &mut config.info {
+            let looks = Looks::of(&bytes).await;
+            config.thumbnail = looks.thumbnail;
+            info.is_animated = looks.animated;
         }
         let filename = path
             .file_name()
@@ -2580,31 +2580,46 @@ fn send_attachment(
     });
 }
 
-/// A thumbnail of a picture larger than [`THUMBNAIL_SIZE`], or none: for
-/// a small one, or one that cannot be read, which is sent without.
-async fn thumbnail(bytes: &[u8]) -> Option<matrix_sdk::attachment::Thumbnail> {
-    #[cfg(not(target_family = "wasm"))]
-    let made = {
-        let bytes = bytes.to_vec();
-        caelum_core::rt::spawn_blocking(move || caelum_image::thumbnail(&bytes, THUMBNAIL_SIZE))
-            .await
-    };
-    #[cfg(target_family = "wasm")]
-    let made = caelum_image::thumbnail(bytes, THUMBNAIL_SIZE);
-    let thumbnail = match made {
-        Ok(thumbnail) => thumbnail?,
-        Err(e) => {
+/// What goes with a picture for others to show before they have it.
+struct Looks {
+    /// For one larger than [`THUMBNAIL_SIZE`].
+    thumbnail: Option<Thumbnail>,
+    /// Whether it moves, which a thumbnail does not show (MSC4230).
+    animated: Option<bool>,
+}
+
+impl Looks {
+    /// A picture that cannot be read is sent without them.
+    async fn of(bytes: &[u8]) -> Self {
+        #[cfg(not(target_family = "wasm"))]
+        let looks = {
+            let bytes = bytes.to_vec();
+            caelum_core::rt::spawn_blocking(move || Self::read(&bytes)).await
+        };
+        #[cfg(target_family = "wasm")]
+        let looks = Self::read(bytes);
+        looks
+    }
+
+    fn read(bytes: &[u8]) -> Self {
+        let made = caelum_image::thumbnail(bytes, THUMBNAIL_SIZE).unwrap_or_else(|e| {
             log::warn!("no thumbnail: {e:#}");
-            return None;
+            None
+        });
+        let thumbnail = made.and_then(|thumbnail| {
+            Some(Thumbnail {
+                size: UInt::try_from(thumbnail.data.len()).ok()?,
+                data: thumbnail.data,
+                content_type: thumbnail.mime.parse().ok()?,
+                width: thumbnail.width.into(),
+                height: thumbnail.height.into(),
+            })
+        });
+        Self {
+            thumbnail,
+            animated: caelum_image::animated(bytes),
         }
-    };
-    Some(matrix_sdk::attachment::Thumbnail {
-        size: UInt::try_from(thumbnail.data.len()).ok()?,
-        data: thumbnail.data,
-        content_type: thumbnail.mime.parse().ok()?,
-        width: thumbnail.width.into(),
-        height: thumbnail.height.into(),
-    })
+    }
 }
 
 /// Marks a timeline from [`Session::notified_timeline`] read. One

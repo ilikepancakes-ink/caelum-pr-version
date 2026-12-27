@@ -202,6 +202,30 @@ fn png(image: RgbaImage) -> Result<Vec<u8>> {
     Ok(png)
 }
 
+/// Whether a picture moves. `None` for a kind of file that is not known
+/// here, or a broken one.
+pub fn animated(bytes: &[u8]) -> Option<bool> {
+    let cursor = Cursor::new(bytes);
+    match imagesize::image_type(bytes).ok()? {
+        ImageType::Gif => {
+            let decoder = GifDecoder::new(cursor).ok()?;
+            check_size(&decoder).ok()?;
+            Some(decoder.into_frames().take(2).filter(Result::is_ok).count() > 1)
+        }
+        ImageType::Webp => Some(WebPDecoder::new(cursor).ok()?.has_animation()),
+        ImageType::Png => PngDecoder::new(cursor).ok()?.is_apng().ok(),
+        ImageType::Heif(imagesize::Compression::Av1) => {
+            // The brands of the file (ISO 14496-12 §4.3), of which this one
+            // is for sequences.
+            let length = u32::from_be_bytes(bytes.get(..4)?.try_into().ok()?);
+            let brands = bytes.get(8..usize::try_from(length).ok()?)?;
+            Some(brands.as_chunks::<4>().0.contains(b"avis"))
+        }
+        ImageType::Jpeg | ImageType::Bmp | ImageType::Tiff => Some(false),
+        _ => None,
+    }
+}
+
 /// A smaller copy of a picture, for others to show before or instead of
 /// the whole.
 pub struct Thumbnail {
@@ -836,6 +860,40 @@ mod tests {
         assert_eq!(levels.len(), 1);
         assert_eq!(levels[0].len(), 2);
         assert_eq!(levels[0][0].buffer().dimensions(), (16, 16));
+    }
+
+    #[test]
+    fn pictures_that_move_are_told_from_still_ones() {
+        let moving = [
+            &include_bytes!("../tests/images/two.gif")[..],
+            include_bytes!("../tests/images/two.webp"),
+            include_bytes!("../tests/images/two.png"),
+            include_bytes!("../tests/images/two.avif"),
+        ];
+        for bytes in moving {
+            assert_eq!(animated(bytes), Some(true));
+        }
+        let pixels = RgbaImage::from_pixel(4, 4, Rgba([1, 2, 3, 255]));
+        let still = |format| {
+            let mut bytes = Cursor::new(Vec::new());
+            DynamicImage::ImageRgba8(pixels.clone())
+                .into_rgb8()
+                .write_to(&mut bytes, format)
+                .unwrap();
+            animated(&bytes.into_inner())
+        };
+        for format in [
+            image::ImageFormat::Gif,
+            image::ImageFormat::Png,
+            image::ImageFormat::WebP,
+            image::ImageFormat::Jpeg,
+        ] {
+            assert_eq!(still(format), Some(false), "{format:?}");
+        }
+        let avif = include_bytes!("../tests/images/still.avif");
+        assert_eq!(animated(avif), Some(false));
+        assert_eq!(animated(b"<svg/>"), None);
+        assert_eq!(animated(b"GIF89a"), None);
     }
 
     #[test]

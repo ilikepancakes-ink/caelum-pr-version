@@ -2463,6 +2463,7 @@ async fn send_and_fetch_files() {
     .await
     .expect("the friend never received the picture");
     assert!(thumbnail.thumbnail_source.is_some(), "{thumbnail:?}");
+    assert_eq!(thumbnail.is_animated, Some(false));
     let thumbnail = thumbnail.thumbnail_info.expect("thumbnail info");
     assert_eq!(
         (thumbnail.width, thumbnail.height),
