@@ -252,8 +252,7 @@ impl Phone {
         let views = match self.call.as_ref().map(|(call, _)| call) {
             Some(Talk::Two(call)) => vec![call.their_screen().clone()],
             Some(Talk::Group(group)) => (group.people().into_iter())
-                .filter(|p| p.screen)
-                .filter_map(|p| p.view)
+                .filter_map(|p| p.screen)
                 .collect(),
             None => Vec::new(),
         };
@@ -274,7 +273,7 @@ impl Phone {
     /// Whether another side said that its camera is on.
     pub fn knows_of_a_camera(&self) -> bool {
         if let Some((Talk::Group(group), _)) = &self.call {
-            return group.people().iter().any(|p| p.pictures);
+            return group.people().iter().any(|p| p.view.is_some());
         }
         let told = |e: &CallEvent| matches!(e, CallEvent::Sending { pictures: true, .. });
         self.events.iter().any(told)

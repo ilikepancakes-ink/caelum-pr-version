@@ -971,10 +971,10 @@ fn people(members: &[CallMember], heard: Vec<caelum_call::Participant>) -> Vec<P
                 avatar: member.avatar.clone(),
                 // Nothing is heard of them before they are connected.
                 muted: theirs.is_some_and(|p| p.muted),
-                pictures: theirs.is_some_and(|p| p.pictures),
+                pictures: theirs.is_some_and(|p| p.view.is_some()),
                 level: theirs.map_or(0., |p| p.level),
                 view: theirs.and_then(|p| p.view.clone()),
-                screen: None,
+                screen: theirs.and_then(|p| p.screen.clone()),
             }
         })
         .collect()
@@ -1019,5 +1019,43 @@ mod demo {
         pub(crate) fn demo_call_device(&mut self) {
             self.calls.device = Some(Rc::new(Silent));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn who_shares_a_screen_in_a_group_shows_with_it() {
+        let member = |name: &str| CallMember {
+            identities: vec![format!("{name}:DEV")],
+            address: name.into(),
+            name: name.into(),
+            avatar: None,
+            own: name == "me",
+        };
+        let heard = |name: &str, camera: bool, screen: bool| caelum_call::Participant {
+            identity: format!("{name}:DEV"),
+            muted: false,
+            level: 0.,
+            view: camera.then(View::new),
+            screen: screen.then(View::new),
+        };
+        let members = ["me", "ann", "bo", "cy"].map(member);
+        let heard = vec![heard("bo", false, true), heard("ann", true, true)];
+        let shown = people(&members, heard);
+        let shown: Vec<_> = shown
+            .iter()
+            .map(|p| (p.name.as_str(), p.pictures, p.screen.is_some(), p.shows()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("ann", true, true, true),
+                ("bo", false, true, true),
+                ("cy", false, false, false),
+            ]
+        );
     }
 }

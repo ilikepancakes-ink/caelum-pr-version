@@ -461,7 +461,17 @@ impl Room {
             .tracks()
             .filter(|track| track.kind == Kind::Video)
             .collect();
-        let on = tracks.iter().filter(|track| !track.muted).count();
+        // Beside a screen, who shares it shows in a corner of it.
+        let sharing: Vec<String> = tracks
+            .iter()
+            .filter(|track| track.screen && !track.muted)
+            .map(|track| track.identity.clone())
+            .collect();
+        let small = |track: &Track| !track.screen && sharing.contains(&track.identity);
+        let on = tracks
+            .iter()
+            .filter(|track| !track.muted && !small(track))
+            .count();
         let height = match on {
             0..=1 => 720,
             2..=4 => 360,
@@ -470,8 +480,12 @@ impl Room {
         self.sizes
             .retain(|sid, _| tracks.iter().any(|track| track.sid == *sid));
         for track in tracks {
-            // Text has to stay readable.
-            let height = if track.screen { 1080 } else { height };
+            let height = match track.screen {
+                // Text has to stay readable.
+                true => 1080,
+                false if small(&track) => 180,
+                false => height,
+            };
             if self.sizes.insert(track.sid.clone(), height) != Some(height) {
                 self.say(Request::TrackSettings(proto::TrackSettings {
                     sids: vec![track.sid],
@@ -774,6 +788,42 @@ mod tests {
         };
         hear(&mut room, Response::Update(update));
         assert_eq!(room.lines().count(), 0);
+    }
+
+    #[test]
+    fn who_shares_a_screen_is_small_beside_it() {
+        let mut room = Room::new(true, Instant::now());
+        hear(
+            &mut room,
+            Response::Join(proto::Join {
+                participant: Some(person("me", Vec::new())),
+                ..Default::default()
+            }),
+        );
+        let mut asked = |screen: bool| {
+            let mut shared = track("TR_s", proto::VIDEO, proto::SCREEN);
+            shared.muted = !screen;
+            let ann = vec![track("TR_a", proto::VIDEO, proto::CAMERA), shared];
+            let bo = vec![track("TR_b", proto::VIDEO, proto::CAMERA)];
+            let update = proto::ParticipantUpdate {
+                participants: vec![person("ann", ann), person("bo", bo)],
+            };
+            let todo = hear(&mut room, Response::Update(update));
+            let sizes = said(&todo).into_iter().map(|one| match one {
+                Request::TrackSettings(s) => (s.sids[0].clone(), s.height),
+                other => panic!("{other:?}"),
+            });
+            let mut sizes: Vec<_> = sizes.collect();
+            sizes.sort();
+            sizes
+        };
+        let size = |sid: &str, height| (sid.to_owned(), height);
+        assert_eq!(
+            asked(false),
+            [size("TR_a", 360), size("TR_b", 360), size("TR_s", 1080)]
+        );
+        assert_eq!(asked(true), [size("TR_a", 180)]);
+        assert_eq!(asked(false), [size("TR_a", 360)]);
     }
 
     #[test]

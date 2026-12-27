@@ -107,8 +107,9 @@ impl Outlets {
 struct Person {
     voices: Vec<Voice>,
     muted: bool,
-    /// Their pictures, and whether they are of their screen.
-    pictures: Option<(Arc<View>, bool)>,
+    /// What their camera sees, and the screen they share.
+    view: Option<Arc<View>>,
+    screen: Option<Arc<View>>,
 }
 
 struct Shared {
@@ -182,10 +183,9 @@ impl Group {
             .map(|(identity, person)| Participant {
                 identity: identity.clone(),
                 muted: person.muted,
-                pictures: person.pictures.is_some(),
-                screen: person.pictures.as_ref().is_some_and(|(_, screen)| *screen),
                 level: person.voices.iter().map(level).fold(0., f32::max),
-                view: person.pictures.as_ref().map(|(view, _)| view.clone()),
+                view: person.view.clone(),
+                screen: person.screen.clone(),
             })
             .collect()
     }
@@ -837,7 +837,8 @@ impl Session {
                 let person = people.entry(identity.to_owned()).or_insert(Person {
                     voices: Vec::new(),
                     muted: true,
-                    pictures: None,
+                    view: None,
+                    screen: None,
                 });
                 let theirs = |i: &&Incoming| i.track.identity == identity && !i.track.muted;
                 for incoming in link.incoming.values().filter(theirs) {
@@ -847,12 +848,12 @@ impl Session {
                             // What their screen plays is not their voice.
                             person.muted &= incoming.track.screen;
                         }
-                        // Who shows their screen wants it seen.
                         Kind::Video => {
-                            let screen = incoming.track.screen;
-                            if screen || person.pictures.is_none() {
-                                person.pictures = Some((incoming.view.clone(), screen));
-                            }
+                            let place = match incoming.track.screen {
+                                true => &mut person.screen,
+                                false => &mut person.view,
+                            };
+                            *place = Some(incoming.view.clone());
                         }
                     }
                 }

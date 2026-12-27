@@ -550,9 +550,13 @@ impl CallView {
                         .child(name(gpui::white())),
                 )
                 .children(camera.map(|picture| {
+                    // Many people have small tiles, most of which it would
+                    // cover otherwise.
                     self.corner(picture, ObjectFit::Cover, palette)
                         .top(px(6.))
                         .right(px(6.))
+                        .max_w(relative(0.35))
+                        .max_h(relative(0.35))
                 })),
             None => {
                 let account = chat

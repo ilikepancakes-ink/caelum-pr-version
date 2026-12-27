@@ -83,6 +83,12 @@ impl Someone {
         person.view.as_ref()?.take()
     }
 
+    fn shares(&self, whom: &str) -> bool {
+        let people = self.group.people();
+        let mut them = people.iter().filter(|p| p.identity == whom);
+        them.any(|p| p.screen.is_some())
+    }
+
     /// Whether they see their camera, which sees red.
     fn sees(&self, whom: &str) -> bool {
         self.picture(whom)
@@ -92,10 +98,9 @@ impl Someone {
     /// Whether they see their screen, which is blue.
     fn sees_screen(&self, whom: &str) -> bool {
         let people = self.group.people();
-        people.iter().any(|p| p.identity == whom && p.screen)
-            && self
-                .picture(whom)
-                .is_some_and(|p| p.bgra[0] > 190 && p.bgra[2] < 60)
+        let person = people.iter().find(|p| p.identity == whom);
+        let screen = person.and_then(|p| p.screen.as_ref()?.take());
+        screen.is_some_and(|p| p.bgra[0] > 190 && p.bgra[2] < 60)
     }
 }
 
@@ -160,7 +165,9 @@ async fn three_people_talk_and_only_those_with_the_key_understand() {
     people[1].group.set_camera(false);
     until("no more of bo's pictures", &mut people, |p| {
         let people = p[0].group.people();
-        people.iter().any(|p| p.identity == "bo" && !p.pictures)
+        people
+            .iter()
+            .any(|p| p.identity == "bo" && p.view.is_none())
     })
     .await;
 
@@ -202,11 +209,11 @@ async fn who_sees_more_people_gets_smaller_pictures() {
     .await;
 }
 
-/// Someone who is muted shares a screen besides their camera, which stands
-/// still but plays something, and then no longer.
+/// Someone who is muted shares a screen, which stands still but plays
+/// something, and then no longer. Their camera shows all along.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs a LiveKit server"]
-async fn a_screen_shows_instead_of_who_shares_it() {
+async fn a_screen_shows_beside_who_shares_it() {
     let _ = env_logger::builder().is_test(true).try_init();
     let room = a_room();
     let mut people = vec![
@@ -228,6 +235,12 @@ async fn a_screen_shows_instead_of_who_shares_it() {
     *people[1].ears.lock().unwrap() = 0.;
     people[0].group.set_screen(true);
     until("ann's screen", &mut people, |p| p[1].sees_screen("ann")).await;
+    until("a small ann beside it", &mut people, |p| {
+        p[1].picture("ann")
+            .is_some_and(|p| p.width == 320 && p.bgra[2] > 190 && p.bgra[0] < 60)
+    })
+    .await;
+    assert!(people[1].shares("ann"));
     until("what ann's screen plays", &mut people, |p| p[1].hears()).await;
     assert!(muted(&people[1]), "that is not their voice");
     assert!(people[0].events.contains(&Event::Screen(Ok(true))));
@@ -239,11 +252,13 @@ async fn a_screen_shows_instead_of_who_shares_it() {
         p[2].sees_screen("ann")
     })
     .await;
+    until("ann's camera for cy", &mut people, |p| p[2].sees("ann")).await;
     people[0].group.set_screen(false);
-    until("ann's camera again", &mut people, |p| {
-        p[1].sees("ann") && p[2].sees("ann")
+    until("only ann's camera again", &mut people, |p| {
+        p[1..].iter().all(|p| !p.shares("ann")) && p[1].sees("ann")
     })
     .await;
+    until("ann's camera", &mut people, |p| p[2].sees("ann")).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

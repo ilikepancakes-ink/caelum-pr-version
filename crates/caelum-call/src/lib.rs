@@ -173,13 +173,12 @@ pub struct Participant {
     /// What the media server calls the device.
     pub identity: String,
     pub muted: bool,
-    /// They send pictures.
-    pub pictures: bool,
-    /// The pictures are of their screen.
-    pub screen: bool,
     /// How loud they speak, from 0 to 1.
     pub level: f32,
+    /// What their camera sees, while it is on.
     pub view: Option<Arc<View>>,
+    /// The screen they share, besides.
+    pub screen: Option<Arc<View>>,
 }
 
 /// What a call tells the UI.
