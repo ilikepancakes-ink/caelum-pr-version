@@ -93,9 +93,13 @@ pub fn standing(error: &impl std::fmt::Display) -> Standing {
 
 /// What the user is told of an error.
 pub fn explain(error: &anyhow::Error) -> String {
+    let text = format!("{error:#}");
     match refused(standing(error)) {
-        Some(text) => text.to_owned(),
-        None => format!("{error:#}"),
+        Some(why) => why.to_owned(),
+        None if text.contains("M_CANNOT_LEAVE_SERVER_NOTICE_ROOM") => {
+            "Your server sends you its notices here, and does not let you leave.".to_owned()
+        }
+        None => text,
     }
 }
 
@@ -167,6 +171,8 @@ mod tests {
         let refused = refused.context("setting your name");
         assert_eq!(standing(&refused), Standing::Locked);
         assert!(explain(&refused).contains("locked this account"));
+        let notices = anyhow::anyhow!("[403 / M_CANNOT_LEAVE_SERVER_NOTICE_ROOM] no");
+        assert!(explain(&notices).contains("notices"));
         let other = anyhow::anyhow!("[403 / M_FORBIDDEN] no").context("setting your name");
         assert_eq!(standing(&other), Standing::Good);
         assert_eq!(explain(&other), "setting your name: [403 / M_FORBIDDEN] no");

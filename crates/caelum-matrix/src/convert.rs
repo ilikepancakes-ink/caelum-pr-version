@@ -143,8 +143,16 @@ pub fn conversation(
     c
 }
 
-/// The user's own groups a room is in: its `u.*` tags, by name.
-pub async fn user_tags(room: &Room) -> Vec<String> {
+/// A room's tags that [`conversation`] does not read.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Tags {
+    /// The user's own groups it is in: `u.*`, by name.
+    pub own: Vec<String>,
+    /// The server sends its notices there.
+    pub server_notices: bool,
+}
+
+pub async fn tags(room: &Room) -> Tags {
     use matrix_sdk::ruma::events::tag::TagName;
     match room.tags().await {
         Ok(Some(tags)) => {
@@ -157,12 +165,15 @@ pub async fn user_tags(room: &Room) -> Vec<String> {
                 .filter(|name| !name.trim().is_empty())
                 .collect();
             names.sort();
-            names
+            Tags {
+                own: names,
+                server_notices: tags.contains_key(&TagName::ServerNotice),
+            }
         }
-        Ok(None) => Vec::new(),
+        Ok(None) => Tags::default(),
         Err(e) => {
             log::debug!("tags of {}: {e}", room.room_id());
-            Vec::new()
+            Tags::default()
         }
     }
 }
@@ -573,6 +584,9 @@ fn formatted(content: &TimelineItemContent) -> Option<Rich> {
 /// The formatting of a message's text, or of its file's caption.
 pub fn rich(msgtype: &MessageType) -> Option<Rich> {
     use matrix_sdk::ruma::events::room::message::MessageFormat;
+    if let MessageType::ServerNotice(notice) = msgtype {
+        return server_notice(notice);
+    }
     let formatted = match msgtype {
         MessageType::Text(text) => text.formatted.as_ref(),
         MessageType::Notice(notice) => notice.formatted.as_ref(),
@@ -586,6 +600,29 @@ pub fn rich(msgtype: &MessageType) -> Option<Rich> {
     (formatted.format == MessageFormat::Html)
         .then(|| crate::html::rich(&formatted.body))
         .flatten()
+}
+
+/// A notice from a server with whom to write to about it, if it says.
+/// Anybody can send one, so it shows the address itself.
+fn server_notice(
+    notice: &matrix_sdk::ruma::events::room::message::ServerNoticeMessageEventContent,
+) -> Option<Rich> {
+    use caelum_core::markup::{Block, BlockKind, Span, Style};
+    let contact = notice.admin_contact.as_ref()?;
+    if !crate::html::is_web_link(contact) {
+        return None;
+    }
+    let address = contact.strip_prefix("mailto:").unwrap_or(contact);
+    let mut text = Block::new(BlockKind::Paragraph, notice.body.clone());
+    text.find_links();
+    let mut whom = Block::new(BlockKind::Paragraph, format!("Contact: {address}"));
+    whom.spans.push(Span {
+        range: whom.text.len() - address.len()..whom.text.len(),
+        style: Style::Link(contact.clone()),
+    });
+    Some(Rich {
+        blocks: vec![text, whom],
+    })
 }
 
 /// `body` for places that cannot reveal its hidden parts, by the message's
@@ -757,6 +794,8 @@ pub fn forwardable(content: &TimelineItemContent) -> Option<MessageType> {
     match &msg_like.kind {
         MsgLikeKind::Message(message) => match message.msgtype() {
             MessageType::VerificationRequest(_) => None,
+            // The user is no server.
+            MessageType::ServerNotice(notice) => Some(MessageType::text_plain(&notice.body)),
             // It says where its sender was, not where the user is.
             MessageType::Location(place) => Some(MessageType::Location(
                 place.clone().with_asset_type(AssetType::Pin),
@@ -858,6 +897,8 @@ pub fn message_type(msgtype: &MessageType) -> (MessageKind, String, Option<Attac
         MessageType::Text(t) => (MessageKind::Text, t.body.clone(), None),
         MessageType::Notice(n) => (MessageKind::Notice, n.body.clone(), None),
         MessageType::Emote(e) => (MessageKind::Emote, e.body.clone(), None),
+        // Not muted as what bots say is: servers send few, and those matter.
+        MessageType::ServerNotice(n) => (MessageKind::Text, n.body.clone(), None),
         MessageType::Image(i) => {
             let info = i.info.as_deref();
             media(
@@ -1197,6 +1238,28 @@ mod tests {
         };
         assert_eq!(said.line(ConversationKind::Group), "Ann: hello");
         assert_eq!(said.line(ConversationKind::Direct), "hello");
+    }
+
+    #[test]
+    fn a_server_notice_shows_with_whom_to_contact() {
+        let notice = |contact: Option<&str>| -> MessageType {
+            serde_json::from_value(serde_json::json!({
+                "msgtype": "m.server_notice",
+                "body": "Too many users.",
+                "server_notice_type": "m.server_notice.usage_limit_reached",
+                "admin_contact": contact,
+            }))
+            .unwrap()
+        };
+        let (kind, body, file) = message_type(&notice(None));
+        assert_eq!((kind, &*body), (MessageKind::Text, "Too many users."));
+        assert!(file.is_none());
+        assert_eq!(rich(&notice(None)), None);
+        assert_eq!(rich(&notice(Some("javascript:alert(1)"))), None);
+        let shown = rich(&notice(Some("mailto:admin@example.org"))).unwrap();
+        let whom = &shown.blocks[1];
+        assert_eq!(whom.text, "Contact: admin@example.org");
+        assert_eq!(&whom.text[whom.spans[0].range.clone()], "admin@example.org");
     }
 
     #[test]

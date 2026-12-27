@@ -329,6 +329,9 @@ impl CaelumApp {
 /// to people: the topic, else how many are in it. A person's address does,
 /// so it stays, after whether they are there.
 fn subtitle(conversation: &Conversation, topic: Option<&str>, members: Option<usize>) -> String {
+    if conversation.from_server {
+        return "Notices from your server".to_owned();
+    }
     if conversation.kind == ConversationKind::Group {
         return match (topic, members) {
             (Some(topic), _) => topic.to_owned(),
@@ -431,6 +434,14 @@ mod tests {
         assert_eq!(subtitle(&room, None, Some(4)), "4 members");
         assert_eq!(subtitle(&room, None, Some(1)), "1 member");
         assert_eq!(subtitle(&room, None, None), "");
+        let notices = Conversation {
+            from_server: true,
+            ..room
+        };
+        assert_eq!(
+            subtitle(&notices, Some("Plants"), Some(2)),
+            "Notices from your server"
+        );
     }
 
     #[test]

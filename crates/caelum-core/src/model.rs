@@ -403,6 +403,9 @@ pub struct Conversation {
     /// Pictures others send here show once the user asks for them (Matrix,
     /// as [`MediaPreviews`] says).
     pub hides_pictures: bool,
+    /// The user's server writes to them here (Matrix `m.server_notice`
+    /// tag, which the server sets).
+    pub from_server: bool,
 }
 
 /// What in a conversation notifies the user. Matrix keeps it in the
@@ -876,6 +879,7 @@ impl Conversation {
             status: None,
             knocked: false,
             hides_pictures: false,
+            from_server: false,
         }
     }
 

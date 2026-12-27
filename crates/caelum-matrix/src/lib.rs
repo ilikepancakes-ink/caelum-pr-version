@@ -1257,7 +1257,7 @@ impl Session {
         let mut watched: HashSet<OwnedRoomId> = HashSet::new();
         // The user's own groups of each room, read for rooms not seen yet
         // and when a room's tags change.
-        let mut tags: HashMap<OwnedRoomId, Vec<String>> = HashMap::new();
+        let mut tags: HashMap<OwnedRoomId, convert::Tags> = HashMap::new();
         // The availability of direct chat peers, fetched now and then.
         let mut presence: HashMap<OwnedUserId, (caelum_core::Presence, Option<String>)> =
             HashMap::new();
@@ -1369,7 +1369,7 @@ impl Session {
                     previews.refresh(&listed).await;
                     for room in &listed {
                         if !tags.contains_key(room.room_id()) {
-                            tags.insert(room.room_id().to_owned(), convert::user_tags(room).await);
+                            tags.insert(room.room_id().to_owned(), convert::tags(room).await);
                         }
                     }
                     // New direct chat peers have their availability asked at
@@ -1480,7 +1480,7 @@ impl Session {
                 Ok(()) = self.calls.rooms.changed() => self.update_subscriptions().await,
                 Some(room_id) = self.tags_changed.recv() => {
                     if let Some(room) = self.client.get_room(&room_id) {
-                        tags.insert(room_id, convert::user_tags(&room).await);
+                        tags.insert(room_id, convert::tags(&room).await);
                         events.send(RoomEvent::ConversationsReset(conversations(&rooms, &invites, &peers, &levels, &unread, &previews, &tags, &presence, &self.allowed.borrow())));
                     }
                 }
@@ -2359,7 +2359,7 @@ fn conversations(
     levels: &HashMap<OwnedRoomId, NotifyLevel>,
     unread: &threads::Unread,
     previews: &convert::Previews,
-    tags: &HashMap<OwnedRoomId, Vec<String>>,
+    tags: &HashMap<OwnedRoomId, convert::Tags>,
     presence: &HashMap<OwnedUserId, (caelum_core::Presence, Option<String>)>,
     allowed: &strangers::Allowed,
 ) -> Vec<Conversation> {
@@ -2387,7 +2387,10 @@ fn conversations(
             conversation.hides_pictures = allowed.hides_pictures(room.is_public());
             unread.include(room.room_id(), &mut conversation);
             conversation.notify = levels.get(room.room_id()).copied().unwrap_or_default();
-            conversation.tags = tags.get(room.room_id()).cloned().unwrap_or_default();
+            if let Some(tags) = tags.get(room.room_id()) {
+                conversation.tags = tags.own.clone();
+                conversation.from_server = tags.server_notices;
+            }
             if let Some((available, status)) = direct.and_then(|user| presence.get(&user)) {
                 conversation.presence = Some(*available);
                 conversation.status = status.clone();
