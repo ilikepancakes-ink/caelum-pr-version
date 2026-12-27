@@ -645,16 +645,35 @@ async fn reset_encryption(anemo: &Anemo, user: &str, password: &str) {
         .await;
 }
 
-/// A device that is signed in signs in another with a QR code, which either
-/// of them shows, and passes on the encryption keys.
+/// The devices talk over the channel of MSC4388 where the server has it.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs CAELUM_TEST_OAUTH_HOMESERVER"]
 async fn a_qr_code_on_either_device_signs_in_the_new_one() {
+    sign_in_with_qr_codes(&homeserver(), b"IO_ELEMENT_MSC4388").await;
+}
+
+/// Elsewhere it is the older channel of MSC4108.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs CAELUM_TEST_OAUTH_HOMESERVER"]
+async fn a_qr_code_signs_in_over_the_older_channel() {
+    let hs = in_front_of(&homeserver(), |_, path| {
+        path.contains("/io.element.msc4388/rendezvous").then_some((
+            404,
+            r#"{"errcode": "M_UNRECOGNIZED", "error": "No such endpoint"}"#,
+        ))
+    })
+    .await;
+    sign_in_with_qr_codes(&hs, b"MATRIX\x02").await;
+}
+
+/// A device that is signed in on `hs` signs in another with a QR code, which
+/// either of them shows, and passes on the encryption keys. The codes start
+/// with `kind`.
+async fn sign_in_with_qr_codes(hs: &str, kind: &[u8]) {
     let _alone = IDENTITY.lock().await;
-    let hs = homeserver();
     let (user, password) = user();
     let dir = tempfile::tempdir().unwrap();
-    let old = unverified(dir.path(), &hs, &user, &password).await;
+    let old = unverified(dir.path(), hs, &user, &password).await;
     reset_encryption(&old, &user, &password).await;
 
     // The new device shows the code, and asks for the digits.
@@ -664,7 +683,7 @@ async fn a_qr_code_on_either_device_signs_in_the_new_one() {
             new_dir.path(),
             LoginRequest {
                 qr: true,
-                ..login(&hs, "")
+                ..login(hs, "")
             },
         );
         let code = new
@@ -675,6 +694,7 @@ async fn a_qr_code_on_either_device_signs_in_the_new_one() {
                 _ => None,
             })
             .await;
+        assert!(code.starts_with(kind));
         old.handle
             .send(EncryptionCommand::GrantLogin(GrantAction::Scanned(code)));
         let digits = grant_step(&old, "the digits", |stage| match stage {
@@ -714,6 +734,7 @@ async fn a_qr_code_on_either_device_signs_in_the_new_one() {
         _ => None,
     })
     .await;
+    assert!(code.starts_with(kind));
     let new_dir = tempfile::tempdir().unwrap();
     let account = AccountId::generate(Protocol::Matrix);
     let new = start(new_dir.path(), account, StartMode::QrLogin(code));

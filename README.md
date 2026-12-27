@@ -555,9 +555,10 @@ device page, then allows or declines. To set it up with Podman:
 3. Give Synapse (here on port 8018) a `matrix_authentication_service`
    section with `enabled: true`, the MAS `endpoint` and the same `secret`,
    turn off `enable_registration`, and set
-   `experimental_features: {msc4108_enabled: true}`, which signing in
-   other devices with a QR code needs, and `public_baseurl` to Synapse's
-   address, from which it makes that of the QR code's secure channel.
+   `experimental_features: {msc4108_enabled: true, msc4388_mode: open}`,
+   which signing in other devices with a QR code needs, over the older and
+   the newer secure channel, and `public_baseurl` to Synapse's address, from
+   which it makes that of the older one.
 4. Run `mas-cli database migrate`, then `mas-cli server`, both with
    `--network host`, then
    `mas-cli manage register-user --yes -p anemo-test-password oidcuser`.

@@ -21,7 +21,7 @@ spec features and MSCs one by one.
   **Use a browser on another device**, open the page Anemo shows on any phone
   or computer, enter the code and approve the sign-in there. For devices whose
   own browser can't come back to Anemo.
-- QR sign-in (MSC4108) on servers with OAuth device authorization, which also
+- QR sign-in (MSC4108, MSC4388) on servers with OAuth device authorization, which also
   passes on your encryption keys. Either device shows the code: enter your
   homeserver and choose **Show a QR code to scan** on the new device, or
   **Scan a QR code** there where it has a camera. The device that is signed in

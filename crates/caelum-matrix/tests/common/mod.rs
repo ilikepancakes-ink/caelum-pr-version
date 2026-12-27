@@ -180,6 +180,10 @@ async fn forward(
                 let value = value.trim();
                 if name.eq_ignore_ascii_case("content-length") {
                     length = value.parse().unwrap();
+                    if length == 0 {
+                        // Not sent with an empty body otherwise.
+                        headers.insert(reqwest::header::CONTENT_LENGTH, 0.into());
+                    }
                 } else if !name.eq_ignore_ascii_case("host")
                     && !name.eq_ignore_ascii_case("connection")
                     && let (Ok(name), Ok(value)) = (
@@ -195,6 +199,8 @@ async fn forward(
         if stream.read_exact(&mut body).await.is_err() {
             return;
         }
+        // What the channel of a QR code goes by (MSC4108).
+        let mut passed_on = String::new();
         let (status, kind, answer) = if let Some((status, answer)) = answers(&method, &path) {
             (status, "application/json".to_owned(), answer.into())
         } else if path.starts_with("/.well-known/") {
@@ -217,13 +223,19 @@ async fn forward(
                 .and_then(|v| v.to_str().ok())
                 .unwrap_or("application/octet-stream")
                 .to_owned();
+            for name in ["etag", "expires", "last-modified"] {
+                if let Some(value) = response.headers().get(name) {
+                    let value = value.to_str().unwrap();
+                    passed_on.push_str(&format!("{name}: {value}\r\n"));
+                }
+            }
             let Ok(answer) = response.bytes().await else {
                 return;
             };
             (status, kind, answer.to_vec())
         };
         let head = format!(
-            "HTTP/1.1 {status} X\r\ncontent-type: {kind}\r\ncontent-length: {}\r\n\r\n",
+            "HTTP/1.1 {status} X\r\ncontent-type: {kind}\r\n{passed_on}content-length: {}\r\n\r\n",
             answer.len()
         );
         let writer = stream.get_mut();

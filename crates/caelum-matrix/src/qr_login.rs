@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Additional permission under AGPLv3 section 7: see LICENSE-EXCEPTION.md.
 
-//! MSC4108 sign-in with a QR code. Either device may show it: the new one,
+//! Sign-in with a QR code (MSC4108). Either device may show it: the new one,
 //! for the one that is signed in to scan, or the other way round.
+//!
+//! The code says over which channel the devices talk: that of MSC4388, where
+//! the server of the device that shows it has that, or the older one of
+//! MSC4108. A device that scans takes either.
 use std::{path::Path, pin::pin};
 
 use anyhow::{Result, bail};
@@ -17,10 +21,11 @@ use matrix_sdk::authentication::oauth::qrcode::{
     QRCodeGrantLoginError, QRCodeLoginError, SecureChannelError,
 };
 use matrix_sdk::reqwest::Url;
+use matrix_sdk::ruma::ServerName;
 use matrix_sdk::{
     Client,
     authentication::oauth::qrcode::{
-        LoginProgress, Msc4108IntentData, QrCodeData, QrCodeIntentData, QrProgress,
+        LoginProgress, Msc4108IntentData, QrCodeData, QrCodeIntent, QrCodeIntentData, QrProgress,
     },
 };
 use tokio::sync::mpsc;
@@ -80,20 +85,26 @@ fn decode(bytes: &[u8]) -> Result<(String, QrCodeData)> {
     let Ok(code) = QrCodeData::from_bytes(bytes) else {
         bail!("Scan a Matrix sign-in code from a device where you’re already signed in.");
     };
-    let QrCodeIntentData::Msc4108 {
-        data: Msc4108IntentData::Reciprocate { server_name },
-        rendezvous_url,
-    } = code.intent_data()
-    else {
+    if code.intent() != QrCodeIntent::Reciprocate {
         bail!("Show the sign-in code on the device where you’re already signed in.");
-    };
-    if !is_secure(rendezvous_url)
-        || !(server_name.parse().is_ok_and(|url| is_secure(&url))
-            || <&matrix_sdk::ruma::ServerName>::try_from(server_name.as_str()).is_ok())
-    {
-        bail!("This sign-in code has an invalid or insecure server address.");
     }
-    Ok((server_name.clone(), code))
+    let server = match code.intent_data() {
+        QrCodeIntentData::Msc4108 {
+            data: Msc4108IntentData::Reciprocate { server_name },
+            ..
+        } => {
+            let named = <&ServerName>::try_from(server_name.as_str()).is_ok();
+            let secure = server_name.parse().is_ok_and(|url| is_secure(&url));
+            (named || secure).then(|| server_name.clone())
+        }
+        // The channel is on the homeserver itself.
+        QrCodeIntentData::Msc4388 { base_url, .. } => Some(base_url.as_url().to_string()),
+        QrCodeIntentData::Msc4108 { .. } => None,
+    };
+    let Some(server) = server.filter(|_| has_secure_channel(&code)) else {
+        bail!("This sign-in code has an invalid or insecure server address.");
+    };
+    Ok((server, code))
 }
 
 /// The code of a device that wants to sign in.
@@ -101,17 +112,21 @@ fn decode_new_device(bytes: &[u8]) -> Result<QrCodeData> {
     let Ok(code) = QrCodeData::from_bytes(bytes) else {
         bail!("That is not a Matrix sign-in code. Scan the code your new device shows.");
     };
-    let QrCodeIntentData::Msc4108 {
-        data: Msc4108IntentData::Login,
-        rendezvous_url,
-    } = code.intent_data()
-    else {
+    if code.intent() != QrCodeIntent::Login {
         bail!("That code is from a device that is signed in. Scan the code your new device shows.");
-    };
-    if !is_secure(rendezvous_url) {
+    }
+    if !has_secure_channel(&code) {
         bail!("This sign-in code has an insecure server address.");
     }
     Ok(code)
+}
+
+/// Whether the two devices talk over a server that others cannot listen to.
+fn has_secure_channel(code: &QrCodeData) -> bool {
+    match code.intent_data() {
+        QrCodeIntentData::Msc4108 { rendezvous_url, .. } => is_secure(rendezvous_url),
+        QrCodeIntentData::Msc4388 { base_url, .. } => is_secure(base_url.as_url()),
+    }
 }
 
 /// What to tell the user about a failed sign-in, by either way.
@@ -422,6 +437,33 @@ mod tests {
         bytes.extend((url.len() as u16).to_be_bytes());
         bytes.extend(url.as_bytes());
         bytes
+    }
+
+    /// A code for the channel of MSC4388 on the homeserver at `url`, of a
+    /// device that wants to sign in (0) or lets another do so (1).
+    fn with_new_channel(intent: u8, url: &str) -> Vec<u8> {
+        let mut bytes = b"IO_ELEMENT_MSC4388\x03".to_vec();
+        bytes.push(intent);
+        bytes.extend([7; 32]);
+        for field in ["e8da6355", url] {
+            bytes.push(field.len() as u8);
+            bytes.extend(field.as_bytes());
+        }
+        bytes
+    }
+
+    #[test]
+    fn a_code_for_the_new_channel_names_the_homeserver() {
+        let hs = "https://matrix.example.org";
+        let (new, old) = (with_new_channel(0, hs), with_new_channel(1, hs));
+        assert!(decode_new_device(&new).is_ok());
+        assert!(decode(&new).is_err());
+        assert_eq!(decode(&old).unwrap().0, "https://matrix.example.org/");
+        assert!(decode_new_device(&old).is_err());
+        for insecure in ["http://matrix.example.org", "ftp://matrix.example.org"] {
+            assert!(decode_new_device(&with_new_channel(0, insecure)).is_err());
+            assert!(decode(&with_new_channel(1, insecure)).is_err());
+        }
     }
 
     #[test]

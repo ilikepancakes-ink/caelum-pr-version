@@ -337,9 +337,9 @@ matrix_authentication_service:
   enabled: true
   endpoint: http://localhost:8080/
   secret: $shared
-# Signing in other devices with a QR code, whose secure channel is at an
-# address made from the public one.
-experimental_features: {msc4108_enabled: true}
+# Signing in other devices with a QR code, over the secure channel of MSC4388
+# and over the older one, which is at an address made from the public one.
+experimental_features: {msc4108_enabled: true, msc4388_mode: open}
 public_baseurl: http://localhost:8018/
 YAML
   wait_for synapse-oauth curl -fsS http://localhost:8018/_matrix/client/versions
