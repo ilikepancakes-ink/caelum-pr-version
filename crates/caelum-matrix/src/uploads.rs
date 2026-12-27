@@ -318,11 +318,9 @@ impl Uploads {
         // From here on the file is known, should Anemo end.
         self.0.change(|files| files.push(file.clone())).await;
         let sent = Sent::follow(room).await;
-        let sending = match config.in_reply_to {
-            Some(id) => timeline.send_reply(content, id).await,
-            None => timeline.send(content.with_relation(None).into()).await,
-        };
-        if let Err(e) = sending.into_anyhow() {
+        let sending =
+            crate::send_with_extra(timeline, content, config.in_reply_to, config.extra_content);
+        if let Err(e) = sending.await {
             self.0.forget(&file.uri).await;
             return Err(e);
         }

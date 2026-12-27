@@ -59,6 +59,7 @@ impl Protocol {
                 names_readers: true,
                 styled_bodies: false,
                 video_thumbnails: true,
+                hides_files: true,
                 fresh_timelines: true,
                 members_before_joining: true,
                 messages_through_room: false,
@@ -100,6 +101,7 @@ impl Protocol {
                 names_readers: false,
                 styled_bodies: true,
                 video_thumbnails: false,
+                hides_files: false,
                 fresh_timelines: false,
                 members_before_joining: false,
                 messages_through_room: true,
@@ -165,6 +167,8 @@ pub struct Capabilities {
     pub styled_bodies: bool,
     /// Videos come with a picture to show before they play.
     pub video_thumbnails: bool,
+    /// A file can be sent hidden until its reader asks to see it.
+    pub hides_files: bool,
     /// Opening a conversation starts from its newest messages again, so
     /// older ones are asked for each time.
     pub fresh_timelines: bool,
@@ -236,6 +240,7 @@ impl Capabilities {
         names_readers: false,
         styled_bodies: false,
         video_thumbnails: false,
+        hides_files: false,
         fresh_timelines: false,
         members_before_joining: false,
         messages_through_room: false,
@@ -1459,6 +1464,9 @@ pub struct Attachment {
     /// The colours of an image or video, to show before it is there, as a
     /// BlurHash (Matrix).
     pub blurhash: Option<String>,
+    /// Its sender hides it until the user asks for it, for this reason if it
+    /// is not empty (Matrix).
+    pub spoiler: Option<String>,
 }
 
 impl Attachment {

@@ -75,6 +75,8 @@ pub(super) struct OpenConversation {
     pub replying_to: Option<(String, ReplyPreview)>,
     /// Files to send with what the composer holds.
     pub attached: Vec<PathBuf>,
+    /// They are sent hidden, for their readers to ask for.
+    pub hides_attached: bool,
     /// The poll being written, in place of the composer.
     pub poll: Option<PollDraft>,
     /// The place being picked to share, there too.

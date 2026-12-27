@@ -48,9 +48,21 @@ impl CaelumApp {
     /// Shows the hidden text of a message, until the conversation closes.
     pub(super) fn reveal(&mut self, id: &str, cx: &mut Context<Self>) {
         self.open.revealed.insert(id.to_owned());
+        self.changed_height(id);
+        cx.notify();
+    }
+
+    fn changed_height(&mut self, id: &str) {
         if let Some(ix) = self.messages.shown.iter().position(|m| m.id == id) {
             self.messages.list.remeasure_items(ix..ix + 1);
         }
+    }
+
+    /// Shows a file its sender hides, until the conversation closes.
+    fn uncover(&mut self, message: &Message, cx: &mut Context<Self>) {
+        self.chat.update(cx, |chat, _| chat.uncover(message));
+        let (id, _) = caelum_core::file_of(&message.id);
+        self.changed_height(id);
         cx.notify();
     }
 
@@ -945,6 +957,9 @@ impl CaelumApp {
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if self.chat.read(cx).covers(message) {
+            return render_covered(message, attachment, palette, cx);
+        }
         if attachment.kind == AttachmentKind::Audio {
             return self.render_audio(message, attachment, fg, cx);
         }
@@ -966,30 +981,7 @@ impl CaelumApp {
             } else {
                 (w, h)
             };
-            let frame = div()
-                .my_1()
-                .w(px(w))
-                .h(px(h))
-                .rounded(px(8.))
-                .overflow_hidden()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap_1()
-                .relative()
-                .bg(palette.muted);
-            // Its colours, until it is there.
-            let blurred = |w: f32, h: f32| {
-                let hash = attachment.blurhash.as_deref()?;
-                Some(
-                    crate::images::blurred(hash, w, h)?
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .rounded(px(8.)),
-                )
-            };
+            let frame = picture_frame(w, h, palette);
             return match preview {
                 Some(Preview::Ready { image, .. }) => frame
                     .id(gpui::ElementId::Name(format!("open-{}", message.id).into()))
@@ -1048,7 +1040,7 @@ impl CaelumApp {
                     let id = message.id.clone();
                     // At least what the button takes.
                     let (w, h) = (w.max(160.), h.max(48. + space::CHIP));
-                    let blurred = blurred(w, h);
+                    let blurred = blurred(attachment, w, h);
                     frame
                         .w(px(w))
                         .h(px(h))
@@ -1080,7 +1072,7 @@ impl CaelumApp {
                         .into_any_element()
                 }
                 Some(Preview::Loading) | None => {
-                    let blurred = blurred(w, h);
+                    let blurred = blurred(attachment, w, h);
                     let progress = match self.chat.read(cx).download(&message.id) {
                         _ if message.state == MessageState::Sending => {
                             Some("Uploading…".to_owned())
@@ -1103,12 +1095,7 @@ impl CaelumApp {
                             div()
                                 .t_meta()
                                 .text_color(palette.muted_foreground)
-                                .when(over, |d| {
-                                    d.px_2()
-                                        .py_0p5()
-                                        .rounded_full()
-                                        .bg(palette.background.opacity(0.85))
-                                })
+                                .when(over, |d| over_picture(d, palette))
                                 .child(progress)
                         }))
                         .into_any_element()
@@ -1322,6 +1309,90 @@ pub(super) fn image_box(size: Option<(u32, u32)>) -> (f32, f32) {
     let (w, h) = (w as f32, h as f32);
     let scale = (IMAGE_MAX.0 / w).min(IMAGE_MAX.1 / h).min(1.);
     ((w * scale).max(48.), (h * scale).max(48.))
+}
+
+/// The box a picture shows in, or what stands for it.
+fn picture_frame(w: f32, h: f32, palette: &Palette) -> gpui::Div {
+    div()
+        .my_1()
+        .w(px(w))
+        .h(px(h))
+        .rounded(px(8.))
+        .overflow_hidden()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap_1()
+        .relative()
+        .bg(palette.muted)
+}
+
+/// The colours of a picture, behind what a box of this size shows until it is
+/// there.
+fn blurred(attachment: &Attachment, w: f32, h: f32) -> Option<gpui::Img> {
+    let picture = crate::images::blurred(attachment.blurhash.as_deref()?, w, h)?;
+    Some(picture.absolute().top_0().left_0().rounded(px(8.)))
+}
+
+/// Words that stay readable over a picture.
+fn over_picture(words: gpui::Div, palette: &Palette) -> gpui::Div {
+    words
+        .px_2()
+        .py_0p5()
+        .rounded(px(8.))
+        .bg(palette.background.opacity(0.85))
+}
+
+/// What stands for a file its sender hides: why, and a button that shows it.
+fn render_covered(
+    message: &Message,
+    attachment: &Attachment,
+    palette: &Palette,
+    cx: &Context<CaelumApp>,
+) -> AnyElement {
+    let (w, h) = match attachment.kind {
+        AttachmentKind::Image | AttachmentKind::Video => image_box(attachment.dimensions),
+        AttachmentKind::Audio | AttachmentKind::File => (220., 0.),
+    };
+    // At least what is in it takes.
+    let (w, h) = (w.max(180.), h.max(66. + space::CHIP));
+    let show = match attachment.kind {
+        _ if attachment.sticker => "Show sticker",
+        AttachmentKind::Image => "Show picture",
+        AttachmentKind::Video => "Show video",
+        AttachmentKind::Audio => "Show audio",
+        AttachmentKind::File => "Show file",
+    };
+    let reason = attachment.spoiler.as_deref().unwrap_or_default();
+    let why = match reason.is_empty() {
+        true => "Spoiler".to_owned(),
+        false => format!("Spoiler: {reason}"),
+    };
+    let message = message.clone();
+    picture_frame(w, h, palette)
+        .p_2()
+        .children(blurred(attachment, w, h))
+        .child(over_picture(
+            div()
+                .max_w_full()
+                .t_meta()
+                .text_center()
+                .line_clamp(2)
+                .text_color(palette.muted_foreground)
+                .child(why),
+            palette,
+        ))
+        .child(
+            action_chip(format!("uncover-{}", message.id), show, None, palette)
+                .colors(palette.background, palette.fill_selected)
+                .debug_selector(|| "uncover".to_owned())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.uncover(&message, cx);
+                    cx.stop_propagation();
+                })),
+        )
+        .into_any_element()
 }
 
 /// Over a video's picture in the timeline: that it plays, and for how long.

@@ -350,9 +350,10 @@ fn is_video(message: &Message) -> bool {
 }
 
 /// Whether the viewer steps to `message`: to the pictures the timeline
-/// shows, and to all videos if Caelum `plays` them.
-fn viewable(message: &Message, preview: Option<&Preview>, plays: bool) -> bool {
-    if message.kind == MessageKind::Redacted {
+/// shows, and to all videos if Caelum `plays` them. Not to what is `covered`,
+/// which its sender hides.
+fn viewable(message: &Message, preview: Option<&Preview>, plays: bool, covered: bool) -> bool {
+    if covered || message.kind == MessageKind::Redacted {
         return false;
     }
     match &message.attachment {
@@ -448,7 +449,7 @@ impl CaelumApp {
         };
         let chat = self.chat.read(cx);
         let plays = self.hooks.video.is_some();
-        let viewable = |m: &Message| viewable(m, chat.preview(&m.id), plays);
+        let viewable = |m: &Message| viewable(m, chat.preview(&m.id), plays, chat.covers(m));
         // The files of one message come one after the other.
         let files = |m: &Message| -> Vec<Message> {
             std::iter::once(m.clone())

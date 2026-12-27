@@ -16,7 +16,7 @@ use matrix_sdk::ruma::{OwnedEventId, UInt};
 use matrix_sdk_ui::timeline::{AttachmentConfig, Timeline};
 
 use crate::error::SdkResult as _;
-use crate::{Session, find_event, mention, packs, poll, send_attachment, uploads};
+use crate::{Session, find_event, mention, packs, poll, send_attachment, spoiler, uploads};
 
 impl Session {
     pub(super) async fn message_command(&mut self, command: MessageCommand) -> Result<()> {
@@ -46,12 +46,14 @@ impl Session {
                 conversation,
                 path,
                 caption,
+                hidden,
                 reply_to,
                 mentions,
                 thread,
             } => {
                 let text = (caption, mentions);
-                self.send_file(conversation, path, text, reply_to, thread)
+                let hidden = hidden.then(|| spoiler::content(""));
+                self.send_file(conversation, path, text, hidden, reply_to, thread)
                     .await?
             }
             MessageCommand::SendVoice {
@@ -250,6 +252,7 @@ impl Session {
         conversation: ConversationId,
         path: std::path::PathBuf,
         (caption, mentions): (String, Vec<Member>),
+        extra_content: Option<serde_json::Map<String, serde_json::Value>>,
         reply_to: Option<String>,
         thread: Option<String>,
     ) -> Result<()> {
@@ -291,6 +294,7 @@ impl Session {
             caption,
             mentions,
             in_reply_to,
+            extra_content,
             ..Default::default()
         };
         send_attachment(

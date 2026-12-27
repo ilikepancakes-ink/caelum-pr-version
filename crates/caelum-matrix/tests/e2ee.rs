@@ -2226,6 +2226,7 @@ async fn send_and_fetch_files() {
             conversation: room_id.clone(),
             path: path.clone(),
             caption: String::new(),
+            hidden: false,
             reply_to: None,
             mentions: Vec::new(),
             thread: None,
@@ -2254,6 +2255,7 @@ async fn send_and_fetch_files() {
         conversation: room_id.clone(),
         path: captioned,
         caption: "the *whole* list".into(),
+        hidden: false,
         reply_to: Some(file.id.clone()),
         mentions: Vec::new(),
         thread: None,
@@ -2431,6 +2433,7 @@ async fn send_and_fetch_files() {
         conversation: room_id.clone(),
         path: big,
         caption: String::new(),
+        hidden: false,
         reply_to: None,
         mentions: Vec::new(),
         thread: None,
@@ -2516,6 +2519,7 @@ async fn forwarding_messages() {
         conversation: from.clone(),
         path: notes.clone(),
         caption: String::new(),
+        hidden: true,
         reply_to: None,
         mentions: Vec::new(),
         thread: None,
@@ -2536,6 +2540,9 @@ async fn forwarding_messages() {
         ))
     })
     .await;
+    // What is hidden stays so in the copy.
+    let hidden = |m: &Message| m.attachment.clone().unwrap().spoiler;
+    assert_eq!(hidden(&file).as_deref(), Some(""));
     for message in [&text, &file] {
         anemo.handle.send(MessageCommand::Forward {
             conversation: from.clone(),
@@ -2561,6 +2568,7 @@ async fn forwarding_messages() {
         )
     })
     .await;
+    assert_eq!(hidden(&copy).as_deref(), Some(""));
     anemo.handle.send(MediaCommand::FetchMedia {
         conversation: to.clone(),
         message_id: copy.id.clone(),
@@ -7500,6 +7508,7 @@ async fn large_files_follow_their_messages() {
             conversation: id.clone(),
             path: path.clone(),
             caption: "all of it".into(),
+            hidden: true,
             reply_to: None,
             mentions: Vec::new(),
             thread: None,
@@ -7573,6 +7582,8 @@ async fn large_files_follow_their_messages() {
         assert!(received == data, "the file came through whole");
         expect_timeline(&anemo, "the file sent", id, |messages| {
             let message = messages.iter().find(|m| m.body == "all of it")?;
+            let file = message.attachment.as_ref()?;
+            assert_eq!(file.spoiler.as_deref(), Some(""));
             (message.state != MessageState::Sending).then_some(())
         })
         .await;

@@ -1031,6 +1031,71 @@ fn the_files_of_one_message_show_and_step_as_pictures(cx: &mut TestAppContext) {
     draw(&mut cx);
 }
 
+#[gpui::test]
+fn a_file_its_sender_hides_waits_to_be_asked_for(cx: &mut TestAppContext) {
+    let (mut cx, app, chat, rx, _dir, id) = chat_fixture(cx);
+    let conversation = ConversationId("!a:example.org".into());
+    let mut hidden = photo();
+    hidden.id = "hidden".into();
+    let file = hidden.attachment.as_mut().unwrap();
+    file.dimensions = Some((300, 200));
+    file.blurhash = Some("LEHV6nWB2yk8pyo0adR*.7kCMdnj".into());
+    file.spoiler = Some("the end".into());
+    let asked = || -> Vec<String> {
+        std::iter::from_fn(|| rx.try_recv().ok())
+            .filter_map(|command| match command {
+                BackendCommand::Media(MediaCommand::FetchMedia { message_id, .. }) => {
+                    Some(message_id)
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    let arrives = |message_id: &str, cx: &mut VisualTestContext| {
+        let event = MediaEvent::Media {
+            conversation: conversation.clone(),
+            message_id: message_id.into(),
+            thumbnail: true,
+            whole: true,
+            result: Ok(std::sync::Arc::new(png(300, 200))),
+        };
+        chat.update(cx, |chat, cx| {
+            chat.apply_test_event(id.clone(), BackendEvent::Media(event), cx);
+        });
+        draw(cx);
+    };
+    let shown = photo();
+    chat.update(&mut cx, |chat, cx| {
+        let event = TimelineEvent::TimelineReset {
+            conversation: conversation.clone(),
+            messages: vec![shown.clone(), hidden.clone()],
+        };
+        chat.apply_test_event(id.clone(), BackendEvent::Timeline(event), cx);
+    });
+    draw(&mut cx);
+    assert_eq!(asked(), ["42"]);
+    arrives("42", &mut cx);
+    // The viewer does not come across it either.
+    let next = |cx: &mut VisualTestContext| {
+        app.update_in(cx, |app, window, cx| {
+            app.view_media(&shown, window, cx);
+            app.show_neighbor(1, window, cx);
+            let at = app.viewer.as_ref().unwrap().key.message_id.clone();
+            app.close_viewer(cx);
+            at
+        })
+    };
+    assert_eq!(next(&mut cx), "42");
+    draw(&mut cx);
+
+    let button = cx.debug_bounds("uncover").expect("a button that shows it");
+    cx.simulate_click(button.center(), gpui::Modifiers::default());
+    assert_eq!(asked(), ["hidden"]);
+    arrives("hidden", &mut cx);
+    assert!(cx.debug_bounds("uncover").is_none());
+    assert_eq!(next(&mut cx), "hidden");
+}
+
 fn clip(id: &str) -> Message {
     let mut m = Message::text(id, "@bo:example.org", "", 100);
     m.attachment = Some(Attachment {
@@ -1488,6 +1553,34 @@ fn an_attached_file_goes_with_the_text_as_its_caption(cx: &mut TestAppContext) {
     app.read_with(&cx, |app, cx| {
         assert!(app.open.attached.is_empty() && app.written(cx).is_empty());
     });
+}
+
+#[gpui::test]
+fn attached_files_can_be_sent_hidden(cx: &mut TestAppContext) {
+    let (mut cx, app, _chat, rx, dir, _id) = chat_fixture(cx);
+    let paths = ["one.txt", "two.txt"].map(|name| dir.path().join(name));
+    for path in &paths {
+        std::fs::write(path, "x").unwrap();
+    }
+    let mut send = |hide: bool| -> Vec<bool> {
+        app.update(&mut cx, |app, cx| app.attach_paths(&paths, cx));
+        draw(&mut cx);
+        let button = cx.debug_bounds("hide-attached").expect("the choice");
+        if hide {
+            cx.simulate_click(button.center(), gpui::Modifiers::default());
+        }
+        app.update_in(&mut cx, |app, window, cx| app.send(window, cx));
+        sent(&rx)
+            .into_iter()
+            .map(|command| match command {
+                MessageCommand::SendFile { hidden, .. } => hidden,
+                other => panic!("{other:?}"),
+            })
+            .collect()
+    };
+    assert_eq!(send(true), [true, true]);
+    // The next ones are on their own again.
+    assert_eq!(send(false), [false, false]);
 }
 
 #[gpui::test]

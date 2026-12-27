@@ -229,6 +229,9 @@ pub enum MessageCommand {
         path: std::path::PathBuf,
         /// Text that belongs to the file, or nothing.
         caption: String,
+        /// Those who get it see it only once they ask to (where
+        /// [`Capabilities::hides_files`](crate::Capabilities::hides_files)).
+        hidden: bool,
         /// As for `SendText`: about the caption.
         reply_to: Option<String>,
         mentions: Vec<Member>,

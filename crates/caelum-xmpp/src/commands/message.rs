@@ -47,6 +47,8 @@ impl Session {
                 conversation,
                 path,
                 caption,
+                // Not offered here.
+                hidden: _,
                 reply_to,
                 mentions,
                 thread,

@@ -115,7 +115,7 @@ impl CaelumApp {
         self.cancel_recording(cx);
         self.save_draft(cx);
         self.open.editing = None;
-        self.open.attached.clear();
+        self.detach();
         self.open.poll = None;
         self.open.location = None;
         self.editing_draft = None;
@@ -611,11 +611,7 @@ impl CaelumApp {
     }
 
     /// The files that go with the message, each with a way to leave it out.
-    fn render_attached(
-        &self,
-        palette: &Palette,
-        cx: &Context<Self>,
-    ) -> Option<gpui::Stateful<gpui::Div>> {
+    fn render_attached(&self, palette: &Palette, cx: &Context<Self>) -> Option<gpui::Div> {
         if self.open.attached.is_empty() || self.open.editing.is_some() {
             return None;
         }
@@ -650,21 +646,52 @@ impl CaelumApp {
                         if ix < this.open.attached.len() {
                             this.open.attached.remove(ix);
                         }
+                        if this.open.attached.is_empty() {
+                            this.detach();
+                        }
                         cx.notify();
                     }),
                 ),
                 palette,
             )
         });
+        let files = div()
+            .id("attached")
+            .flex()
+            .flex_col()
+            .flex_none()
+            .max_h(px(160.))
+            .overflow_y_scroll()
+            .children(files);
+        let hides = self
+            .chat
+            .read(cx)
+            .active()
+            .is_some_and(|account| account.protocol.capabilities().hides_files);
+        let how = hides.then(|| {
+            let hidden = self.open.hides_attached;
+            let label = "Send as spoiler";
+            crate::layout::chip_row()
+                .px_2()
+                .py_1()
+                .border_b_1()
+                .border_color(palette.border)
+                .child(
+                    super::choice_chip("hide-attached".into(), label, None, hidden, palette)
+                        .debug_selector(|| "hide-attached".to_owned())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.open.hides_attached = !this.open.hides_attached;
+                            cx.notify();
+                        })),
+                )
+        });
         Some(
             div()
-                .id("attached")
                 .flex()
                 .flex_col()
                 .flex_none()
-                .max_h(px(160.))
-                .overflow_y_scroll()
-                .children(files),
+                .child(files)
+                .children(how),
         )
     }
 

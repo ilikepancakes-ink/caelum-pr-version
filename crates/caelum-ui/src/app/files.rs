@@ -44,6 +44,12 @@ impl CaelumApp {
         .detach();
     }
 
+    /// Takes the files out of the composer again.
+    pub(super) fn detach(&mut self) {
+        self.open.attached.clear();
+        self.open.hides_attached = false;
+    }
+
     /// Puts files picked, dropped on the conversation or pasted into the
     /// composer over its text, to go when that is sent.
     pub(super) fn attach_paths(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
@@ -67,12 +73,13 @@ impl CaelumApp {
     ) {
         let mut files = std::mem::take(&mut self.open.attached);
         let Some(last) = files.pop() else { return };
+        let hidden = std::mem::take(&mut self.open.hides_attached);
         let reply_to = self.open.replying_to.take().map(|(id, _)| id);
         self.chat.update(cx, |chat, _| {
             for path in files {
-                chat.send_file(path, String::new(), None, Vec::new());
+                chat.send_file(path, String::new(), hidden, None, Vec::new());
             }
-            chat.send_file(last, text, reply_to, mentions);
+            chat.send_file(last, text, hidden, reply_to, mentions);
         });
     }
 

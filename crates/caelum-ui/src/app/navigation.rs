@@ -207,7 +207,7 @@ impl CaelumApp {
                 } else if self.open.location.is_some() {
                     self.open.location = None;
                 } else if !self.open.attached.is_empty() {
-                    self.open.attached.clear();
+                    self.detach();
                 } else if self.open.replying_to.is_some() {
                     self.open.replying_to = None;
                 } else {

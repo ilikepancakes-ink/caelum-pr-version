@@ -61,6 +61,7 @@ spec features and MSCs one by one.
 - Images in the timeline, and sending files and images (encrypted in encrypted
   rooms), large pictures with a thumbnail. A picture's blurred colours show
   while it loads (BlurHash). What you type goes with the file as its caption.
+  Files can go as spoilers, which show once their reader asks to see them.
   A large file's message goes ahead of the file (MSC2246), so that what you
   write next does not wait for it.
 - Reactions (MSC2677), replies, and editing and deleting your own messages:

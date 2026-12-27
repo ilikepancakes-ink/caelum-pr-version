@@ -633,6 +633,9 @@ pub struct ChatState {
     /// The messages of the open conversation whose custom emoji, and the
     /// picture of the page they link to, the user asked for where such wait.
     asked_pictures: HashSet<String>,
+    /// The files of the open conversation that their senders hide and the
+    /// user asked for, by message id.
+    uncovered: HashSet<String>,
     /// How far attachments of the open conversation have downloaded, by
     /// message id: bytes received, and the size where known.
     downloads: HashMap<String, (u64, Option<u64>)>,
@@ -768,6 +771,7 @@ impl ChatState {
             after_joining: None,
             previews: HashMap::new(),
             asked_pictures: HashSet::new(),
+            uncovered: HashSet::new(),
             downloads: HashMap::new(),
             saving: HashMap::new(),
             notified: HashSet::new(),
@@ -1170,6 +1174,7 @@ impl ChatState {
         self.marked_read = None;
         self.previews.clear();
         self.asked_pictures.clear();
+        self.uncovered.clear();
         self.downloads.clear();
         cx.emit(ChatEvent::TimelineChanged(
             account_id.clone(),
@@ -1217,6 +1222,7 @@ impl ChatState {
             self.marked_read = None;
             self.previews.clear();
             self.asked_pictures.clear();
+            self.uncovered.clear();
             self.downloads.clear();
             cx.emit(ChatEvent::TimelineChanged(
                 account_id.clone(),
@@ -1833,6 +1839,7 @@ impl ChatState {
         self.marked_read = None;
         self.previews.clear();
         self.asked_pictures.clear();
+        self.uncovered.clear();
         self.downloads.clear();
         self.search = None;
         cx.notify();
@@ -1981,11 +1988,13 @@ impl ChatState {
         }
     }
 
-    /// Sends a file. Its caption may be empty; `mentions` are those in it.
+    /// Sends a file, `hidden` until its reader asks for it. Its caption may
+    /// be empty; `mentions` are those in it.
     pub fn send_file(
         &mut self,
         path: PathBuf,
         caption: String,
+        hidden: bool,
         reply_to: Option<String>,
         mentions: Vec<Member>,
     ) {
@@ -1994,6 +2003,7 @@ impl ChatState {
             conversation,
             path,
             caption,
+            hidden,
             reply_to,
             mentions,
             thread,
@@ -2211,6 +2221,7 @@ impl ChatState {
                 m.state,
                 MessageState::Sent | MessageState::Delivered | MessageState::Read
             ) && !self.previews.contains_key(&m.id)
+                && !self.covers(m)
         };
         let mut ids: Vec<String> = Vec::new();
         let mut hidden: Vec<String> = Vec::new();
@@ -2315,6 +2326,24 @@ impl ChatState {
         let text = message.formatted.iter().flat_map(|r| r.emoticon_keys());
         let reactions = message.custom_reactions().map(|reaction| &reaction.key);
         account.request_images(text.chain(reactions));
+    }
+
+    /// Whether the file of a message of the open conversation is hidden by
+    /// its sender, and the user did not ask for it.
+    pub fn covers(&self, message: &Message) -> bool {
+        let file = message.attachment.as_ref();
+        file.is_some_and(|a| a.spoiler.is_some()) && !self.uncovered.contains(&message.id)
+    }
+
+    /// Shows a file its sender hid.
+    pub fn uncover(&mut self, message: &Message) {
+        self.uncovered.insert(message.id.clone());
+        let Some(kind) = message.attachment.as_ref().map(|a| a.kind) else {
+            return;
+        };
+        if matches!(kind, AttachmentKind::Image | AttachmentKind::Video) {
+            self.show_picture(message.id.clone());
+        }
     }
 
     /// Shows a picture that was hidden.

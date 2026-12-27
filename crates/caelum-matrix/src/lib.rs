@@ -46,6 +46,7 @@ mod retention;
 mod search;
 mod space_order;
 mod spaces;
+mod spoiler;
 mod strangers;
 mod threads;
 mod uploads;
@@ -86,12 +87,14 @@ use matrix_sdk::encryption::verification::{VerificationRequest, VerificationRequ
 use matrix_sdk::encryption::{BackupDownloadStrategy, EncryptionSettings};
 use matrix_sdk::event_handler::EventHandlerHandle;
 use matrix_sdk::media::MediaRequestParameters;
+use matrix_sdk::room::reply::{EnforceThread, Reply};
 use matrix_sdk::ruma::api::client::receipt::create_receipt::v3::ReceiptType;
 use matrix_sdk::ruma::api::client::session::logout_all;
 use matrix_sdk::ruma::events::key::verification::request::ToDeviceKeyVerificationRequestEvent;
 use matrix_sdk::ruma::events::media_preview_config::MediaPreviewConfigEventContent;
 use matrix_sdk::ruma::events::room::message::{
-    MessageType, OriginalSyncRoomMessageEvent, RoomMessageEventContentWithoutRelation,
+    AddMentions, MessageType, OriginalSyncRoomMessageEvent, ReplyWithinThread,
+    RoomMessageEventContentWithoutRelation,
 };
 use matrix_sdk::ruma::events::{
     AnySyncMessageLikeEvent, AnySyncTimelineEvent, RoomAccountDataEvent,
@@ -2142,6 +2145,8 @@ impl Session {
         let (_, event) = self.find_message(&conversation, &message_id).await?;
         let message = convert::forwardable(event.content())
             .ok_or_else(|| anyhow!("that message cannot be forwarded"))?;
+        // What is hidden here stays so there.
+        let hidden = spoiler::of_event(&event).map(|reason| spoiler::content(&reason));
         // A copy mentions nobody: the people it named were in the
         // original's conversation.
         let content = RoomMessageEventContentWithoutRelation::new(message)
@@ -2150,7 +2155,7 @@ impl Session {
         let timeline = self.notified_timeline(&to, None).await?;
         until_joined(timeline.room()).await;
         timeline
-            .send(content.into())
+            .send_with_extra_content(content.into(), hidden)
             .await
             .into_anyhow()
             .context("forwarding the message")?;
@@ -2540,6 +2545,35 @@ async fn until_joined(room: &Room) {
     {
         log::warn!("writing in a room that the user is still invited to");
     }
+}
+
+/// Sends a message as [`Timeline::send`] and [`Timeline::send_reply`] do,
+/// with fields in its content that ruma does not have.
+async fn send_with_extra(
+    timeline: &Timeline,
+    content: RoomMessageEventContentWithoutRelation,
+    in_reply_to: Option<OwnedEventId>,
+    extra: Option<serde_json::Map<String, serde_json::Value>>,
+) -> Result<()> {
+    let content = match in_reply_to {
+        None => content.with_relation(None),
+        Some(event_id) => {
+            let enforce_thread = match timeline.is_threaded() {
+                true => EnforceThread::Threaded(ReplyWithinThread::Yes),
+                false => EnforceThread::MaybeThreaded,
+            };
+            let reply = Reply {
+                event_id,
+                enforce_thread,
+                add_mentions: AddMentions::Yes,
+            };
+            let room = timeline.room();
+            room.make_reply_event(content, reply).await.into_anyhow()?
+        }
+    };
+    let sending = timeline.send_with_extra_content(content.into(), extra);
+    sending.await.into_anyhow()?;
+    Ok(())
 }
 
 /// The largest thumbnail sent with a picture, in pixels each way.

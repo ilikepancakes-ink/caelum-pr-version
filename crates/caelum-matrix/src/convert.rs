@@ -466,7 +466,7 @@ pub fn unnamed_readers(
 pub fn message(item: &TimelineItem, own: &Own) -> Option<Message> {
     let event = item.as_event()?;
     let (change, body) = crate::changes::change(event, own).unzip();
-    let (kind, body, edited, attachment) = match (call(event), body) {
+    let (kind, body, edited, mut attachment) = match (call(event), body) {
         (Some(call), _) => (
             MessageKind::Call(call),
             call.text(event.is_own()),
@@ -476,6 +476,15 @@ pub fn message(item: &TimelineItem, own: &Own) -> Option<Message> {
         (None, Some(body)) => (MessageKind::Change, body, false, None),
         (None, None) => content(event.content())?,
     };
+    let mut state = send_state(event);
+    if let Some(attachment) = &mut attachment {
+        attachment.spoiler = crate::spoiler::of_event(event);
+        // Only the server's copy says whether it is hidden, and it shows
+        // once it is sent.
+        if event.is_local_echo() && state == MessageState::Sent {
+            state = MessageState::Sending;
+        }
+    }
     let poll = event
         .content()
         .as_msglike()
@@ -506,7 +515,7 @@ pub fn message(item: &TimelineItem, own: &Own) -> Option<Message> {
         body,
         timestamp_ms: i64::from(event.timestamp().0),
         own: event.is_own(),
-        state: send_state(event),
+        state,
         kind,
         encrypted: event.encryption_info().is_some() || kind == MessageKind::Undecryptable,
         doubt: doubt(event, own),
