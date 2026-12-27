@@ -251,9 +251,9 @@ impl CaelumApp {
         palette: &Palette,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
-        let url = message_link(message)?.to_owned();
+        let link = message_link(message)?;
         let chat = self.chat.read(cx);
-        let preview = chat.link_preview(&url)?.clone();
+        let preview = chat.link_preview(link.clone())?.clone();
         let shows_picture = chat.shows_pictures_of(message);
         match preview {
             LinkPreview::Ready {
@@ -338,11 +338,7 @@ impl CaelumApp {
                 )
             }
             LinkPreview::AskFirst => {
-                let host = url
-                    .split_once("://")
-                    .map(|(_, rest)| rest.split(['/', '?', '#']).next().unwrap_or(rest))
-                    .unwrap_or(&url)
-                    .to_owned();
+                let host = host_of(&link.url).to_owned();
                 Some(
                     div()
                         .flex()
@@ -364,7 +360,7 @@ impl CaelumApp {
                             .tap_height(26.)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.chat
-                                    .update(cx, |chat, _| chat.show_link_preview(url.clone()));
+                                    .update(cx, |chat, _| chat.show_link_preview(link.clone()));
                                 cx.stop_propagation();
                             }))
                             .child(icon(Icon::Link, 12., palette.foreground))
@@ -376,6 +372,12 @@ impl CaelumApp {
             LinkPreview::Loading | LinkPreview::None => None,
         }
     }
+}
+
+/// The server a link leads to, as the link has it.
+pub(super) fn host_of(url: &str) -> &str {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    rest.split(['/', '?', '#']).next().unwrap_or(rest)
 }
 
 #[cfg(test)]

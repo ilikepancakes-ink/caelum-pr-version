@@ -1314,6 +1314,10 @@ fn open_late(
         Security::Mentions => {
             view.update(cx, |view, cx| view.demo_mention(window, cx));
         }
+        Security::Reply => {
+            let chosen = window.viewport_size().width >= gpui::px(720.);
+            view.update(cx, |view, cx| view.demo_link(chosen, window, cx));
+        }
         Security::SpaceEdit => view.update(cx, |view, cx| view.demo_arrange(window, cx)),
         Security::Create => view.update(cx, |view, cx| view.demo_create(window, cx)),
         Security::Playing => view.update(cx, |view, cx| view.demo_playing(cx)),
@@ -1594,6 +1598,7 @@ fn main() -> anyhow::Result<()> {
             if shot.security == Security::Reply {
                 view.update(cx, |view, cx| view.demo_reply("4", window, cx));
                 chat.update(cx, |chat, cx| {
+                    chat.demo_event(app.protocol, caelum_ui::demo::written_link(), cx);
                     chat.demo_event(app.protocol, caelum_ui::demo::failed_picture(), cx)
                 });
             }

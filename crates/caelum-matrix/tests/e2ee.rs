@@ -770,6 +770,7 @@ async fn reactions_replies_typing_and_read_receipts() {
         reply_to: Some(hello.clone()),
         mentions: Vec::new(),
         thread: None,
+        preview: None,
     });
     expect_timeline(&anemo, "the reply, sent", &id, |messages| {
         let reply = messages.iter().find(|m| m.body == "hi back")?;
@@ -1228,6 +1229,7 @@ async fn threads_keep_their_replies_apart() {
         reply_to: None,
         mentions: Vec::new(),
         thread: Some(root.clone()),
+        preview: None,
     });
     anemo.handle.send(MessageCommand::ToggleReaction {
         conversation: id.clone(),
@@ -1311,6 +1313,7 @@ async fn edit_and_delete_own_messages() {
         reply_to: None,
         mentions: Vec::new(),
         thread: None,
+        preview: None,
     });
     let typo = expect_timeline(&anemo, "the message, sent", &id, |messages| {
         let m = messages.iter().find(|m| m.body == "teh typo")?;
@@ -1430,6 +1433,7 @@ async fn the_room_list_shows_each_rooms_latest_message() {
         reply_to: None,
         mentions: Vec::new(),
         thread: None,
+        preview: None,
     });
     let mine = expect_timeline(&anemo, "the message, sent", &id, |messages| {
         let m = messages.iter().find(|m| m.body == "hi back")?;
@@ -1673,6 +1677,7 @@ async fn custom_emoji_and_stickers_from_the_rooms_pack() {
         reply_to: None,
         mentions: Vec::new(),
         thread: None,
+        preview: None,
     });
     let html = friend_sees(&room, "the custom emoji", |event| match event {
         AnySyncMessageLikeEvent::RoomMessage(SyncMessageLikeEvent::Original(m))
@@ -2511,6 +2516,7 @@ async fn forwarding_messages() {
         reply_to: None,
         mentions: vec![],
         thread: None,
+        preview: None,
     });
     let dir = tempfile::tempdir().unwrap();
     let notes = dir.path().join("notes.txt");
@@ -2695,6 +2701,215 @@ async fn several_files_in_one_message() {
     anemo.stop().await;
 }
 
+/// Serves a page at `/page` that says what it is about, with a picture.
+async fn page_server() -> String {
+    use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let page = format!(
+        "<html><head><meta property=\"og:title\" content=\"Growing beans\">\
+         <meta property=\"og:description\" content=\"From seed to pod\">\
+         <meta property=\"og:image\" content=\"{base}/bean.png\"></head><body>Beans</body></html>"
+    );
+    let mut picture = Vec::new();
+    image::RgbImage::from_pixel(60, 40, image::Rgb([30, 140, 60]))
+        .write_to(
+            &mut std::io::Cursor::new(&mut picture),
+            image::ImageFormat::Png,
+        )
+        .unwrap();
+    tokio::spawn(async move {
+        loop {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut stream = tokio::io::BufReader::new(stream);
+            let mut lines = Vec::new();
+            loop {
+                let mut line = String::new();
+                let read = stream.read_line(&mut line).await.unwrap_or(0);
+                if read == 0 || line.trim_end().is_empty() {
+                    break;
+                }
+                lines.push(line);
+            }
+            let asked = lines.first().map(String::as_str).unwrap_or_default();
+            let (kind, body) = match asked.contains("/bean.png") {
+                true => ("image/png", picture.as_slice()),
+                false => ("text/html; charset=utf-8", page.as_bytes()),
+            };
+            let head = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: {kind}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                body.len()
+            );
+            let answer = [head.as_bytes(), body].concat();
+            let _ = stream.get_mut().write_all(&answer).await;
+        }
+    });
+    base
+}
+
+/// What a link shows goes along with an encrypted message, so that its
+/// readers need not tell their servers of the link.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs CAELUM_TEST_HOMESERVER"]
+async fn encrypted_messages_bring_link_previews() {
+    use caelum_core::{LinkPreview, LinkPreviewResult, PreviewSource, PreviewedLink};
+    let hs = homeserver();
+    let (me, friend) = (unique("me"), unique("friend"));
+    register(&hs, &me).await;
+    register(&hs, &friend).await;
+    let other = OtherDevice::sign_in(&hs, &friend).await;
+    let my_id = format!("@{me}:{}", other.client.user_id().unwrap().server_name());
+    let mut create = create_room::v3::Request::new();
+    create.invite = vec![my_id.as_str().try_into().unwrap()];
+    let room = other.client.create_room(create).await.unwrap();
+    let id = ConversationId(room.room_id().to_string());
+    let anemo = Anemo::sign_in(&hs, &me);
+    anemo.handle.send(RoomCommand::Join {
+        target: id.0.clone(),
+        via: Vec::new(),
+    });
+    anemo.ready("joined the room").await;
+    anemo
+        .handle
+        .send(ConversationCommand::OpenConversation(id.clone()));
+    let link = format!("{}/page", page_server().await);
+
+    let fetch = async |source: PreviewSource, asked: bool| -> LinkPreviewResult {
+        anemo.handle.send(MediaCommand::FetchLinkPreview {
+            conversation: id.clone(),
+            url: link.clone(),
+            source: source.clone(),
+            asked,
+        });
+        anemo
+            .expect("what the link shows", |e| match e {
+                BackendEvent::Media(MediaEvent::LinkPreview {
+                    source: from,
+                    result,
+                    ..
+                }) if *from == source => Some(result.clone()),
+                _ => None,
+            })
+            .await
+    };
+    let shown = |body: &str| {
+        let (anemo, id, body) = (&anemo, &id, body.to_owned());
+        async move {
+            expect_timeline(anemo, "the message", id, |messages| {
+                let found = messages.iter().find(|m| m.body == body)?;
+                (found.state != MessageState::Sending).then(|| found.clone())
+            })
+            .await
+        }
+    };
+    let say = async |body: &str, previews: serde_json::Value| {
+        let content = serde_json::json!({
+            "msgtype": "m.text", "body": body, "com.beeper.linkpreviews": previews,
+        });
+        room.send_raw("m.room.message", content).await.unwrap();
+    };
+    let brought = serde_json::json!([{ "matched_url": link, "og:title": "Free beans" }]);
+
+    // Where all may read along, the server is asked what the page says.
+    let open = format!("before {link}");
+    say(&open, brought.clone()).await;
+    let this = |sent| PreviewedLink::This {
+        url: link.clone(),
+        sent,
+    };
+    assert_eq!(shown(&open).await.previewed, this(false));
+    let page = fetch(PreviewSource::Page, false).await;
+    assert!(
+        matches!(&page, LinkPreviewResult::Ready(page) if page.title.as_deref() == Some("Growing beans")),
+        "{page:?}"
+    );
+
+    room.enable_encryption().await.unwrap();
+    expect_listed(&anemo, "encryption", &id, Some(&|c| c.encrypted)).await;
+    assert_eq!(
+        fetch(PreviewSource::Page, false).await,
+        LinkPreviewResult::AskFirst
+    );
+    let theirs = format!("theirs {link}");
+    say(&theirs, brought).await;
+    let theirs = shown(&theirs).await;
+    assert_eq!(theirs.previewed, this(true));
+    let told = fetch(PreviewSource::Message(theirs.id), false).await;
+    assert!(
+        matches!(&told, LinkPreviewResult::Ready(page) if page.title.as_deref() == Some("Free beans")),
+        "{told:?}"
+    );
+    let none = format!("none {link}");
+    say(&none, serde_json::json!([])).await;
+    assert_eq!(shown(&none).await.previewed, PreviewedLink::None);
+
+    // The user sends one along, with its picture.
+    let LinkPreviewResult::Ready(LinkPreview { image, .. }) =
+        fetch(PreviewSource::Draft, true).await
+    else {
+        panic!("no preview to send");
+    };
+    assert!(image.is_some());
+    let mine = format!("mine {link}");
+    anemo.handle.send(MessageCommand::SendText {
+        conversation: id.clone(),
+        body: mine.clone(),
+        reply_to: None,
+        mentions: Vec::new(),
+        thread: None,
+        preview: Some(link.clone()),
+    });
+    let friend_gets = async |what: &str, at: &str| -> serde_json::Value {
+        tokio::time::timeout(STEP, async {
+            loop {
+                let options = MessagesOptions::backward();
+                let chunk = room.messages(options).await.unwrap().chunk;
+                let found = chunk.iter().find_map(|event| {
+                    let event: serde_json::Value =
+                        serde_json::from_str(event.raw().json().get()).ok()?;
+                    let content = event.pointer(at)?;
+                    let named = content["body"].as_str()? == what;
+                    named.then(|| content["com.beeper.linkpreviews"].clone())
+                });
+                if let Some(found) = found {
+                    return found;
+                }
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+        })
+        .await
+        .expect("the friend never got it")
+    };
+    let sent = friend_gets(&mine, "/content").await;
+    assert_eq!(sent[0]["matched_url"], link.as_str());
+    assert_eq!(sent[0]["og:title"], "Growing beans");
+    assert_eq!(sent[0]["og:image:width"], 60);
+    assert!(sent[0].get("og:image").is_none(), "{sent}");
+    let own = expect_timeline(&anemo, "the user's own", &id, |messages| {
+        let found = messages.iter().find(|m| m.body == mine)?;
+        (found.previewed != PreviewedLink::None).then(|| found.clone())
+    })
+    .await;
+    assert_eq!(own.previewed, this(true));
+    let LinkPreviewResult::Ready(page) = fetch(PreviewSource::Message(own.id.clone()), false).await
+    else {
+        panic!("it brought nothing");
+    };
+    let picture = image::load_from_memory(&page.image.expect("its picture")).unwrap();
+    assert_eq!((picture.width(), picture.height()), (60, 40));
+
+    // It stays with a new text that has the link.
+    let edited = format!("again {link}");
+    anemo.handle.send(MessageCommand::EditMessage {
+        conversation: id.clone(),
+        message_id: own.id,
+        body: edited.clone(),
+    });
+    let kept = friend_gets(&edited, "/content/m.new_content").await;
+    assert_eq!(kept, sent);
+    anemo.stop().await;
+}
+
 const PNG: &[u8] = &[
     0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
     0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
@@ -2831,6 +3046,7 @@ async fn invitations_and_direct_chats() {
         reply_to: None,
         mentions: Vec::new(),
         thread: None,
+        preview: None,
     });
     expect_timeline(&bob_anemo, "Alice's message", &room, |messages| {
         messages.iter().any(|m| m.body == "hello bob").then_some(())
@@ -2842,6 +3058,7 @@ async fn invitations_and_direct_chats() {
         reply_to: None,
         mentions: Vec::new(),
         thread: None,
+        preview: None,
     });
     expect_timeline(&alice_anemo, "Bob's answer", &room, |messages| {
         messages
@@ -3177,6 +3394,7 @@ async fn members_are_found_and_mentioned() {
             reply_to: None,
             mentions,
             thread: None,
+            preview: None,
         })
     };
     says("Anyone?".into(), Vec::new());
@@ -3301,6 +3519,7 @@ async fn notifications_follow_push_rules() {
             reply_to: None,
             mentions: Vec::new(),
             thread: None,
+            preview: None,
         })
     };
     bob_says("Lunch?");
@@ -3762,6 +3981,7 @@ async fn an_account_hears_that_it_was_suspended_or_locked() {
             reply_to: None,
             mentions: Vec::new(),
             thread: None,
+            preview: None,
         })
     };
     say("before");
@@ -3918,6 +4138,7 @@ async fn followed_threads_notify() {
         reply_to: None,
         mentions: Vec::new(),
         thread: Some(root.to_string()),
+        preview: None,
     });
     followed("followed by writing", true).await;
     reply("thanks").await;
@@ -4162,6 +4383,7 @@ async fn people_verify_each_other_and_see_identity_changes() {
         reply_to: None,
         mentions: Vec::new(),
         thread: None,
+        preview: None,
     });
     expect_peer(
         &alice_anemo,
@@ -4934,6 +5156,7 @@ async fn identity_resets_of_unverified_people_are_reported() {
         reply_to: None,
         mentions: Vec::new(),
         thread: None,
+        preview: None,
     });
     expect_peer(
         &alice_anemo,
@@ -5035,6 +5258,7 @@ async fn what_the_server_missed_is_sent_once_it_is_back() {
         reply_to: None,
         mentions: Vec::new(),
         thread: None,
+        preview: None,
     };
     anemo.handle.send(say("hello"));
     sent(&anemo, &room, "hello").await;
@@ -5104,6 +5328,7 @@ async fn signing_in_again_keeps_the_device_and_its_keys() {
             reply_to: None,
             mentions: Vec::new(),
             thread: None,
+            preview: None,
         })
     };
     let session_ends = async |end: SessionEnd| {
@@ -5258,6 +5483,7 @@ async fn devices_nobody_verified_are_told_apart_and_left_out() {
         reply_to: None,
         mentions: Vec::new(),
         thread: None,
+        preview: None,
     };
 
     // Both read what goes to all devices, and both can write.
@@ -5449,6 +5675,7 @@ async fn message_keys_go_to_another_device_in_a_file() {
         reply_to: None,
         mentions: Vec::new(),
         thread: None,
+        preview: None,
     });
     expect_timeline(&first, "the message sent", &room, |messages| {
         messages
@@ -5552,6 +5779,7 @@ async fn a_search_goes_on_to_the_start_of_a_room() {
             reply_to: None,
             mentions: Vec::new(),
             thread: None,
+            preview: None,
         });
         first
             .expect("a message sent", |e| match e {
@@ -6221,6 +6449,7 @@ async fn pushes_name_what_notified_while_away() {
         reply_to: None,
         mentions: Vec::new(),
         thread: None,
+        preview: None,
     });
     let push = tokio::time::timeout(STEP, async {
         loop {
@@ -6325,6 +6554,7 @@ async fn messages_from_while_away_notify_without_their_push() {
         reply_to: None,
         mentions: Vec::new(),
         thread: None,
+        preview: None,
     };
     bob_anemo.handle.send(say(owls, "Are you awake?"));
     bob_anemo.handle.send(say(owls, "Never mind."));
@@ -6518,6 +6748,7 @@ async fn rooms_are_filed_marked_unread_and_pinned() {
         reply_to: None,
         mentions: Vec::new(),
         thread: None,
+        preview: None,
     });
     let event_id = expect_timeline(&anemo, "the sent message", &room, |messages| {
         messages
@@ -6875,6 +7106,7 @@ async fn moderators_manage_members_addresses_and_access() {
         reply_to: None,
         mentions: Vec::new(),
         thread: None,
+        preview: None,
     });
     let event_id = expect_timeline(&bob_anemo, "Alice's message", &room, |messages| {
         messages
@@ -6899,6 +7131,7 @@ async fn moderators_manage_members_addresses_and_access() {
         reply_to: None,
         mentions: Vec::new(),
         thread: None,
+        preview: None,
     });
     let bobs = expect_timeline(&alice_anemo, "Bob's message", &room, |messages| {
         messages
@@ -7658,6 +7891,7 @@ async fn large_files_follow_their_messages() {
             reply_to: None,
             mentions: Vec::new(),
             thread: None,
+            preview: None,
         });
         expect_timeline(&anemo, "the text sent, the file not", id, |messages| {
             let state = |body: &str| Some(messages.iter().find(|m| m.body == body)?.state);

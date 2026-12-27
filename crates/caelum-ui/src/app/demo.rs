@@ -297,6 +297,13 @@ impl CaelumApp {
         }
     }
 
+    /// Writes a link, and has its preview go along if `chosen`.
+    pub fn demo_link(&mut self, chosen: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_composer(format!("It is in {}", crate::demo::LINK), window, cx);
+        self.open.preview = chosen.then(|| crate::demo::LINK.to_owned());
+        cx.notify();
+    }
+
     /// Opens the editor of a new poll.
     pub fn demo_poll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.start_poll(window, cx);

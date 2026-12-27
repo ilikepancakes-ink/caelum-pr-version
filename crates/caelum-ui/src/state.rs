@@ -17,10 +17,10 @@ use caelum_core::{
     ConversationId, ConversationList, ConversationSecurity, Device, EncryptionCommand,
     EncryptionStatus, IdentityChange, ImagePack, InviteRules, KeyTrust, LinkedAddress,
     LoginRequest, MediaCommand, MediaPreviews, Member, Message, MessageCommand, MessageKind,
-    MessageState, Notification, NotifyLevel, OwnPresence, PackChange, Protocol, PushEndpoint,
-    ResetAuth, RoomCommand, Runtime, SessionEnd, SignInCode, SignInQr, Space, SpaceChild, Standing,
-    StartMode, Storage, ThreadCommand, Timeline, Timelines, VerificationPeer, VerificationStage,
-    account_channels,
+    MessageState, Notification, NotifyLevel, OwnPresence, PackChange, PreviewSource, PreviewedLink,
+    Protocol, PushEndpoint, ResetAuth, RoomCommand, Runtime, SessionEnd, SignInCode, SignInQr,
+    Space, SpaceChild, Standing, StartMode, Storage, ThreadCommand, Timeline, Timelines,
+    VerificationPeer, VerificationStage, account_channels,
 };
 use gpui::{Context, EventEmitter, Task};
 
@@ -487,6 +487,13 @@ pub enum LinkPreview {
     None,
 }
 
+/// A link that shows a preview, and where that is from.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ShownLink {
+    pub url: String,
+    pub source: PreviewSource,
+}
+
 /// How long a notice shows.
 const NOTICE_SHOWN: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -499,7 +506,7 @@ pub enum ChatEvent {
     /// The preview of a message's image loaded or failed.
     PreviewChanged(AccountId, ConversationId, String),
     /// What a link in the conversation shows changed.
-    LinkPreviewChanged(AccountId, ConversationId, String),
+    LinkPreviewChanged(AccountId, ConversationId, ShownLink),
     LoginSucceeded(AccountId),
     LoginFailed(String),
     /// Sign-in continues on this web page.
@@ -675,7 +682,7 @@ pub struct ChatState {
     /// gives a choice (see [`crate::PlatformHooks::background`]).
     pub background: Option<crate::BackgroundState>,
     /// What links show, by account, conversation and link.
-    link_previews: HashMap<(AccountId, ConversationId, String), LinkPreview>,
+    link_previews: HashMap<(AccountId, ConversationId, ShownLink), LinkPreview>,
     /// Recent emojis and the skin tone, kept on this device.
     emoji_prefs: EmojiPrefs,
     display: DisplayPrefs,
@@ -1580,18 +1587,18 @@ impl ChatState {
         });
     }
 
-    /// What `url`, in a message of the open conversation, shows.
-    pub fn link_preview(&self, url: &str) -> Option<&LinkPreview> {
+    /// What `link`, in a message of the open conversation, shows.
+    pub fn link_preview(&self, link: ShownLink) -> Option<&LinkPreview> {
         let key = (
             self.active_account.clone()?,
             self.active_conversation.clone()?,
-            url.to_owned(),
+            link,
         );
         self.link_previews.get(&key)
     }
 
-    /// Loads what `url` shows, which the user asked for.
-    pub fn show_link_preview(&mut self, url: String) {
+    /// Loads what `link` shows, which the user asked for.
+    pub fn show_link_preview(&mut self, link: ShownLink) {
         let (Some(account), Some(conversation)) = (
             self.active_account.clone(),
             self.active_conversation.clone(),
@@ -1599,12 +1606,13 @@ impl ChatState {
             return;
         };
         self.link_previews.insert(
-            (account, conversation.clone(), url.clone()),
+            (account, conversation.clone(), link.clone()),
             LinkPreview::Loading,
         );
         self.send_to_open(|conversation| MediaCommand::FetchLinkPreview {
             conversation,
-            url,
+            url: link.url,
+            source: link.source,
             asked: true,
         });
     }
@@ -1852,7 +1860,14 @@ impl ChatState {
         }
     }
 
-    pub fn send_text(&mut self, body: String, reply_to: Option<String>, mentions: Vec<Member>) {
+    /// Sends a text, with the preview of the link `preview` in it.
+    pub fn send_text(
+        &mut self,
+        body: String,
+        reply_to: Option<String>,
+        mentions: Vec<Member>,
+        preview: Option<String>,
+    ) {
         let thread = self.thread_root();
         self.send_to_open(|conversation| MessageCommand::SendText {
             conversation,
@@ -1860,6 +1875,7 @@ impl ChatState {
             reply_to,
             mentions,
             thread,
+            preview,
         });
     }
 
@@ -2388,16 +2404,15 @@ impl ChatState {
         let Some(timeline) = self.active_timeline() else {
             return;
         };
-        let links: Vec<String> = timeline
+        let links: Vec<ShownLink> = timeline
             .messages()
             .iter()
             .filter_map(message_link)
-            .map(str::to_owned)
-            .filter(|url| {
+            .filter(|link| {
                 !self.link_previews.contains_key(&(
                     account_id.clone(),
                     conversation.clone(),
-                    url.clone(),
+                    link.clone(),
                 ))
             })
             .collect::<HashSet<_>>()
@@ -2406,16 +2421,17 @@ impl ChatState {
         let Some(account) = self.account(&account_id) else {
             return;
         };
-        for url in &links {
+        for link in &links {
             account.send(MediaCommand::FetchLinkPreview {
                 conversation: conversation.clone(),
-                url: url.clone(),
+                url: link.url.clone(),
+                source: link.source.clone(),
                 asked: false,
             });
         }
-        for url in links {
+        for link in links {
             self.link_previews.insert(
-                (account_id.clone(), conversation.clone(), url),
+                (account_id.clone(), conversation.clone(), link),
                 LinkPreview::Loading,
             );
         }
@@ -3549,9 +3565,9 @@ impl ChatState {
     }
 }
 
-/// The link a message shows a preview of: the first in its text, unless it
-/// has an attachment or hides some of the text.
-pub fn message_link(message: &Message) -> Option<&str> {
+/// The link a message shows a preview of: the one its sender chose or the
+/// first in its text, unless it has an attachment or hides some of the text.
+pub fn message_link(message: &Message) -> Option<ShownLink> {
     if message.attachment.is_some()
         || message.formatted.as_ref().is_some_and(|r| r.has_spoilers())
         || message.poll.is_some()
@@ -3560,9 +3576,24 @@ pub fn message_link(message: &Message) -> Option<&str> {
     {
         return None;
     }
-    // One into a chat opens here, and has no page to show.
-    caelum_core::links::first_link(&message.body)
-        .filter(|link| caelum_core::chat_link(link).is_none())
+    let (url, sent) = match &message.previewed {
+        PreviewedLink::First => (page_link(&message.body)?, false),
+        PreviewedLink::None => return None,
+        PreviewedLink::This { url, sent } => (page_link(url)?, *sent),
+    };
+    Some(ShownLink {
+        url: url.to_owned(),
+        source: match sent {
+            true => PreviewSource::Message(message.id.clone()),
+            false => PreviewSource::Page,
+        },
+    })
+}
+
+/// The first link to a page in `text`. One into a chat opens here, and has
+/// no page to show.
+pub fn page_link(text: &str) -> Option<&str> {
+    caelum_core::links::first_link(text).filter(|link| caelum_core::chat_link(link).is_none())
 }
 
 #[cfg(test)]

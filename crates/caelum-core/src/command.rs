@@ -222,6 +222,9 @@ pub enum MessageCommand {
         mentions: Vec<Member>,
         /// The open thread to send it in: its first message's id.
         thread: Option<String>,
+        /// The link in it whose preview goes along, once that was fetched
+        /// for the draft ([`PreviewSource::Draft`]).
+        preview: Option<String>,
     },
     /// Upload a file and send it as a message.
     SendFile {
@@ -410,6 +413,7 @@ pub enum MediaCommand {
     FetchLinkPreview {
         conversation: ConversationId,
         url: String,
+        source: PreviewSource,
         asked: bool,
     },
     /// The custom emoji and stickers that can be used in a conversation;

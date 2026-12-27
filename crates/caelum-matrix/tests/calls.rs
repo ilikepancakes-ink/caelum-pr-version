@@ -101,6 +101,7 @@ async fn reads(device: &Person, writer: &Person, room: &ConversationId) {
             reply_to: None,
             mentions: Vec::new(),
             thread: None,
+            preview: None,
         });
         let read = device.anemo.expect("a message it can read", |e| match e {
             BackendEvent::Room(RoomEvent::ConversationsReset(list)) => list

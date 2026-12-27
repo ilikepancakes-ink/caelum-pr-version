@@ -1556,6 +1556,79 @@ fn an_attached_file_goes_with_the_text_as_its_caption(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn an_encrypted_message_can_bring_a_link_preview(cx: &mut TestAppContext) {
+    use caelum_core::{LinkPreview, LinkPreviewResult, MediaCommand, PreviewSource};
+    let (mut cx, app, chat, rx, _dir, id) = chat_fixture(cx);
+    let url = "https://example.org/page";
+    let room = ConversationId("!a:example.org".into());
+    let commands = || std::iter::from_fn(|| rx.try_recv().ok());
+    let write = |cx: &mut VisualTestContext| {
+        app.update_in(cx, |app, window, cx| {
+            app.set_composer(format!("see {url}."), window, cx)
+        });
+        draw(cx);
+    };
+    let send = |cx: &mut VisualTestContext| -> Option<String> {
+        app.update_in(cx, |app, window, cx| app.send(window, cx));
+        match &sent(&rx)[..] {
+            [MessageCommand::SendText { preview, .. }] => preview.clone(),
+            other => panic!("{other:?}"),
+        }
+    };
+    write(&mut cx);
+    let offer = cx.debug_bounds("preview-link");
+    assert!(offer.is_none(), "everyone's server can read the link");
+    chat.update(&mut cx, |chat, cx| {
+        let mut conversation = Conversation::new(&room.0, "A", ConversationKind::Group);
+        conversation.encrypted = true;
+        let event = RoomEvent::ConversationUpserted(conversation);
+        chat.apply_test_event(id.clone(), BackendEvent::Room(event), cx);
+    });
+    // Nothing is loaded before the user asks.
+    draw(&mut cx);
+    assert!(commands().all(|c| !matches!(c, BackendCommand::Media(_))));
+    assert_eq!(send(&mut cx), None);
+
+    write(&mut cx);
+    let offer = cx.debug_bounds("preview-link").expect("the offer");
+    cx.simulate_click(offer.center(), gpui::Modifiers::default());
+    let asked = commands().find_map(|command| match command {
+        BackendCommand::Media(MediaCommand::FetchLinkPreview {
+            url, source, asked, ..
+        }) => Some((url, source, asked)),
+        _ => None,
+    });
+    assert_eq!(asked, Some((url.to_owned(), PreviewSource::Draft, true)));
+    chat.update(&mut cx, |chat, cx| {
+        let event = BackendEvent::Media(MediaEvent::LinkPreview {
+            conversation: room.clone(),
+            url: url.into(),
+            source: PreviewSource::Draft,
+            result: LinkPreviewResult::Ready(LinkPreview {
+                url: url.into(),
+                title: Some("A page".into()),
+                description: None,
+                site: None,
+                image: None,
+            }),
+        });
+        chat.apply_test_event(id.clone(), event, cx);
+    });
+    draw(&mut cx);
+    assert!(cx.debug_bounds("preview-link").is_none());
+    assert_eq!(send(&mut cx).as_deref(), Some(url));
+    // The next one is on its own again, and so is one with another link.
+    write(&mut cx);
+    let offer = cx.debug_bounds("preview-link").expect("the offer");
+    cx.simulate_click(offer.center(), gpui::Modifiers::default());
+    app.update_in(&mut cx, |app, window, cx| {
+        app.set_composer("see https://example.org/other".into(), window, cx)
+    });
+    while rx.try_recv().is_ok() {}
+    assert_eq!(send(&mut cx), None);
+}
+
+#[gpui::test]
 fn attached_files_can_be_sent_hidden(cx: &mut TestAppContext) {
     let (mut cx, app, _chat, rx, dir, _id) = chat_fixture(cx);
     let paths = ["one.txt", "two.txt"].map(|name| dir.path().join(name));

@@ -1175,6 +1175,10 @@ fn link_previews_are_asked_for_and_can_wait_for_the_user(cx: &mut TestAppContext
         chat.open_conversation(room.clone(), cx);
         while commands.try_recv().is_ok() {}
         let url = "https://example.org/page";
+        let link = || ShownLink {
+            url: url.into(),
+            source: PreviewSource::Page,
+        };
         chat.apply(
             id.clone(),
             BackendEvent::Timeline(TimelineEvent::TimelineReset {
@@ -1193,27 +1197,59 @@ fn link_previews_are_asked_for_and_can_wait_for_the_user(cx: &mut TestAppContext
             })
             .collect();
         assert_eq!(asked, [(url.to_owned(), false)]);
-        assert!(matches!(chat.link_preview(url), Some(LinkPreview::Loading)));
+        assert!(matches!(chat.link_preview(link()), Some(LinkPreview::Loading)));
         chat.apply(
             id.clone(),
             BackendEvent::Media(MediaEvent::LinkPreview {
                 conversation: room.clone(),
                 url: url.into(),
+                source: PreviewSource::Page,
                 result: LinkPreviewResult::AskFirst,
             }),
             cx,
         );
         assert!(matches!(
-            chat.link_preview(url),
+            chat.link_preview(link()),
             Some(LinkPreview::AskFirst)
         ));
-        chat.show_link_preview(url.into());
+        chat.show_link_preview(link());
         assert!(matches!(
             commands.try_recv(),
             Ok(BackendCommand::Media(MediaCommand::FetchLinkPreview { url: u, asked: true, .. })) if u == url
         ));
-        assert!(matches!(chat.link_preview(url), Some(LinkPreview::Loading)));
+        assert!(matches!(chat.link_preview(link()), Some(LinkPreview::Loading)));
     });
+}
+
+#[test]
+fn a_sender_says_which_link_shows_a_preview() {
+    let mut message = Message::text(
+        "1",
+        "@ann:example.org",
+        "https://example.org/a https://example.org/b",
+        1,
+    );
+    let link = |url: &str, source| {
+        Some(ShownLink {
+            url: url.into(),
+            source,
+        })
+    };
+    let page = link("https://example.org/a", PreviewSource::Page);
+    assert_eq!(message_link(&message), page);
+    message.previewed = PreviewedLink::None;
+    assert_eq!(message_link(&message), None);
+    for (sent, source) in [
+        (false, PreviewSource::Page),
+        (true, PreviewSource::Message("1".into())),
+    ] {
+        let url = "https://example.org/b".to_owned();
+        message.previewed = PreviewedLink::This { url, sent };
+        assert_eq!(
+            message_link(&message),
+            link("https://example.org/b", source)
+        );
+    }
 }
 
 fn room(id: &str, change: impl FnOnce(&mut Conversation)) -> BackendEvent {

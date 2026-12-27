@@ -543,6 +543,7 @@ impl Vireo {
             reply_to: None,
             mentions: Vec::new(),
             thread: None,
+            preview: None,
         });
     }
 
@@ -4613,6 +4614,7 @@ async fn threads_start_at_a_message_and_stay_together() {
             reply_to: None,
             mentions: Vec::new(),
             thread: Some(root.into()),
+            preview: None,
         });
     };
     let thread = async |who: &Vireo, chat: &str, last: &str| {

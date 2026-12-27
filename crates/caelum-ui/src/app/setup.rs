@@ -555,10 +555,10 @@ impl CaelumApp {
                     }
                 }
             }
-            ChatEvent::LinkPreviewChanged(account, conversation, url) => {
+            ChatEvent::LinkPreviewChanged(account, conversation, link) => {
                 if self.chat.read(cx).is_open(account, conversation) {
                     self.messages
-                        .remeasure(|m| crate::state::message_link(m) == Some(url.as_str()));
+                        .remeasure(|m| crate::state::message_link(m).as_ref() == Some(link));
                     cx.notify();
                 }
             }

@@ -253,6 +253,14 @@ pub fn thumbnail(bytes: &[u8], max: u32) -> Result<Option<Thumbnail>> {
     }
 }
 
+/// Like [`thumbnail`], but a copy of any picture, in its own size where that
+/// fits.
+pub fn copy(bytes: &[u8], max: u32) -> Result<Thumbnail> {
+    fits(bytes, max)?;
+    let image = upright(bytes)?;
+    shrunk(&image, max.min(image.width().max(image.height())))
+}
+
 /// A picture's [`thumbnail`], and its [`blurhash`] where it has one.
 pub fn likeness(bytes: &[u8], max: u32) -> Result<(Option<Thumbnail>, Option<String>)> {
     let fits = fits(bytes, max)?;

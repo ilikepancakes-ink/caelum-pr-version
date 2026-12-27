@@ -12,6 +12,7 @@ use gpui::{
 use super::{BELOW_TIMELINE, emoji};
 use crate::icons::{Icon, icon};
 use crate::motion::{HoverFade, HoverFadeExt as _};
+use crate::state::{LinkPreview, ShownLink, page_link};
 use crate::theme::space;
 use crate::theme::{Palette, Type as _};
 use crate::widgets::{
@@ -20,9 +21,13 @@ use crate::widgets::{
 };
 use crate::zoom::px;
 
-use caelum_core::{ConversationKind, Member, Message, MessageKind, MessageState, ReplyPreview};
+use caelum_core::markup::marked_spoilers;
+use caelum_core::{
+    ConversationKind, Member, Message, MessageKind, MessageState, PreviewSource, ReplyPreview,
+};
 use gpui::{Context, Window};
 
+use super::content::host_of;
 use super::{CaelumApp, MenuKind, TYPING_IDLE};
 use crate::mention;
 
@@ -49,12 +54,19 @@ impl CaelumApp {
             cx.notify();
             return;
         }
+        let link = self.draft_link(cx);
+        let preview = self
+            .open
+            .preview
+            .take()
+            .filter(|url| Some(url) == link.as_ref());
         let mentions = mention::still_mentioned(&body, &std::mem::take(&mut self.open.mentions));
         self.open.mention_at = None;
         if self.open.attached.is_empty() {
             let reply_to = self.open.replying_to.take().map(|(id, _)| id);
-            self.chat
-                .update(cx, |chat, _| chat.send_text(body, reply_to, mentions));
+            self.chat.update(cx, |chat, _| {
+                chat.send_text(body, reply_to, mentions, preview)
+            });
         } else {
             self.send_attached(body, mentions, cx);
         }
@@ -116,6 +128,7 @@ impl CaelumApp {
         self.save_draft(cx);
         self.open.editing = None;
         self.detach();
+        self.open.preview = None;
         self.open.poll = None;
         self.open.location = None;
         self.editing_draft = None;
@@ -366,6 +379,7 @@ impl CaelumApp {
                     .children(self.render_reply_strip(palette, cx))
                     .children(self.render_edit_strip(palette, cx))
                     .children(self.render_attached(palette, cx))
+                    .children(self.render_draft_link(palette, cx))
                     .child(input_row),
             )
     }
@@ -709,6 +723,96 @@ impl CaelumApp {
                 .child(files)
                 .children(how),
         )
+    }
+
+    /// The link in the composer's text that can bring its preview along.
+    /// Those who get an encrypted message would each have to ask their
+    /// server for it, which then learns the link.
+    fn draft_link(&self, cx: &gpui::App) -> Option<String> {
+        if self.open.editing.is_some() || !self.open.attached.is_empty() {
+            return None;
+        }
+        let chat = self.chat.read(cx);
+        let account = chat.active()?;
+        let id = chat.active_conversation.as_ref()?;
+        let encrypted = account.conversations.get(id)?.encrypted;
+        if !encrypted || !account.protocol.capabilities().sends_previews {
+            return None;
+        }
+        let text = self.composer.read(cx).value();
+        // Actions and hidden text show none (see `message_link`).
+        let shows = !text.starts_with("/me ") && marked_spoilers(&text).is_empty();
+        let link = page_link(&text).filter(|_| shows)?;
+        Some(link.to_owned())
+    }
+
+    /// Offers to send that preview, which the user's own server learns the
+    /// link for, or says what goes along.
+    fn render_draft_link(&self, palette: &Palette, cx: &Context<Self>) -> Option<gpui::Div> {
+        let url = self.draft_link(cx)?;
+        let host = host_of(&url).to_owned();
+        let link = ShownLink {
+            url,
+            source: PreviewSource::Draft,
+        };
+        if self.open.preview.as_ref() != Some(&link.url) {
+            let offer = super::action_chip(
+                "preview-link".into(),
+                format!("Add a preview of {host}"),
+                Some(icon(Icon::Link, 12., palette.foreground)),
+                palette,
+            );
+            let offer = offer
+                .debug_selector(|| "preview-link".to_owned())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.open.preview = Some(link.url.clone());
+                    this.chat
+                        .update(cx, |chat, _| chat.show_link_preview(link.clone()));
+                    cx.notify();
+                }));
+            return Some(
+                crate::layout::chip_row()
+                    .px_2()
+                    .py_1()
+                    .border_b_1()
+                    .border_color(palette.border)
+                    .child(offer),
+            );
+        }
+        let (label, title) = match self.chat.read(cx).link_preview(link) {
+            Some(LinkPreview::Ready { title, .. }) => {
+                ("Preview".to_owned(), title.clone().unwrap_or(host))
+            }
+            Some(LinkPreview::Loading) => {
+                (format!("Loading the preview of {host}…"), String::new())
+            }
+            _ => (format!("{host} has no preview"), String::new()),
+        };
+        Some(composer_strip(
+            Icon::Link,
+            Some(label),
+            Some(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(palette.foreground)
+                    .child(title)
+                    .into_any_element(),
+            ),
+            icon_button_in(
+                "drop-preview",
+                Icon::X,
+                16.,
+                palette.muted_foreground,
+                "Remove preview",
+                palette,
+                cx.listener(|this, _, _, cx| {
+                    this.open.preview = None;
+                    cx.notify();
+                }),
+            ),
+            palette,
+        ))
     }
 
     fn render_edit_strip(&self, palette: &Palette, cx: &Context<Self>) -> Option<gpui::Div> {

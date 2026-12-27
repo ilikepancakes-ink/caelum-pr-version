@@ -9,8 +9,8 @@ use std::sync::Arc;
 use caelum_core::markup::Rich;
 use caelum_core::{
     Attachment, AttachmentKind, CallRecord, Conversation, ConversationKind, Doubt, IdentityTrust,
-    Invite, Location, Message, MessageKind, MessageState, PeerIdentity, Poll, PollAnswer, Reaction,
-    Reader, ReplyPreview, ShowPictures, ThreadSummary, WAVEFORM_MAX,
+    Invite, Location, Message, MessageKind, MessageState, PeerIdentity, Poll, PollAnswer,
+    PreviewedLink, Reaction, Reader, ReplyPreview, ShowPictures, ThreadSummary, WAVEFORM_MAX,
 };
 use matrix_sdk::encryption::identities::UserIdentity;
 use matrix_sdk::media::{MediaFormat, MediaRequestParameters, MediaThumbnailSettings};
@@ -496,6 +496,10 @@ pub fn message(item: &TimelineItem, own: &Own) -> Option<Message> {
             MsgLikeKind::Poll(state) => Some(poll(state, &own.user)),
             _ => None,
         });
+    let previewed = match kind {
+        MessageKind::Text | MessageKind::Notice => crate::preview::shown(event, &body),
+        _ => PreviewedLink::First,
+    };
     let location = event
         .content()
         .as_msglike()
@@ -547,6 +551,7 @@ pub fn message(item: &TimelineItem, own: &Own) -> Option<Message> {
         poll,
         location,
         formatted: formatted(event.content()),
+        previewed,
         read_by: Vec::new(),
     })
 }

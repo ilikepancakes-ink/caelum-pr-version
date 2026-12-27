@@ -249,6 +249,24 @@ pub fn listed(ix: usize, chat: &ChatState) -> ConversationId {
     rows.nth(ix).expect("as many conversations").id.clone()
 }
 
+/// The link that the demo writes, and what it shows.
+pub const LINK: &str = "https://example.org/guide";
+
+pub fn written_link() -> BackendEvent {
+    BackendEvent::Media(MediaEvent::LinkPreview {
+        conversation: design_room(),
+        url: LINK.into(),
+        source: caelum_core::PreviewSource::Draft,
+        result: LinkPreviewResult::Ready(LinkPreview {
+            url: LINK.into(),
+            title: Some("A guide to colors that go together".into()),
+            description: None,
+            site: None,
+            image: None,
+        }),
+    })
+}
+
 /// What a backend answers when the demo browses [`space`].
 pub fn space_rooms() -> BackendEvent {
     let room = |id: &str, name: &str, topic: Option<&str>, members, joined, space| SpaceChild {
@@ -902,6 +920,7 @@ pub fn populate(chat: &Entity<ChatState>, cx: &mut App) -> ConversationId {
         BackendEvent::Media(MediaEvent::LinkPreview {
             conversation: rust_room(),
             url: BLOG.into(),
+            source: caelum_core::PreviewSource::Page,
             result: LinkPreviewResult::Ready(LinkPreview {
                 url: BLOG.into(),
                 title: Some("GPUI 0.3 released".into()),

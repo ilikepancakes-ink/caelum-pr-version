@@ -4,7 +4,7 @@
 //! Loading attachments, pictures and what links point at.
 
 use anyhow::Result;
-use caelum_core::{ConversationId, MediaCommand, MediaEvent};
+use caelum_core::{ConversationId, MediaCommand, MediaEvent, PreviewSource};
 use tokio_xmpp::jid::BareJid;
 
 use crate::{Session, preview};
@@ -27,8 +27,12 @@ impl Session {
             MediaCommand::FetchLinkPreview {
                 conversation,
                 url,
+                source,
                 asked,
-            } => self.fetch_link_preview(conversation, url, asked).await?,
+            } => {
+                self.fetch_link_preview(conversation, url, source, asked)
+                    .await?
+            }
             MediaCommand::FetchImage(key) => self.fetch_sticker(key),
             MediaCommand::ListImagePacks(conversation) => self.list_stickers(conversation).await?,
             MediaCommand::CreatePack { name, pictures, .. } => {
@@ -50,6 +54,7 @@ impl Session {
         &mut self,
         conversation: ConversationId,
         url: String,
+        source: PreviewSource,
         asked: bool,
     ) -> Result<()> {
         // This device loads the page, which tells the site the
@@ -58,6 +63,7 @@ impl Session {
             self.ctx.events.send(MediaEvent::LinkPreview {
                 conversation,
                 url,
+                source,
                 result: caelum_core::LinkPreviewResult::AskFirst,
             });
             return Ok(());
@@ -69,6 +75,7 @@ impl Session {
             events.send(MediaEvent::LinkPreview {
                 conversation,
                 url,
+                source,
                 result,
             });
         });

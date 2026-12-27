@@ -668,6 +668,7 @@ mod tests {
             reply_to: None,
             mentions: Vec::new(),
             thread: None,
+            preview: None,
         };
         assert!(command(&mut next, say).await.is_err());
         command(&mut next, ConversationCommand::LeaveConversation(id))

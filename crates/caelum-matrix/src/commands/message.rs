@@ -19,7 +19,8 @@ use matrix_sdk_ui::timeline::{AttachmentConfig, Timeline};
 
 use crate::error::SdkResult as _;
 use crate::{
-    Session, find_event, gallery, mention, packs, poll, send_attachment, spoiler, uploads,
+    Session, find_event, gallery, mention, packs, poll, preview, send_attachment, send_with_extra,
+    spoiler, uploads,
 };
 
 impl Session {
@@ -31,8 +32,14 @@ impl Session {
                 reply_to,
                 mentions,
                 thread,
+                preview,
             } => {
-                self.send_text(conversation, body, reply_to, mentions, thread)
+                let preview = preview.and_then(|url| {
+                    let mut prepared = self.prepared_previews.lock().ok()?;
+                    prepared.remove(&(conversation.clone(), url))
+                });
+                let extra = preview.map(|entry| preview::content(vec![entry]));
+                self.send_text(conversation, body, extra, reply_to, mentions, thread)
                     .await?
             }
             MessageCommand::ToggleReaction {
@@ -185,13 +192,27 @@ impl Session {
                 let (timeline, event) = self.find_message(&conversation, &message_id).await?;
                 let emoticons =
                     Box::pin(packs::emoticons_for(timeline.room(), &self.spaces, &body)).await;
+                let previews = preview::kept(&event, &body);
                 let mut message = mention::message_type(body);
                 packs::add_emoticons(&mut message, &emoticons);
                 let content = RoomMessageEventContentWithoutRelation::new(message);
-                timeline
-                    .edit(&event.identifier(), EditedContent::RoomMessage(content))
-                    .await
-                    .into_anyhow()?;
+                let content = EditedContent::RoomMessage(content);
+                match (previews, event.event_id()) {
+                    // As `Timeline::edit` does it, with these.
+                    (Some(previews), Some(id)) => {
+                        let edit = timeline.room().make_edit_event(id, content);
+                        let edit = edit.await.into_anyhow()?;
+                        let extra = [("m.new_content".to_owned(), previews.into())];
+                        timeline
+                            .send_with_extra_content(edit, Some(extra.into_iter().collect()))
+                            .await
+                            .into_anyhow()?;
+                    }
+                    _ => timeline
+                        .edit(&event.identifier(), content)
+                        .await
+                        .into_anyhow()?,
+                }
             }
             MessageCommand::ResendMessage {
                 conversation,
@@ -246,6 +267,7 @@ impl Session {
         &mut self,
         conversation: ConversationId,
         body: String,
+        extra: Option<serde_json::Map<String, serde_json::Value>>,
         reply_to: Option<String>,
         mentions: Vec<Member>,
         thread: Option<String>,
@@ -254,19 +276,11 @@ impl Session {
         let emoticons = Box::pin(packs::emoticons_for(timeline.room(), &self.spaces, &body)).await;
         let mut content = mention::text_message(body, &mentions);
         packs::add_emoticons(&mut content.msgtype, &emoticons);
-        match reply_to {
-            None => {
-                timeline
-                    .send(content.with_relation(None).into())
-                    .await
-                    .into_anyhow()?;
-            }
-            Some(id) => {
-                let original = replied_to(&timeline, &id).await?;
-                timeline.send_reply(content, original).await.into_anyhow()?;
-            }
-        }
-        Ok(())
+        let in_reply_to = match reply_to {
+            Some(id) => Some(replied_to(&timeline, &id).await?),
+            None => None,
+        };
+        send_with_extra(&timeline, content, in_reply_to, extra).await
     }
 
     /// Sends a file with its caption, which may be empty, and the members

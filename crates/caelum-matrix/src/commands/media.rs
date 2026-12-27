@@ -6,7 +6,9 @@
 use std::sync::Arc;
 
 use anyhow::Result;
-use caelum_core::{ConversationId, Download, MediaCommand, MediaEvent, Protocol};
+use caelum_core::{
+    ConversationId, Download, LinkPreviewResult, MediaCommand, MediaEvent, PreviewSource, Protocol,
+};
 
 use crate::error::SdkResult as _;
 use crate::{Session, convert, media, packs, preview};
@@ -27,8 +29,12 @@ impl Session {
             MediaCommand::FetchLinkPreview {
                 conversation,
                 url,
+                source,
                 asked,
-            } => self.fetch_link_preview(conversation, url, asked).await?,
+            } => {
+                self.fetch_link_preview(conversation, url, source, asked)
+                    .await?
+            }
             MediaCommand::SaveMedia {
                 conversation,
                 message_id,
@@ -127,8 +133,29 @@ impl Session {
         &mut self,
         conversation: ConversationId,
         url: String,
+        source: PreviewSource,
         asked: bool,
     ) -> Result<()> {
+        let client = self.client.clone();
+        let events = self.ctx.events.clone();
+        if let PreviewSource::Message(id) = &source {
+            // One that is gone shows nothing any more.
+            let event = self.find_message(&conversation, id).await.ok();
+            let page = event.and_then(|(_, event)| preview::sent(&event, &url));
+            caelum_core::rt::spawn(async move {
+                let result = match page {
+                    Some(page) => preview::show(&client, &url, &page).await,
+                    None => LinkPreviewResult::Nothing,
+                };
+                events.send(MediaEvent::LinkPreview {
+                    conversation,
+                    url,
+                    source,
+                    result,
+                });
+            });
+            return Ok(());
+        }
         // The homeserver fetches the page: in an encrypted room it
         // would learn a link it cannot otherwise read.
         let encrypted = self
@@ -138,17 +165,27 @@ impl Session {
             self.ctx.events.send(MediaEvent::LinkPreview {
                 conversation,
                 url,
-                result: caelum_core::LinkPreviewResult::AskFirst,
+                source,
+                result: LinkPreviewResult::AskFirst,
             });
             return Ok(());
         }
-        let client = self.client.clone();
-        let events = self.ctx.events.clone();
+        let prepared = self.prepared_previews.clone();
         caelum_core::rt::spawn(async move {
-            let result = preview::fetch(&client, &url).await;
+            let result = match source {
+                PreviewSource::Draft => {
+                    let (result, entry) = preview::prepare(&client, &url).await;
+                    if let (Some(entry), Ok(mut prepared)) = (entry, prepared.lock()) {
+                        prepared.insert((conversation.clone(), url.clone()), entry);
+                    }
+                    result
+                }
+                _ => preview::fetch(&client, &url).await,
+            };
             events.send(MediaEvent::LinkPreview {
                 conversation,
                 url,
+                source,
                 result,
             });
         });

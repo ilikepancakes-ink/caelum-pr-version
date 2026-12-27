@@ -58,6 +58,7 @@ spec features and MSCs one by one.
 - Mention people in a group chat by typing @ and picking them from its
   members; their clients notify them (`m.mentions`). `@room` mentions
   everyone, where your power level allows.
+- Coloured text and parts that unfold, in messages from others.
 - Images in the timeline, and sending files and images (encrypted in encrypted
   rooms), large pictures with a thumbnail. A picture's blurred colours show
   while it loads (BlurHash). What you type goes with the file as its caption.
@@ -103,7 +104,8 @@ spec features and MSCs one by one.
   older messages** back to the start of the room. A setting loads the whole
   history of all rooms in the background instead.
 - Link previews come from your homeserver; in encrypted rooms only once you
-  tap them, as the server learns the link.
+  tap them, as the server learns the link, or with the message, if its sender
+  added one (MSC4095). **Add a preview** over the text you write does that.
 - Threads (MSC3440): replies in a thread stay out of the room's timeline, and
   the message that starts one shows how many replies it has and the latest.
   Tapping that, or a message's Thread action, opens the thread, where

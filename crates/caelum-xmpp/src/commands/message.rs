@@ -18,6 +18,7 @@ impl Session {
                 reply_to,
                 mentions,
                 thread,
+                preview: _,
             } => {
                 let to = BareJid::new(&conversation.0)?;
                 self.send_text(to, body, reply_to, thread, &mentions)

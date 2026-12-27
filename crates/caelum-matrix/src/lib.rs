@@ -868,6 +868,9 @@ struct Session {
     allowed: tokio::sync::watch::Receiver<strangers::Allowed>,
     /// Whether rooms are in the server's directory, once asked.
     published: std::sync::Mutex<HashMap<OwnedRoomId, bool>>,
+    /// What links show, by conversation and link, for messages being
+    /// written to bring along.
+    prepared_previews: PreparedPreviews,
     /// The room version the server makes new rooms with, once asked
     /// (`Some(None)` when the server did not say).
     default_room_version: std::sync::Mutex<Option<Option<String>>>,
@@ -905,6 +908,9 @@ struct Session {
 }
 
 /// A person's availability, or `None` where the server does not share it.
+/// See [`Session::prepared_previews`].
+type PreparedPreviews = Arc<std::sync::Mutex<HashMap<(ConversationId, String), serde_json::Value>>>;
+
 pub(crate) type PresenceFound = (OwnedUserId, Option<(caelum_core::Presence, Option<String>)>);
 
 /// How often a locked account asks whether it still is.
@@ -1122,6 +1128,7 @@ impl Session {
             settings,
             allowed,
             published: Default::default(),
+            prepared_previews: Default::default(),
             default_room_version: Default::default(),
             directory: None,
             presence_found: mpsc::unbounded_channel(),
@@ -2155,16 +2162,21 @@ impl Session {
             reasons = reasons.into_iter().skip(file).collect();
         }
         // What is hidden here stays so there.
-        let hidden = spoiler::copied(&message, reasons);
+        let mut extra = spoiler::copied(&message, reasons);
+        let timeline = self.notified_timeline(&to, None).await?;
+        if timeline.room().encryption_state().is_encrypted()
+            && let MessageType::Text(text) = &message
+        {
+            extra = extra.or_else(|| preview::kept(&event, &text.body));
+        }
         // A copy mentions nobody: the people it named were in the
         // original's conversation.
         let content = RoomMessageEventContentWithoutRelation::new(message)
             .add_mentions(matrix_sdk::ruma::events::Mentions::new())
             .with_relation(None);
-        let timeline = self.notified_timeline(&to, None).await?;
         until_joined(timeline.room()).await;
         timeline
-            .send_with_extra_content(content.into(), hidden)
+            .send_with_extra_content(content.into(), extra)
             .await
             .into_anyhow()
             .context("forwarding the message")?;

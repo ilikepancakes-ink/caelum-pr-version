@@ -61,6 +61,7 @@ impl Protocol {
                 video_thumbnails: true,
                 hides_files: true,
                 galleries: true,
+                sends_previews: true,
                 fresh_timelines: true,
                 members_before_joining: true,
                 messages_through_room: false,
@@ -104,6 +105,7 @@ impl Protocol {
                 video_thumbnails: false,
                 hides_files: false,
                 galleries: false,
+                sends_previews: false,
                 fresh_timelines: false,
                 members_before_joining: false,
                 messages_through_room: true,
@@ -173,6 +175,9 @@ pub struct Capabilities {
     pub hides_files: bool,
     /// Several files can be sent as one message (`SendFiles`).
     pub galleries: bool,
+    /// What a link shows can go along with an encrypted message, so that
+    /// nobody has to load the page to see it.
+    pub sends_previews: bool,
     /// Opening a conversation starts from its newest messages again, so
     /// older ones are asked for each time.
     pub fresh_timelines: bool,
@@ -246,6 +251,7 @@ impl Capabilities {
         video_thumbnails: false,
         hides_files: false,
         galleries: false,
+        sends_previews: false,
         fresh_timelines: false,
         members_before_joining: false,
         messages_through_room: false,
@@ -994,6 +1000,18 @@ pub struct LinkPreview {
     pub image: Option<std::sync::Arc<Vec<u8>>>,
 }
 
+/// Where what a link shows comes from.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum PreviewSource {
+    /// The page, whoever loads that.
+    Page,
+    /// The message with this ID, which brought it along.
+    Message(String),
+    /// The page, to go along with the message being written (see
+    /// [`Capabilities::sends_previews`]).
+    Draft,
+}
+
 /// The answer to `FetchLinkPreview`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LinkPreviewResult {
@@ -1266,11 +1284,26 @@ pub struct Message {
     /// `body` (Matrix HTML). Otherwise the UI reads `body` as the protocol
     /// marks text up.
     pub formatted: Option<crate::markup::Rich>,
+    pub previewed: PreviewedLink,
     /// The other people whose latest read receipt is at this message, in
     /// the order they read it. Each person is at one message only, so they
     /// move down as they read on. Empty where the protocol does not say
     /// (XMPP direct chats, whose reader the UI knows from the state).
     pub read_by: Vec<Reader>,
+}
+
+/// Which of the links in a message shows a preview, by its sender's wish.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum PreviewedLink {
+    /// They did not say: the first one.
+    #[default]
+    First,
+    None,
+    This {
+        url: String,
+        /// What it shows came with the message.
+        sent: bool,
+    },
 }
 
 /// Where in its conversation a message is.
@@ -1330,6 +1363,7 @@ impl Message {
             id: format!("{}{FILE_MARK}{n}", self.id),
             body: String::new(),
             formatted: None,
+            previewed: PreviewedLink::default(),
             attachment: Some(file.clone()),
             more_files: Vec::new(),
             reactions: Vec::new(),
@@ -1585,6 +1619,7 @@ impl Message {
             poll: None,
             location: None,
             formatted: None,
+            previewed: PreviewedLink::default(),
             read_by: Vec::new(),
         }
     }

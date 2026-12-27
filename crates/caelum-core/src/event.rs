@@ -406,6 +406,7 @@ pub enum MediaEvent {
     LinkPreview {
         conversation: ConversationId,
         url: String,
+        source: PreviewSource,
         result: LinkPreviewResult,
     },
     /// The answer to `ListImagePacks`.

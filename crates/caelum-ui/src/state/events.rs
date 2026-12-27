@@ -11,7 +11,7 @@ use gpui::Context;
 
 use super::{
     Account, Avatar, ChatEvent, ChatState, Connection, KeyFile, LinkPreview, Linking, Preview,
-    RecoveryTask, ThreadList,
+    RecoveryTask, ShownLink, ThreadList,
 };
 
 impl ChatState {
@@ -570,6 +570,7 @@ impl ChatState {
             MediaEvent::LinkPreview {
                 conversation,
                 url,
+                source,
                 result,
             } => {
                 let preview = match result {
@@ -590,9 +591,10 @@ impl ChatState {
                         LinkPreview::None
                     }
                 };
+                let link = ShownLink { url, source };
                 self.link_previews
-                    .insert((id.clone(), conversation.clone(), url.clone()), preview);
-                cx.emit(ChatEvent::LinkPreviewChanged(id, conversation, url));
+                    .insert((id.clone(), conversation.clone(), link.clone()), preview);
+                cx.emit(ChatEvent::LinkPreviewChanged(id, conversation, link));
             }
             MediaEvent::ImagePacks {
                 conversation,

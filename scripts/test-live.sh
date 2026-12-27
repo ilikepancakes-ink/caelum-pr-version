@@ -196,6 +196,9 @@ experimental_features: {msc4306_enabled: true}
 email: {smtp_host: 127.0.0.1, smtp_port: 8025, notif_from: "Synapse <synapse@example.org>"}
 turn_uris: ["turn:127.0.0.1:3478?transport=udp", "turn:127.0.0.1:3478?transport=tcp"]
 turn_shared_secret: $TURN_SECRET
+# The page that a test previews is on this machine.
+url_preview_enabled: true
+url_preview_ip_range_blacklist: ["192.0.2.0/24"]
 YAML
   wait_for synapse curl -fsS http://localhost:8008/_matrix/client/versions
   # Someone who can lock and suspend accounts, with the tests' password.

@@ -80,6 +80,8 @@ pub(super) struct OpenConversation {
     pub hides_attached: bool,
     /// They are sent as one message, if there are several.
     pub joins_attached: bool,
+    /// The link in the composer's text whose preview is to go along.
+    pub preview: Option<String>,
     /// The poll being written, in place of the composer.
     pub poll: Option<PollDraft>,
     /// The place being picked to share, there too.
