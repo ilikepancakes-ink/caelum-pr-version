@@ -35,6 +35,20 @@ use super::capture::{log_enabled, log_recv, log_send, CaptureBufRead};
 
 use xmpp_parsers::ns::STREAM as XML_STREAM_NS;
 
+/// Caelum patch: the longest attribute (or name) to read. The parser's own
+/// limit of 8 KiB is less than what others may send, such as a small picture
+/// in a `data:` address, and ends the stream, which then gets the same stanza
+/// again. This is more than servers commonly take for a whole stanza.
+const MAX_TOKEN_LENGTH: usize = 1024 * 1024;
+
+/// Caelum patch: a parser with that limit.
+fn new_parser() -> rxml::Parser {
+    <rxml::Parser as rxml::WithOptions>::with_options(rxml::Options {
+        max_token_length: MAX_TOKEN_LENGTH,
+        ..Default::default()
+    })
+}
+
 /// Configuration for timeouts on an XML stream.
 ///
 /// The defaults are tuned toward common desktop/laptop use and may not hold
@@ -251,7 +265,7 @@ impl<Io: AsyncBufRead + AsyncWrite> RawXmlStream<Io> {
     }
 
     pub(super) fn new(io: Io, stream_ns: &'static str, timeouts: Timeouts) -> Self {
-        let parser = rxml::Parser::default();
+        let parser = new_parser();
         let mut io = CaptureBufRead::wrap(io);
         if log_enabled() {
             io.enable_capture();
@@ -275,7 +289,7 @@ impl<Io: AsyncBufRead + AsyncWrite> RawXmlStream<Io> {
 
     pub(super) fn reset_state(self: Pin<&mut Self>) {
         let this = self.project();
-        *this.parser.parser_pinned() = rxml::Parser::default();
+        *this.parser.parser_pinned() = new_parser();
         *this.lang_stack = XmlLangStack::new();
         *this.writer = Self::new_writer(this.stream_ns);
     }

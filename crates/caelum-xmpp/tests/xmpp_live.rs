@@ -1454,6 +1454,49 @@ async fn pictures_come_with_a_small_copy() {
     }
 }
 
+/// Older versions of Vireo sent thumbnails in attributes longer than XML
+/// parsers take by default. In the clear, one must not end the connection,
+/// time and again.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a test XMPP server; see the module docs"]
+async fn long_attributes_keep_the_connection() {
+    let server = server();
+    let alice_jid = server.register("alice").await;
+    let bob_jid = server.register("bob").await;
+    server.befriend(&alice_jid, &bob_jid).await;
+    let bob = Vireo::sign_in(&server, &bob_jid);
+    bob.online().await;
+    bob.open(&alice_jid);
+    let url = "https://up.example.org/view.jpg";
+    let thumbnail = "A".repeat(200_000);
+    let stanza = format!(
+        "<message type='chat' id='long' from='{alice_jid}' to='{bob_jid}'><body>{url}</body>\
+         <file-sharing xmlns='urn:xmpp:sfs:0' disposition='inline'>\
+         <file xmlns='urn:xmpp:file:metadata:0'>\
+         <media-type>image/jpeg</media-type><name>view.jpg</name>\
+         <thumbnail xmlns='urn:xmpp:thumbs:1' uri='data:image/jpeg;base64,{thumbnail}'/></file>\
+         <sources><url-data xmlns='http://jabber.org/protocol/url-data' target='{url}'/></sources>\
+         </file-sharing></message>"
+    );
+    server
+        .api(
+            "send_stanza",
+            serde_json::json!({"from": alice_jid, "to": bob_jid, "stanza": stanza}),
+        )
+        .await;
+    let shared = bob
+        .expect("the picture", |e| match e {
+            BackendEvent::Disconnected(why) => panic!("disconnected: {why}"),
+            BackendEvent::Timeline(TimelineEvent::MessagesUpserted { messages, .. }) => {
+                messages.iter().find(|m| m.attachment.is_some()).cloned()
+            }
+            _ => None,
+        })
+        .await;
+    assert!(shared.attachment.unwrap().has_thumbnail);
+    bob.shutdown().await;
+}
+
 /// A file with a caption is one message here, encrypted or not, though the
 /// link for other clients follows in one of its own.
 #[tokio::test(flavor = "multi_thread")]

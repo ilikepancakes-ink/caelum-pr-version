@@ -1,5 +1,5 @@
 diff --git a/Cargo.toml b/Cargo.toml
-index c3dd5d7..b7f53f9 100644
+index c3dd5d7..e9eb820 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
 @@ -187,13 +187,27 @@ version = "2.0"
@@ -33,7 +33,7 @@ index c3dd5d7..b7f53f9 100644
  version = "0.3"
  optional = true
 diff --git a/src/client/login.rs b/src/client/login.rs
-index 7d69a2e..5bf5063 100644
+index 7d69a2e..5b2548b 100644
 --- a/src/client/login.rs
 +++ b/src/client/login.rs
 @@ -1,10 +1,10 @@
@@ -319,7 +319,7 @@ index 72f9b34..a90cb7b 100644
              stream_tx,
 diff --git b/src/client/sasl2.rs b/src/client/sasl2.rs
 new file mode 100644
-index 0000000..cfc7ce6
+index 0000000..12a747d
 --- /dev/null
 +++ b/src/client/sasl2.rs
 @@ -0,0 +1,708 @@
@@ -1032,7 +1032,7 @@ index 0000000..cfc7ce6
 +    }
 +}
 diff --git a/src/client/worker.rs b/src/client/worker.rs
-index ca35765..f727a4b 100644
+index ca35765..b6c22c2 100644
 --- a/src/client/worker.rs
 +++ b/src/client/worker.rs
 @@ -80,6 +80,7 @@ impl ClientWorker {
@@ -1055,7 +1055,7 @@ index ca35765..f727a4b 100644
  
          let Ok(()) = self.stanza_w2f_tx.send(send_event).await else {
 diff --git a/src/connect/dns.rs b/src/connect/dns.rs
-index dbe0ff7..4ff9032 100644
+index dbe0ff7..0391c9f 100644
 --- a/src/connect/dns.rs
 +++ b/src/connect/dns.rs
 @@ -1,4 +1,6 @@
@@ -1105,7 +1105,7 @@ index dbe0ff7..4ff9032 100644
          host: &str,
          port: u16,
 diff --git a/src/connect/starttls.rs b/src/connect/starttls.rs
-index be0c3d7..c04c030 100644
+index be0c3d7..c4098d5 100644
 --- a/src/connect/starttls.rs
 +++ b/src/connect/starttls.rs
 @@ -74,7 +74,8 @@ impl ServerConnector for StartTlsServerConnector {
@@ -1119,7 +1119,7 @@ index be0c3d7..c04c030 100644
                      },
                      timeouts,
 diff --git a/src/connect/tls_common.rs b/src/connect/tls_common.rs
-index bcf4dd6..61231dd 100644
+index bcf4dd6..040dd62 100644
 --- a/src/connect/tls_common.rs
 +++ b/src/connect/tls_common.rs
 @@ -120,6 +120,21 @@ pub async fn establish_tls_connection<S: TlsAsyncStream>(
@@ -1190,7 +1190,7 @@ index bcf4dd6..61231dd 100644
      #[cfg(feature = "ktls")]
      let stream = {
 diff --git a/src/lib.rs b/src/lib.rs
-index 58de281..b895bfb 100644
+index 58de281..4e20565 100644
 --- a/src/lib.rs
 +++ b/src/lib.rs
 @@ -120,6 +120,8 @@ pub mod connect;
@@ -1214,7 +1214,7 @@ index 58de281..b895bfb 100644
  pub use event::Event;
 diff --git b/src/rt.rs b/src/rt.rs
 new file mode 100644
-index 0000000..da83db2
+index 0000000..846ab5e
 --- /dev/null
 +++ b/src/rt.rs
 @@ -0,0 +1,58 @@
@@ -1277,7 +1277,7 @@ index 0000000..da83db2
 +    }
 +}
 diff --git a/src/stanzastream/connected.rs b/src/stanzastream/connected.rs
-index f9648f4..0706872 100644
+index f9648f4..afb8891 100644
 --- a/src/stanzastream/connected.rs
 +++ b/src/stanzastream/connected.rs
 @@ -84,7 +84,7 @@ pub(super) enum ConnectedState {
@@ -1400,7 +1400,7 @@ index f9648f4..0706872 100644
              io_error: None,
          };
 diff --git a/src/stanzastream/mod.rs b/src/stanzastream/mod.rs
-index 91fb5c5..c566cce 100644
+index 91fb5c5..a6455ce 100644
 --- a/src/stanzastream/mod.rs
 +++ b/src/stanzastream/mod.rs
 @@ -30,13 +30,15 @@ use core::time::Duration;
@@ -1646,7 +1646,7 @@ index 91fb5c5..c566cce 100644
      }
  
 diff --git a/src/stanzastream/negotiation.rs b/src/stanzastream/negotiation.rs
-index 52f703d..ebd07f1 100644
+index 52f703d..9be03fa 100644
 --- a/src/stanzastream/negotiation.rs
 +++ b/src/stanzastream/negotiation.rs
 @@ -20,12 +20,13 @@ use xmpp_parsers::{
@@ -1777,7 +1777,7 @@ index 52f703d..ebd07f1 100644
                                  // we can also just ignore this.
                                  let _: Result<_, _> = sm_state.remote_acked(h);
 diff --git a/src/stanzastream/queue.rs b/src/stanzastream/queue.rs
-index 7ba2227..f6f2126 100644
+index 7ba2227..6d07d0d 100644
 --- a/src/stanzastream/queue.rs
 +++ b/src/stanzastream/queue.rs
 @@ -357,4 +357,15 @@ impl TransmitQueue<QueueEntry> {
@@ -1797,7 +1797,7 @@ index 7ba2227..f6f2126 100644
 +    }
  }
 diff --git a/src/stanzastream/stream_management.rs b/src/stanzastream/stream_management.rs
-index 9ca601b..3e1cc7a 100644
+index 9ca601b..e96a739 100644
 --- a/src/stanzastream/stream_management.rs
 +++ b/src/stanzastream/stream_management.rs
 @@ -47,6 +47,11 @@ pub(super) struct SmState {
@@ -1868,7 +1868,7 @@ index c9a3771..6dd3e85 100644
                  Ok(()) => (),
                  Err(_) => {
 diff --git a/src/stanzastream/worker.rs b/src/stanzastream/worker.rs
-index a214bf4..d38dcb5 100644
+index a214bf4..35b6687 100644
 --- a/src/stanzastream/worker.rs
 +++ b/src/stanzastream/worker.rs
 @@ -9,31 +9,33 @@ use core::pin::Pin;
@@ -2260,7 +2260,7 @@ index a214bf4..d38dcb5 100644
      loop {
          tokio::select! {
 diff --git a/src/xmlstream/common.rs b/src/xmlstream/common.rs
-index 47a5c10..67501b9 100644
+index 47a5c10..5b40393 100644
 --- a/src/xmlstream/common.rs
 +++ b/src/xmlstream/common.rs
 @@ -17,10 +17,10 @@ use futures::{ready, Sink, SinkExt, Stream, StreamExt};
@@ -2278,7 +2278,28 @@ index 47a5c10..67501b9 100644
  
  use xso::{
      exports::rxml::{
-@@ -122,13 +122,13 @@ struct TimeoutState {
+@@ -35,6 +35,20 @@ use super::capture::{log_enabled, log_recv, log_send, CaptureBufRead};
+ 
+ use xmpp_parsers::ns::STREAM as XML_STREAM_NS;
+ 
++/// Caelum patch: the longest attribute (or name) to read. The parser's own
++/// limit of 8 KiB is less than what others may send, such as a small picture
++/// in a `data:` address, and ends the stream, which then gets the same stanza
++/// again. This is more than servers commonly take for a whole stanza.
++const MAX_TOKEN_LENGTH: usize = 1024 * 1024;
++
++/// Caelum patch: a parser with that limit.
++fn new_parser() -> rxml::Parser {
++    <rxml::Parser as rxml::WithOptions>::with_options(rxml::Options {
++        max_token_length: MAX_TOKEN_LENGTH,
++        ..Default::default()
++    })
++}
++
+ /// Configuration for timeouts on an XML stream.
+ ///
+ /// The defaults are tuned toward common desktop/laptop use and may not hold
+@@ -122,13 +136,13 @@ struct TimeoutState {
      // RawXmlStream, we really can't: box_stream for example needs it,
      // but also all the typestate around the initial stream setup needs
      // to be able to move the stream around.
@@ -2294,8 +2315,26 @@ index 47a5c10..67501b9 100644
              level: TimeoutLevel::Soft,
              timeouts,
          }
+@@ -251,7 +265,7 @@ impl<Io: AsyncBufRead + AsyncWrite> RawXmlStream<Io> {
+     }
+ 
+     pub(super) fn new(io: Io, stream_ns: &'static str, timeouts: Timeouts) -> Self {
+-        let parser = rxml::Parser::default();
++        let parser = new_parser();
+         let mut io = CaptureBufRead::wrap(io);
+         if log_enabled() {
+             io.enable_capture();
+@@ -275,7 +289,7 @@ impl<Io: AsyncBufRead + AsyncWrite> RawXmlStream<Io> {
+ 
+     pub(super) fn reset_state(self: Pin<&mut Self>) {
+         let this = self.project();
+-        *this.parser.parser_pinned() = rxml::Parser::default();
++        *this.parser.parser_pinned() = new_parser();
+         *this.lang_stack = XmlLangStack::new();
+         *this.writer = Self::new_writer(this.stream_ns);
+     }
 diff --git a/src/xmlstream/initiator.rs b/src/xmlstream/initiator.rs
-index 24f8790..3d003a0 100644
+index 24f8790..0aa91a2 100644
 --- a/src/xmlstream/initiator.rs
 +++ b/src/xmlstream/initiator.rs
 @@ -20,6 +20,8 @@ use xmpp_parsers::{
@@ -2340,7 +2379,7 @@ index 3f9b60d..94f4557 100644
  
  #[cfg(feature = "syntax-highlighting")]
 diff --git a/src/xmlstream/xmpp.rs b/src/xmlstream/xmpp.rs
-index 1836416..52dd4fe 100644
+index 1836416..78d5468 100644
 --- a/src/xmlstream/xmpp.rs
 +++ b/src/xmlstream/xmpp.rs
 @@ -11,7 +11,10 @@ use rxml::NcNameStr;

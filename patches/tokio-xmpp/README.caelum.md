@@ -84,6 +84,13 @@ One more signs in faster, in as few round trips as the server allows:
 - A server that offers only ANONYMOUS is refused. Upstream signed in with
   it, under an address the server made up, though a password was given.
 
+One more keeps a long attribute from ending the stream:
+
+- `xmlstream/common.rs` reads attributes of up to 1 MiB. The XML parser takes
+  8 KiB unless told otherwise, and Vireo itself has sent larger thumbnails
+  in them. The stream broke, resumed, got the same stanza again and broke
+  again, without end.
+
 The changes touch `stanzastream/{mod,worker,connected,queue,stream_management}.rs`,
 `stanzastream/negotiation.rs`, `client/{mod,worker,login}.rs`, the new `client/sasl2.rs`, `xmlstream/{mod,xmpp,initiator,common}.rs`,
 `connect/{tls_common,dns,starttls}.rs`, `lib.rs`, the new `rt.rs` and `Cargo.toml`. Drop the patch once upstream
