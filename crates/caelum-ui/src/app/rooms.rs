@@ -73,6 +73,7 @@ pub(super) struct RoomUi {
     /// The power level to give a member.
     pub level: Entity<InputState>,
     pub alias: Entity<InputState>,
+    pub policy_server: Entity<InputState>,
     pub tag: Entity<InputState>,
     /// What the dialog that asks for a reason is about, while shown.
     pub why: Option<Why>,
@@ -101,6 +102,7 @@ impl RoomUi {
         let reason = new("Reason (optional)", window, cx);
         let level = new("", window, cx);
         let alias = new("#name:server, or just a name", window, cx);
+        let policy_server = new("policy.example.org", window, cx);
         let tag = new("Work, Family…", window, cx);
         let why_reason = new("What is wrong", window, cx);
         let space_name = new("Name", window, cx);
@@ -118,13 +120,20 @@ impl RoomUi {
         ] {
             hooks.bind_input(input, crate::ime::Field::Prose, window, cx);
         }
-        for input in [&level, &alias, &space_invite, &directory_server] {
+        for input in [
+            &level,
+            &alias,
+            &policy_server,
+            &space_invite,
+            &directory_server,
+        ] {
             hooks.bind_input(input, crate::ime::Field::Address, window, cx);
         }
         Self {
             reason,
             level,
             alias,
+            policy_server,
             tag,
             why: None,
             why_reason,
@@ -158,6 +167,15 @@ impl RoomUi {
                 |this, _, event: &InputEvent, window, cx| {
                     if let InputEvent::PressEnter { .. } = event {
                         this.add_alias(window, cx);
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &self.policy_server,
+                window,
+                |this, _, event: &InputEvent, window, cx| {
+                    if let InputEvent::PressEnter { .. } = event {
+                        this.use_policy_server(window, cx);
                     }
                 },
             ),

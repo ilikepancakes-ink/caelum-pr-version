@@ -638,6 +638,12 @@ pub enum RoomCommand {
         conversation: ConversationId,
         alias: String,
     },
+    /// Have a server check what people send in a room before the others get
+    /// it, or none.
+    SetPolicyServer {
+        conversation: ConversationId,
+        server: Option<String>,
+    },
     /// Replace a room with a new one on the server's preferred room
     /// version; answered by `ConversationReady` for the new room.
     UpgradeRoom(ConversationId),

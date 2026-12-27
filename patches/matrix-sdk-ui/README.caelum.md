@@ -5,7 +5,7 @@ Apache-2.0). The workspace uses this copy through `[patch.crates-io]`.
 Every change is in `patches/matrix-sdk-ui.patch`, which `scripts/vendor.py` checks and
 applies.
 
-Five changes to the code, marked "Caelum patch" in the source:
+Six changes to the code, marked "Caelum patch" in the source:
 
 - The timeline reads polls by their names in the Matrix specification
   (`m.poll.start`, `m.poll.response`, `m.poll.end`), which upstream leaves out,
@@ -24,6 +24,8 @@ Five changes to the code, marked "Caelum patch" in the source:
   `ThreadListItemEvent` keep the event's JSON, as `EventTimelineItem` does:
   their content has only the fields that ruma knows, so not that a file is
   hidden (MSC4193).
+- The room list asks for `m.room.policy` (MSC4284) of the rooms that are open,
+  so that their settings can show which policy server they have.
 
 The tests in `tests/` are left out, and with them their entry in `Cargo.toml`.
 

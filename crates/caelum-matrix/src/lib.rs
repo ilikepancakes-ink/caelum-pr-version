@@ -39,6 +39,7 @@ mod past;
 mod people;
 mod permissions;
 mod policies;
+mod policy_server;
 mod poll;
 mod preview;
 mod push;

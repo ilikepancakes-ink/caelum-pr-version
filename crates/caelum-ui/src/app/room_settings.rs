@@ -195,6 +195,9 @@ impl CaelumApp {
                 if room.can_encrypt {
                     sections.push(self.render_turn_on_encryption(palette, cx));
                 }
+                if group && (room.can_set_policy_server || room.policy_server.is_some()) {
+                    sections.push(self.render_policy_server(room, palette, window, cx));
+                }
                 if group {
                     sections.push(self.render_room_version(room, palette, cx));
                 }
@@ -714,6 +717,85 @@ impl CaelumApp {
             ));
         }
         encryption
+    }
+
+    /// The server that checks what people send, or choosing one.
+    fn render_policy_server(
+        &self,
+        settings: &RoomSettings,
+        palette: &Palette,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> gpui::Div {
+        let policy = section("Policy server", palette);
+        let Some(server) = &settings.policy_server else {
+            let about = "Such a server checks what people send before the others get it, to \
+                         keep spam out. An account of its own has to be in the room.";
+            return policy
+                .child(
+                    div()
+                        .t_small()
+                        .text_color(palette.muted_foreground)
+                        .child(about),
+                )
+                .child(field_row(
+                    "policy-server",
+                    "Server",
+                    &self.rooms.policy_server,
+                    "Use",
+                    palette,
+                    window,
+                    cx,
+                    |this, window, cx| this.use_policy_server(window, cx),
+                ));
+        };
+        policy.child(
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(icon(Icon::ShieldCheck, 18., palette.muted_foreground))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .t_small()
+                        .text_color(palette.foreground)
+                        .child(format!("{server} checks what people send here.")),
+                )
+                .when(settings.can_set_policy_server, |d| {
+                    d.child(button(
+                        "policy-server-stop",
+                        "Stop",
+                        ButtonKind::Outline,
+                        palette,
+                        cx.listener(|this, _, _, cx| {
+                            this.command(cx, |conversation| {
+                                caelum_core::RoomCommand::SetPolicyServer {
+                                    conversation,
+                                    server: None,
+                                }
+                            })
+                        }),
+                    ))
+                }),
+        )
+    }
+
+    /// Has the server that the field names check what people send.
+    pub(super) fn use_policy_server(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let field = self.rooms.policy_server.clone();
+        let server = field.read(cx).value().trim().to_owned();
+        if server.is_empty() {
+            return;
+        }
+        self.command(cx, |conversation| {
+            caelum_core::RoomCommand::SetPolicyServer {
+                conversation,
+                server: Some(server),
+            }
+        });
+        field.update(cx, |input, cx| input.set_value("", window, cx));
     }
 
     /// The room's version, and moving it to a new one.

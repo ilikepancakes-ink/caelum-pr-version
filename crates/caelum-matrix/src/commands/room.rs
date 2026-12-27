@@ -141,6 +141,10 @@ impl Session {
                 conversation,
                 alias,
             } => self.set_main_alias(&conversation, &alias).await?,
+            RoomCommand::SetPolicyServer {
+                conversation,
+                server,
+            } => self.set_policy_server(&conversation, server)?,
             RoomCommand::UpgradeRoom(conversation) => self.upgrade_room(&conversation).await?,
             RoomCommand::OpenSuccessor(conversation) => self.open_successor(&conversation).await?,
         }

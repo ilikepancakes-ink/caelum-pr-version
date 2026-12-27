@@ -8087,6 +8087,45 @@ async fn moderators_manage_members_addresses_and_access() {
     });
     bob_anemo.ready("joined after the ban").await;
 
+    // A server that checks what people send, which another app chose. Here
+    // there is none that says it is one.
+    let has = |server: Option<&'static str>| {
+        room_settings(move |r| r.can_set_policy_server && r.policy_server.as_deref() == server)
+    };
+    alice_anemo.handle.send(RoomCommand::SetPolicyServer {
+        conversation: room.clone(),
+        server: Some("policy.invalid".into()),
+    });
+    let error = alice_anemo
+        .expect("that it cannot be asked", |e| match e {
+            BackendEvent::Error(message) => Some(message.clone()),
+            _ => None,
+        })
+        .await;
+    assert!(error.contains("policy.invalid"), "{error}");
+    let other = OtherDevice::sign_in(&hs, &alice).await.client;
+    other.sync_once(Default::default()).await.unwrap();
+    let theirs = other.get_room(room.0.as_str().try_into().unwrap());
+    let key = "6yhHGKhCiXTSEN2ksjV7kX/N6rBQZ3Xb+M7LlC6NS+s";
+    let chosen = serde_json::json!({ "via": "p.example", "public_keys": { "ed25519": key } });
+    theirs
+        .unwrap()
+        .send_state_event_raw("m.room.policy", "", chosen)
+        .await
+        .unwrap();
+    expect_details(
+        &alice_anemo,
+        "a policy server",
+        &room,
+        has(Some("p.example")),
+    )
+    .await;
+    alice_anemo.handle.send(RoomCommand::SetPolicyServer {
+        conversation: room.clone(),
+        server: None,
+    });
+    expect_details(&alice_anemo, "none any more", &room, has(None)).await;
+
     // Who may join and read.
     alice_anemo.handle.send(RoomCommand::SetJoinRule {
         conversation: room.clone(),

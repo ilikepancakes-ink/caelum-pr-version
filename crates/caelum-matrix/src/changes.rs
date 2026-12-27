@@ -291,6 +291,9 @@ fn room(state: &State) -> Option<(ChangeKind, String)> {
             prev_content: Some(_),
             ..
         }) => "changed which servers can take part".to_owned(),
+        State::_Custom { event_type } if event_type == "m.room.policy" => {
+            "changed which server checks what people send".to_owned()
+        }
         State::PolicyRuleUser(Change::Original { content, .. }) => banned(&content.0),
         State::PolicyRuleServer(Change::Original { content, .. }) => banned(&content.0),
         State::PolicyRuleRoom(Change::Original { content, .. }) => banned(&content.0),

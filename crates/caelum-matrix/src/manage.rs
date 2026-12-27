@@ -8,12 +8,12 @@
 
 use crate::error::SdkResult as _;
 use crate::permissions::current_levels;
+use crate::policy_server;
 use crate::topic;
 use anyhow::{Context as _, Result, anyhow, bail};
 use caelum_core::{
     AccountEvent, BackendEvent, ConversationDetails, ConversationId, ConversationTag,
-    HistoryVisibility, JoinRule, JoinSpace, MessageLifetime, OWNER_POWER, ReportTarget, RoomEvent,
-    RoomSettings,
+    HistoryVisibility, JoinRule, JoinSpace, OWNER_POWER, ReportTarget, RoomEvent, RoomSettings,
 };
 use matrix_sdk::Room;
 use matrix_sdk::RoomState;
@@ -217,6 +217,7 @@ impl Session {
             .and_then(|p| p.get(room.room_id()).copied());
         let default_version = self.default_room_version().await;
         let lifetime = self.retention.borrow().lifetime(room);
+        let policy_server = policy_server::of(room).await;
         self.ctx
             .events
             .send(RoomEvent::Details(Box::new(ConversationDetails {
@@ -232,8 +233,11 @@ impl Session {
                 can_destroy: false,
                 nickname: None,
                 voice: Default::default(),
-                room: (room.state() == RoomState::Joined)
-                    .then(|| settings(room, own, &levels, published, default_version, lifetime)),
+                room: (room.state() == RoomState::Joined).then(|| RoomSettings {
+                    message_lifetime: lifetime,
+                    policy_server,
+                    ..settings(room, own, &levels, published, default_version)
+                }),
             })));
     }
 
@@ -901,7 +905,6 @@ fn settings(
     levels: &RoomPowerLevels,
     published: Option<bool>,
     default_version: Option<String>,
-    message_lifetime: Option<MessageLifetime>,
 ) -> RoomSettings {
     let can = |kind: StateEventType| levels.user_can_send_state(own, kind);
     let join_rule = match room.join_rule() {
@@ -985,6 +988,8 @@ fn settings(
         change_power: change_power.into(),
         can_give_voice: false,
         redact_power: Some(levels.redact.into()),
-        message_lifetime,
+        message_lifetime: None,
+        policy_server: None,
+        can_set_policy_server: can(StateEventType::RoomPolicy),
     }
 }

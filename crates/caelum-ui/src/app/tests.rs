@@ -4651,6 +4651,48 @@ fn room_settings_are_left_page_by_page_on_a_phone(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_policy_server_is_chosen_and_given_up(cx: &mut TestAppContext) {
+    let (mut cx, app, chat, rx, _dir, id) = chat_fixture(cx);
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(800.)));
+    let has = |cx: &mut VisualTestContext, can: bool, server: Option<&str>| {
+        let mut details = changeable_room();
+        let room = details.room.as_mut().unwrap();
+        room.can_set_policy_server = can;
+        room.policy_server = server.map(str::to_owned);
+        let event = BackendEvent::Room(RoomEvent::Details(Box::new(details)));
+        chat.update(cx, |chat, cx| chat.apply_test_event(id.clone(), event, cx));
+        draw(cx);
+        ["policy-server-submit", "policy-server-stop"].map(|id| cx.debug_bounds(id).is_some())
+    };
+    has(&mut cx, false, None);
+    app.update_in(&mut cx, |app, window, cx| {
+        app.open_room_settings(window, cx);
+        app.show_room_page(Some(RoomPage::Advanced), cx);
+    });
+    assert_eq!(has(&mut cx, false, None), [false, false]);
+    assert_eq!(has(&mut cx, false, Some("p.example")), [false, false]);
+    assert_eq!(has(&mut cx, true, None), [true, false]);
+    app.update_in(&mut cx, |app, window, cx| {
+        let field = app.rooms.policy_server.clone();
+        field.update(cx, |s, cx| s.set_value(" p.example ", window, cx));
+    });
+    room_commands(&rx);
+    press(&mut cx, "policy-server-submit");
+    // The field is empty now.
+    press(&mut cx, "policy-server-submit");
+    assert!(matches!(
+        &room_commands(&rx)[..],
+        [RoomCommand::SetPolicyServer { server: Some(server), .. }] if server == "p.example"
+    ));
+    assert_eq!(has(&mut cx, true, Some("p.example")), [false, true]);
+    press(&mut cx, "policy-server-stop");
+    assert!(matches!(
+        &room_commands(&rx)[..],
+        [RoomCommand::SetPolicyServer { server: None, .. }]
+    ));
+}
+
+#[gpui::test]
 fn settings_open_from_the_gear_and_lead_on(cx: &mut TestAppContext) {
     let (mut cx, app, _chat, _rx, _dir, _id) = chat_fixture(cx);
     cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(800.)));

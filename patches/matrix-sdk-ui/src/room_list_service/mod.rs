@@ -110,7 +110,8 @@ const DEFAULT_REQUIRED_STATE: &[(StateEventType, &str)] = &[
 /// The default `required_state` constant value for sliding sync room
 /// subscriptions that must be added to `DEFAULT_REQUIRED_STATE`.
 const DEFAULT_ROOM_SUBSCRIPTION_EXTRA_REQUIRED_STATE: &[(StateEventType, &str)] =
-    &[(StateEventType::RoomPinnedEvents, "")];
+    // Caelum patch: the policy server too, which the room's settings show.
+    &[(StateEventType::RoomPinnedEvents, ""), (StateEventType::RoomPolicy, "")];
 
 /// The default Sliding Sync connection ID for the room list service.
 pub(crate) const DEFAULT_CONNECTION_ID: &str = "room-list";

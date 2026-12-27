@@ -2027,6 +2027,10 @@ pub struct RoomSettings {
     pub redact_power: Option<i64>,
     /// How long the room keeps messages, where it limits that.
     pub message_lifetime: Option<MessageLifetime>,
+    /// The server that checks what people send here before the others get it
+    /// (`m.room.policy`).
+    pub policy_server: Option<String>,
+    pub can_set_policy_server: bool,
 }
 
 /// Settings the UI shows without knowing what they mean, such as those a
