@@ -18,7 +18,7 @@ use crate::select_handles::{HandlePicture, Picture};
 /// A caret as the system draws it, in physical pixels.
 pub struct CaretPicture {
     pub picture: HandlePicture,
-    /// The empty room in the picture to the left of the line and above it.
+    /// The empty room in the picture on each side of the line and above it.
     pub inset: (u32, u32),
 }
 
@@ -188,6 +188,17 @@ fn paint_at(
     });
 }
 
+/// From the left of the caret's line to the middle of what is drawn there.
+pub(crate) fn middle(line: Bounds<Pixels>, scale: f32, cx: &App) -> Pixels {
+    let drawn = cx
+        .try_global::<SystemCaret>()
+        .and_then(|c| c.drawn.as_ref());
+    match drawn {
+        Some(drawn) => px((drawn.picture.width / 2. - drawn.inset.0) / scale),
+        None => line.size.width / 2.,
+    }
+}
+
 /// Has the system draw its caret, unless it has for this color and height.
 fn prepare(color: Hsla, height: u32, window: &mut Window, cx: &mut App) {
     let wanted = (u32::from(Rgba::from(color)) >> 8, height);
@@ -311,6 +322,8 @@ mod tests {
             let bounds = drawn.bounds(line, scale);
             assert_eq!(bounds.left(), line.left() - px(2. / scale));
             assert_eq!(bounds.top(), line.top() - px(2. / scale));
+            // The handle hangs from the middle of the line, not its left.
+            assert_eq!(line.left() + middle(line, scale, cx), bounds.center().x);
         });
     }
 }

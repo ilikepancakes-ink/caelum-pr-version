@@ -918,7 +918,8 @@ pub fn radio_row(
 }
 
 /// The handles to drag the ends of a selection made by touch with, and the
-/// system's caret and its handle where it has them. Put this after the field itself, beside which it takes no room.
+/// system's caret and its handle where it has them. Put this after the field
+/// itself, beside which it takes no room.
 pub fn touch_handles<M: InputModeKind>(
     state: &Entity<InputBaseState<M>>,
     palette: &Palette,
@@ -961,9 +962,13 @@ pub fn touch_handles<M: InputModeKind>(
                 magnify_long_press(&state, loupe, window);
             }
             let loupe = loupe.map(|loupe| loupe.downgrade());
+            // From the finger to the middle of the line of the end it drags.
+            let key = ("edge grab", state.entity_id());
+            let grab = window.use_keyed_state(key, cx, |_, _| gpui::Point::<Pixels>::default());
             for (edge, hitbox) in hitboxes {
                 let state = state.downgrade();
                 let loupe = loupe.clone();
+                let grab = grab.clone();
                 window.on_mouse_event(move |event: &TouchDragEvent, phase, window, cx| {
                     if phase.bubble()
                         && event.phase == TouchPhase::Started
@@ -975,13 +980,16 @@ pub fn touch_handles<M: InputModeKind>(
                         let caret = state
                             .update(cx, |s, cx| {
                                 s.begin_edge_drag(edge, event.position, cx);
-                                s.touch_selection().map(|s| s.edge(edge).left())
+                                s.touch_selection().map(|s| s.edge(edge))
                             })
                             .ok()
                             .flatten();
+                        if let Some(caret) = caret {
+                            grab.update(cx, |grab, _| *grab = caret.center() - event.position);
+                        }
                         if let (Some(loupe), Some(caret)) = (&loupe, caret) {
                             loupe
-                                .update(cx, |loupe, _| loupe.grab(event.position, caret))
+                                .update(cx, |loupe, _| loupe.grab(event.position, caret.left()))
                                 .ok();
                         }
                     }
@@ -1002,10 +1010,15 @@ pub fn touch_handles<M: InputModeKind>(
                         }
                         return;
                     }
+                    let grab = *grab.read(cx);
                     let dragging = state
                         .update(cx, |s, cx| {
                             match event.phase {
-                                TouchPhase::Moved => s.update_edge_drag(event.position, cx),
+                                TouchPhase::Moved => {
+                                    let to =
+                                        crate::insertion::beside_text(s, event.position + grab);
+                                    s.update_edge_drag(to - grab, cx)
+                                }
                                 _ => s.end_edge_drag(cx),
                             }
                             // The magnifier follows even if the end stays.
@@ -1636,6 +1649,70 @@ mod tests {
             let selection = input.touch_selection().unwrap();
             assert!(selection.is_menu_open() && selection.dragging().is_none());
         });
+    }
+
+    /// Off the text, the finger still says where along the row the end goes.
+    #[gpui::test]
+    fn handles_follow_a_finger_that_leaves_the_text(cx: &mut TestAppContext) {
+        cx.update(gpui_base::init);
+        for text in ["alpha beta gamma", "alpha beta gamma\nalpha beta gamma"] {
+            let mut field = None;
+            let window = cx.add_window(|window, cx| {
+                let input = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 6));
+                input.update(cx, |input, cx| input.set_value(text, window, cx));
+                field = Some(input.clone());
+                gpui_base::Root::new(cx.new(|_| Composer(input)), window, cx)
+            });
+            let input = field.unwrap();
+            let mut cx = VisualTestContext::from_window(window.into(), cx);
+            let draw = |cx: &mut VisualTestContext| {
+                for _ in 0..2 {
+                    cx.update(|window, cx| {
+                        window.refresh();
+                        let _ = window.draw(cx);
+                    });
+                }
+            };
+            draw(&mut cx);
+            let start = point(px(10.), px(14.));
+            for phase in [TouchPhase::Started, TouchPhase::Ended] {
+                cx.simulate_event(gpui::LongPressEvent {
+                    phase,
+                    start_position: start,
+                    position: start,
+                });
+                draw(&mut cx);
+            }
+            let bounds = |cx: &VisualTestContext, at: usize| {
+                input.read_with(cx, |input, _| input.range_to_bounds(&(at..at)).unwrap())
+            };
+            let end = bounds(&cx, 5);
+            let knob = point(end.left() + px(3.), end.bottom() + px(5.));
+            // Under the "b" and the "g" of a row, held as far beside the caret.
+            let along = |at: usize| bounds(&cx, at).left() + px(3.);
+            let (beta, gamma) = (along(6), along(11));
+            let last = text.len() - 16;
+            let mut drag = |phase, to| {
+                cx.simulate_event(TouchDragEvent {
+                    phase,
+                    start_position: knob,
+                    position: to,
+                });
+                draw(&mut cx);
+                input.read_with(&cx, |input, _| input.selected_range())
+            };
+            drag(TouchPhase::Started, knob);
+            for (x, y, to) in [
+                (gamma, knob.y, 11),
+                (gamma, px(400.), last + 11),
+                (beta, px(400.), last + 6),
+                (beta, px(-200.), 6),
+                (gamma, px(-200.), 11),
+            ] {
+                assert_eq!(drag(TouchPhase::Moved, point(x, y)), 0..to, "{x} {y}");
+            }
+            drag(TouchPhase::Ended, point(gamma, px(-200.)));
+        }
     }
 
     #[gpui::test]

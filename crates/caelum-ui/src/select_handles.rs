@@ -143,24 +143,30 @@ fn insertion(cx: &App) -> Option<&Picture> {
     Some(caret)
 }
 
-/// Where the handle of a caret on `line` goes, if the system has one.
+/// Where the handle of `caret` goes, if the system has one: with its tip at
+/// the caret's lower end, under the middle of what is drawn of it.
 pub(crate) fn insertion_bounds(
-    line: Bounds<Pixels>,
+    caret: Bounds<Pixels>,
     window: &Window,
     cx: &App,
 ) -> Option<Bounds<Pixels>> {
     let handle = insertion(cx)?;
-    Some(handle.below(line, handle.width / 2., window.scale_factor()))
+    let scale = window.scale_factor();
+    let mut tip = caret;
+    // The caret is drawn on whole pixels too.
+    tip.origin.x = px((f32::from(caret.left()) * scale).round() / scale);
+    tip.origin.x += crate::caret::middle(caret, scale, cx);
+    Some(handle.below(tip, handle.width / 2., scale))
 }
 
-/// Where a finger takes the caret's handle. Not on the line itself, where a
+/// Where a finger takes the caret's handle. Not on the caret itself, where a
 /// second tap selects the word.
 pub(crate) fn insertion_target(
-    line: Bounds<Pixels>,
+    caret: Bounds<Pixels>,
     window: &Window,
     cx: &App,
 ) -> Option<Bounds<Pixels>> {
-    let mut target = insertion_bounds(line, window, cx)?;
+    let mut target = insertion_bounds(caret, window, cx)?;
     let wider = (TouchHandle::HIT_SIZE - target.size.width).max(px(0.));
     target.origin.x -= wider / 2.;
     target.size.width += wider;
@@ -168,9 +174,9 @@ pub(crate) fn insertion_target(
     Some(target)
 }
 
-/// Paints the caret's handle below `line`.
-pub(crate) fn paint_insertion(line: Bounds<Pixels>, window: &mut Window, cx: &App) {
-    if let (Some(handle), Some(bounds)) = (insertion(cx), insertion_bounds(line, window, cx)) {
+/// Paints the handle of `caret`.
+pub(crate) fn paint_insertion(caret: Bounds<Pixels>, window: &mut Window, cx: &App) {
+    if let (Some(handle), Some(bounds)) = (insertion(cx), insertion_bounds(caret, window, cx)) {
         paint_picture(handle, bounds, window);
     }
 }

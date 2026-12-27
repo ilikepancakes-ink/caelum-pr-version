@@ -68,7 +68,14 @@ pub(crate) fn dragged<M: InputModeKind>(
 ) -> Option<(Bounds<Pixels>, Point<Pixels>)> {
     let id = field.entity_id();
     let drag = shown(id, cx)?.drag.as_ref().filter(|d| d.moved)?;
-    let line = line(id, field.read(cx), window, cx)?;
+    let state = field.read(cx);
+    let caret = caret(id, state, window, cx)?;
+    // The caret does not take up all of its line.
+    let height = state.line_height()?;
+    let line = Bounds::new(
+        point(caret.left(), caret.center().y - height / 2.),
+        size(caret.size.width, height),
+    );
     Some((line, drag.finger + drag.grab))
 }
 
@@ -80,8 +87,8 @@ pub(crate) fn menu<M: InputModeKind>(
     cx: &App,
 ) -> Option<Bounds<Pixels>> {
     shown(id, cx).filter(|s| s.menu)?;
-    let line = line(id, state, window, cx)?;
-    Some(line.union(&select_handles::insertion_bounds(line, window, cx)?))
+    let caret = caret(id, state, window, cx)?;
+    Some(caret.union(&select_handles::insertion_bounds(caret, window, cx)?))
 }
 
 pub(crate) fn close_menu<M: InputModeKind>(field: &Entity<InputBaseState<M>>, cx: &mut App) {
@@ -90,8 +97,8 @@ pub(crate) fn close_menu<M: InputModeKind>(field: &Entity<InputBaseState<M>>, cx
     }
 }
 
-/// The caret's line where `field` has the handle.
-fn line<M: InputModeKind>(
+/// The caret where `field` has the handle.
+fn caret<M: InputModeKind>(
     id: EntityId,
     state: &InputBaseState<M>,
     window: &Window,
@@ -103,20 +110,15 @@ fn line<M: InputModeKind>(
         return None;
     }
     let caret = geometry.cursor_bounds();
-    let height = geometry.line_height();
-    let line = Bounds::new(
-        point(caret.left(), caret.center().y - height / 2.),
-        size(gpui::px(0.), height),
-    );
     // Not for a caret that is scrolled out of sight.
     let field = geometry.input_bounds();
-    let middle = line.center();
+    let middle = caret.center();
     let slack = gpui::px(1.);
     (middle.y >= field.top()
         && middle.y <= field.bottom()
         && middle.x >= field.left() - slack
         && middle.x <= field.right() + slack)
-        .then_some(line)
+        .then_some(caret)
 }
 
 /// Where the caret is and the length of the text, unless some is selected or
@@ -156,6 +158,26 @@ fn show<M: InputModeKind>(field: &Entity<InputBaseState<M>>, cx: &mut App) {
     field.update(cx, |_, cx| cx.notify());
 }
 
+/// The place for a finger at `at` that drags an end of the selection or the
+/// caret: above the first row or below the last it is as good as on it. The
+/// field itself would take the start or the end of the text there, wherever
+/// the finger is along the row.
+pub(crate) fn beside_text<M: InputModeKind>(
+    state: &InputBaseState<M>,
+    mut at: Point<Pixels>,
+) -> Point<Pixels> {
+    // A row that is not laid out is further away than the finger, which then
+    // scrolls towards it.
+    let row = |offset: usize| Some(state.range_to_bounds(&(offset..offset))?.center().y);
+    if let Some(last) = row(state.text().len()) {
+        at.y = at.y.min(last);
+    }
+    if let Some(first) = row(0) {
+        at.y = at.y.max(first);
+    }
+    at
+}
+
 /// Where fingers matter to the handle: on it, and on the field.
 pub(crate) struct Targets {
     handle: Option<Hitbox>,
@@ -175,8 +197,8 @@ pub(crate) fn prepaint<M: InputModeKind>(
         };
     }
     let text = state.prepaint_caret_geometry().map(|g| g.input_bounds());
-    let handle = line(field.entity_id(), state, window, cx)
-        .and_then(|line| select_handles::insertion_target(line, window, cx));
+    let handle = caret(field.entity_id(), state, window, cx)
+        .and_then(|caret| select_handles::insertion_target(caret, window, cx));
     Targets {
         field: text.map(|bounds| window.insert_hitbox(bounds, HitboxBehavior::Normal)),
         handle: handle.map(|bounds| window.insert_hitbox(bounds, HitboxBehavior::BlockMouse)),
@@ -189,8 +211,8 @@ pub(crate) fn paint<M: InputModeKind>(
     window: &mut Window,
     cx: &App,
 ) {
-    if let Some(line) = line(field.entity_id(), field.read(cx), window, cx) {
-        select_handles::paint_insertion(line, window, cx);
+    if let Some(caret) = caret(field.entity_id(), field.read(cx), window, cx) {
+        select_handles::paint_insertion(caret, window, cx);
     }
     if let Some(hitbox) = targets.handle {
         let field = field.downgrade();
@@ -200,14 +222,14 @@ pub(crate) fn paint<M: InputModeKind>(
                 && !window.default_prevented()
                 && hitbox.is_hovered(window)
                 && let Some(field) = field.upgrade()
-                && let Some(line) = line(field.entity_id(), field.read(cx), window, cx)
+                && let Some(caret) = caret(field.entity_id(), field.read(cx), window, cx)
             {
                 window.prevent_default();
                 cx.stop_propagation();
                 if let Some(shown) = shown_mut(field.entity_id(), cx) {
                     shown.drag = Some(Drag {
                         from: event.position,
-                        grab: line.center() - event.position,
+                        grab: caret.center() - event.position,
                         finger: event.position,
                         moved: false,
                     });
@@ -255,7 +277,7 @@ pub(crate) fn follow<M: InputModeKind>(
         }
         let to = drag.finger + drag.grab;
         let now = field.update(cx, |state, cx| {
-            let (offset, _) = state.index_for_mouse_position(to);
+            let (offset, _) = state.index_for_mouse_position(beside_text(state, to));
             if state.selected_range() != (offset..offset) {
                 state.set_selected_range(offset..offset, cx);
             }
@@ -355,7 +377,7 @@ mod tests {
         cx.update(|window, _| window.activate_window());
         draw(&mut cx);
         let place = |cx: &mut VisualTestContext| {
-            cx.update(|window, cx| line(input.entity_id(), input.read(cx), window, cx))
+            cx.update(|window, cx| super::caret(input.entity_id(), input.read(cx), window, cx))
         };
         let caret =
             |cx: &mut VisualTestContext| input.read_with(cx, |input, _| input.selected_range());
