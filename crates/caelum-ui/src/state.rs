@@ -61,6 +61,17 @@ pub enum RecoveryTask {
     ResetApproval(String),
 }
 
+/// Whether encrypted messages that come while the user is signed out
+/// everywhere can be read later (Matrix).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct WhileAway {
+    pub on: bool,
+    /// It is being turned on or off.
+    pub busy: bool,
+    /// Why that did not work.
+    pub failed: Option<String>,
+}
+
 /// What becomes of the file with message keys being written or read
 /// (Matrix).
 #[derive(Clone, Debug, PartialEq)]
@@ -205,6 +216,8 @@ pub struct Account {
     /// The time zone the user's profile shows, if any, where the server has a
     /// place for one (Matrix).
     pub time_zone: Option<Option<String>>,
+    /// Where the server can see to it (Matrix).
+    pub while_away: Option<WhileAway>,
     /// The emoji the user picked lately on any of their devices, the last one
     /// first (Matrix).
     pub recent_emoji: Vec<String>,
@@ -1088,6 +1101,7 @@ impl ChatState {
             key_file: None,
             presence: None,
             time_zone: None,
+            while_away: None,
             recent_emoji: Vec::new(),
             private_receipts: false,
             loads_history: false,
@@ -2608,6 +2622,18 @@ impl ChatState {
         }
     }
 
+    /// Asks to keep messages readable that come while the user is signed out,
+    /// or no longer to.
+    pub fn set_while_away(&mut self, account: &AccountId, command: EncryptionCommand) {
+        if let Some(account) = self.account_mut(account)
+            && let Some(state) = &mut account.while_away
+        {
+            state.busy = true;
+            state.failed = None;
+            account.send(command);
+        }
+    }
+
     /// Why an address cannot be linked, before asking the server.
     pub fn linking_failed(&mut self, account: &AccountId, reason: &str) {
         if let Some(account) = self.account_mut(account) {
@@ -3543,6 +3569,7 @@ impl ChatState {
             key_file: None,
             presence: None,
             time_zone: None,
+            while_away: None,
             recent_emoji: Vec::new(),
             private_receipts: false,
             loads_history: false,

@@ -190,8 +190,8 @@ start_matrix() {
   synapse synapse 8008 <<YAML
 enable_registration: true
 enable_registration_without_verification: true
-# Following threads.
-experimental_features: {msc4306_enabled: true}
+# Following threads, and a device that takes keys while no other is there.
+experimental_features: {msc4306_enabled: true, msc3814_enabled: true}
 # What people say they are up to comes with the sync.
 include_profile_updates_in_sync: true
 # The test that links an email address takes its mail.

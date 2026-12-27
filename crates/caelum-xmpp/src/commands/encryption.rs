@@ -29,6 +29,8 @@ impl Session {
             command @ (EncryptionCommand::Recover(_)
             | EncryptionCommand::EnableRecovery { .. }
             | EncryptionCommand::ResetRecovery { .. }
+            | EncryptionCommand::TakeKeysWhileAway { .. }
+            | EncryptionCommand::StopKeysWhileAway
             | EncryptionCommand::ExportKeys { .. }
             | EncryptionCommand::ImportKeys { .. }
             | EncryptionCommand::StartVerification

@@ -437,6 +437,9 @@ pub enum EncryptionEvent {
         conversation: ConversationId,
         changes: Vec<IdentityChange>,
     },
+    /// Whether messages that come while the user is signed out everywhere can
+    /// be read later, where the server can see to that (Matrix).
+    KeysWhileAway(KeysWhileAway),
     /// Who the verification whose stages follow is with.
     VerificationWith(VerificationPeer),
     /// A device verification started, moved on, or ended (Matrix).

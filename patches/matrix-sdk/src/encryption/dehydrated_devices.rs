@@ -461,8 +461,9 @@ impl DehydratedDevices {
     ///
     /// Subsequent rehydration attempts can then resolve the key from the cache
     /// without an account-data round-trip.
+    // Caelum patch: public, for a client that opens the key itself.
     #[instrument(skip_all)]
-    pub(crate) async fn cache_key(
+    pub async fn cache_key(
         &self,
         dehydration_key: &DehydratedDeviceKey,
     ) -> Result<(), DehydratedDeviceError> {
@@ -472,6 +473,33 @@ impl DehydratedDevices {
         machine.dehydrated_devices().save_dehydrated_device_pickle_key(dehydration_key).await?;
         self.emit(DehydratedDeviceEvent::KeyCached);
         Ok(())
+    }
+
+    /// Replace the dehydrated device on the server with a fresh one, with the
+    /// dehydration key cached in the local crypto store.
+    ///
+    /// Unlike the rotation that [`Self::start`] schedules, this works in a
+    /// client that was restarted, where Secret Storage is locked.
+    ///
+    /// Does nothing and returns `Ok(false)` if no key is cached, if the server
+    /// has no dehydrated device, as another client may have deleted it for
+    /// good, or if the key does not open the one it has, as another client may
+    /// have changed the key.
+    // Caelum patch: this method.
+    #[instrument(skip_all)]
+    pub async fn renew(&self, display_name: Option<&str>) -> Result<bool, DehydratedDeviceError> {
+        let Some(key) = self.cached_key().await? else { return Ok(false) };
+        let Some(current) = self.download_device().await? else { return Ok(false) };
+        match self.rehydrate_device(&current, &key).await {
+            Ok(_) => {}
+            Err(DehydratedDeviceError::Crypto(error)) => {
+                warn!(%error, "The cached dehydration key does not open the dehydrated device");
+                return Ok(false);
+            }
+            Err(error) => return Err(error),
+        }
+        self.create(display_name, &key).await?;
+        Ok(true)
     }
 
     /// Return the dehydration key currently cached in the local crypto store.

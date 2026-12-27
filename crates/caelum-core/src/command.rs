@@ -682,6 +682,13 @@ pub enum EncryptionCommand {
         password: Option<String>,
         passphrase: Option<String>,
     },
+    /// Have the server hold a locked device that takes the keys of messages
+    /// while the user is signed out everywhere, so that a device can read them
+    /// later (Matrix). Takes the recovery key or passphrase; answered by
+    /// `KeysWhileAway`.
+    TakeKeysWhileAway { recovery_key: String },
+    /// Remove that device, for good; answered by `KeysWhileAway`.
+    StopKeysWhileAway,
     /// Save the keys of every encrypted message this device can read to a
     /// file that a passphrase protects; answered by `KeysExported` (where
     /// [`Capabilities::key_files`](crate::Capabilities::key_files)).

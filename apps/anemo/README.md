@@ -150,9 +150,11 @@ spec features and MSCs one by one.
   device can read your earlier encrypted messages, with a recovery key and, if
   you like, a passphrase of your own. A lost recovery key can be replaced from
   the key button, or, with no device left to unlock it, the encryption reset
-  with your password or on your server's account page. **Settings**
-  also saves the keys of your messages to a file under a passphrase, and reads
-  such a file from another client.
+  with your password or on your server's account page. With recovery set up,
+  you can also read encrypted messages sent while you were signed out
+  everywhere, where your server supports that (MSC3814); **Settings →
+  Sessions** turns it off. **Settings** also saves the keys of your messages
+  to a file under a passphrase, and reads such a file from another client.
 - Verify the people you chat with by comparing emojis, from the shield in a
   direct chat's header. Anemo warns when someone in a chat resets their
   identity, and offers to verify again someone you had verified.

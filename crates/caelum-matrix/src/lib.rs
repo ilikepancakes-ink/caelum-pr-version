@@ -57,6 +57,7 @@ mod topic;
 mod uploads;
 #[cfg(target_family = "wasm")]
 mod web;
+mod while_away;
 
 pub use live_location::live_share_until;
 
@@ -836,6 +837,8 @@ struct Session {
     pasts: HashMap<ConversationId, past::OpenPast>,
     thread_list: Option<threads::List>,
     grant: Option<qr_login::Grant>,
+    /// Sees to messages that come while the user is signed out everywhere.
+    while_away: while_away::Keeper,
     encryption: EncryptionStatus,
     verification: Option<Flow>,
     /// A reset of the user's encryption identity waiting for the password
@@ -1085,6 +1088,7 @@ impl Session {
         let live_locations = live_location::LiveLocations::resume(client.clone(), &ctx);
         let (ringing, rang) = caelum_core::RingingCalls::load(&ctx.storage, &ctx.account);
         let calls = calls::Calls::start(client.clone(), ctx.events.clone(), ringing, rang)?;
+        let while_away = while_away::Keeper::start(client.clone(), ctx.events.clone());
         let client_for_retention = client.clone();
         let retention_check = Arc::new(tokio::sync::Notify::new());
         let previews_tx = kept_tx.clone();
@@ -1111,6 +1115,7 @@ impl Session {
             pasts: HashMap::new(),
             thread_list: None,
             grant: None,
+            while_away,
             encryption: EncryptionStatus::default(),
             verification: None,
             reset: None,
@@ -2021,6 +2026,7 @@ impl Session {
         self.calls.finish().await;
         self.uploads.stop();
         self.grant = None;
+        self.while_away.stop();
         self.cancel_verification("Verification cancelled.").await;
         for handler in &self.incoming_handlers {
             self.client.remove_event_handler(handler.clone());
@@ -2042,6 +2048,7 @@ impl Session {
         self.calls.finish().await;
         self.uploads.stop();
         self.grant = None;
+        self.while_away.stop();
         self.stop_searching();
         if let Some(filling) = self.index_filling.take() {
             filling.abort();

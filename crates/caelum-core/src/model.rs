@@ -1863,6 +1863,16 @@ pub enum RecoveryStatus {
     Incomplete,
 }
 
+/// Whether the server holds a locked device for the user that takes the keys
+/// of messages while they are signed out everywhere (Matrix).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum KeysWhileAway {
+    Off,
+    On,
+    /// It stays as it was, for this reason.
+    Failed(String),
+}
+
 /// End-to-end encryption state of one account on this device.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct EncryptionStatus {

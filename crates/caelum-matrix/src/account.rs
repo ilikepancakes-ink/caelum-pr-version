@@ -502,9 +502,18 @@ async fn devices(client: &Client) -> Result<Vec<Device>> {
     let own_device = client.device_id().map(ToOwned::to_owned);
     let own_user = client.user_id().map(ToOwned::to_owned);
     let mut known = HashMap::new();
+    let while_away = crate::while_away::device(client).await;
+    let mut held = Vec::from_iter(while_away);
     if let Some(user) = &own_user
         && let Ok(devices) = client.encryption().get_user_devices(user).await
     {
+        // One the server holds for messages while the user is signed out is
+        // no session. Any session could say it is one, to hide here, but not
+        // with the signature of the user's identity.
+        let dehydrated = devices
+            .devices()
+            .filter(|d| d.is_dehydrated() && d.is_cross_signed_by_owner());
+        held.extend(dehydrated.map(|d| d.device_id().to_owned()));
         for device in devices.devices() {
             // Signed by the account's identity, as other clients show it:
             // the SDK trusts this device locally whether or not it is.
@@ -517,6 +526,7 @@ async fn devices(client: &Client) -> Result<Vec<Device>> {
     let mut devices: Vec<Device> = response
         .devices
         .into_iter()
+        .filter(|d| !held.contains(&d.device_id))
         .map(|d| Device {
             current: Some(&d.device_id) == own_device.as_ref(),
             verified: known.get(&d.device_id).copied(),

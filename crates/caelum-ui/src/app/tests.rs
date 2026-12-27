@@ -3762,6 +3762,98 @@ fn message_keys_are_saved_under_a_passphrase_typed_twice(cx: &mut TestAppContext
     );
 }
 
+/// Keeping messages readable that come while the user is signed out takes the
+/// recovery key, and says so until it is on.
+#[gpui::test]
+fn messages_from_while_signed_out_are_kept_with_the_recovery_key(cx: &mut TestAppContext) {
+    use crate::state::WhileAway;
+    use caelum_core::{EncryptionCommand, EncryptionEvent, KeysWhileAway};
+
+    cx.update(gpui_base::init);
+    let dir = tempfile::tempdir().unwrap();
+    let storage = Storage::new(dir.path(), false).unwrap();
+    let chat = cx.new(|cx| ChatState::new(storage, cx));
+    let (account, rx) = chat.update(cx, |chat, cx| {
+        chat.add_offline_account(Protocol::Matrix, "@me:example.org", vec![], cx)
+    });
+    let mut panel = None;
+    let window = cx.add_window(|window, cx| {
+        let hooks = PlatformHooks::default();
+        let settings =
+            cx.new(|cx| crate::settings::SettingsPanel::new(chat.clone(), hooks, window, cx));
+        panel = Some(settings.clone());
+        gpui_base::Root::new(settings, window, cx)
+    });
+    let panel = panel.unwrap();
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    panel.update_in(&mut cx, |panel, window, cx| {
+        panel.open(&account, window, cx);
+        panel.demo_page("Sessions", cx);
+    });
+    let now = |cx: &mut VisualTestContext| {
+        draw(cx);
+        chat.read_with(cx, |chat, _| {
+            chat.account(&account).unwrap().while_away.clone()
+        })
+    };
+    let hear = |cx: &mut VisualTestContext, state| {
+        chat.update(cx, |chat, cx| {
+            let event = EncryptionEvent::KeysWhileAway(state);
+            chat.apply_test_event(account.clone(), BackendEvent::Encryption(event), cx);
+        });
+    };
+    let try_key = |cx: &mut VisualTestContext, key: &str| {
+        panel.update_in(cx, |panel, window, cx| {
+            panel.try_keeping_messages(key, window, cx)
+        });
+        std::iter::from_fn(|| rx.try_recv().ok()).find_map(|c| match c {
+            BackendCommand::Encryption(EncryptionCommand::TakeKeysWhileAway { recovery_key }) => {
+                Some(recovery_key)
+            }
+            _ => None,
+        })
+    };
+    // Not where the server has nothing for it.
+    assert_eq!(now(&mut cx), None);
+    assert_eq!(try_key(&mut cx, "EsTx"), None);
+
+    let off = WhileAway::default();
+    hear(&mut cx, KeysWhileAway::Off);
+    assert_eq!(now(&mut cx), Some(off.clone()));
+    assert_eq!(try_key(&mut cx, "  "), None);
+    assert_eq!(now(&mut cx), Some(off.clone()));
+    assert_eq!(try_key(&mut cx, " EsTx ").as_deref(), Some("EsTx"));
+    let busy = WhileAway {
+        busy: true,
+        ..off.clone()
+    };
+    assert_eq!(now(&mut cx), Some(busy.clone()));
+
+    // Refused, and then not.
+    hear(&mut cx, KeysWhileAway::Failed("Not correct.".into()));
+    let failed = WhileAway {
+        failed: Some("Not correct.".into()),
+        ..off
+    };
+    assert_eq!(now(&mut cx), Some(failed));
+    assert!(try_key(&mut cx, "EsTy").is_some());
+    assert_eq!(now(&mut cx), Some(busy));
+    hear(&mut cx, KeysWhileAway::On);
+    let on = WhileAway {
+        on: true,
+        ..WhileAway::default()
+    };
+    assert_eq!(now(&mut cx), Some(on.clone()));
+
+    // What goes wrong later leaves it on.
+    hear(&mut cx, KeysWhileAway::Failed("No network.".into()));
+    let failed = WhileAway {
+        failed: Some("No network.".into()),
+        ..on
+    };
+    assert_eq!(now(&mut cx), Some(failed));
+}
+
 /// How often each pane was drawn: the window, the list beside it, the
 /// messages and the members.
 fn drawn(app: &Entity<CaelumApp>, cx: &mut VisualTestContext) -> [usize; 4] {

@@ -900,6 +900,9 @@ pub fn populate(chat: &Entity<ChatState>, cx: &mut App) -> ConversationId {
             status: Some("🌴 On holiday".into()),
         })),
         BackendEvent::Account(AccountEvent::TimeZone(Some("Europe/Lisbon".into()))),
+        BackendEvent::Encryption(EncryptionEvent::KeysWhileAway(
+            caelum_core::KeysWhileAway::On,
+        )),
         BackendEvent::Room(RoomEvent::ConversationsReset(vec![
             design,
             ana,

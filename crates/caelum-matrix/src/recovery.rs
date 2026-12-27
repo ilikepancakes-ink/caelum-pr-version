@@ -13,7 +13,9 @@ use caelum_core::{EncryptionEvent, EventSink, ResetAuth};
 use matrix_sdk::Client;
 use matrix_sdk::encryption::CrossSigningResetAuthType;
 use matrix_sdk::encryption::recovery::RecoveryError;
+use tokio::sync::mpsc::UnboundedSender;
 
+use crate::while_away::Ask;
 use crate::{Session, recovery_error};
 
 /// A reset of the user's encryption identity that waits for authorization.
@@ -31,6 +33,7 @@ impl Session {
         passphrase: Option<String>,
     ) {
         let events = self.ctx.events.clone();
+        let while_away = self.while_away.asks();
         let client = self.client.clone();
         let keeps_identity = self.reset.is_none()
             && client
@@ -46,10 +49,13 @@ impl Session {
                     reset = reset.with_passphrase(passphrase);
                 }
                 match reset.await {
-                    Ok(key) => events.send(EncryptionEvent::RecoveryKey(key)),
+                    Ok(key) => {
+                        events.send(EncryptionEvent::RecoveryKey(key.clone()));
+                        let _ = while_away.send(Ask::Unlocked(key));
+                    }
                     Err(e) => {
                         log::warn!("resetting the recovery key failed: {e:#}");
-                        events.send(EncryptionEvent::RecoveryFailed(recovery_error(&e)))
+                        events.send(EncryptionEvent::RecoveryFailed(recovery_error(&e)));
                     }
                 };
             });
@@ -64,7 +70,7 @@ impl Session {
                 },
                 // The server asked for no authorization.
                 Ok(None) => {
-                    caelum_core::rt::spawn(set_up(client, events, passphrase));
+                    caelum_core::rt::spawn(set_up(client, events, while_away, passphrase));
                     return;
                 }
                 Err(e) => {
@@ -86,7 +92,12 @@ impl Session {
                 let auth = uiaa.as_password_auth_data(user.to_owned().into(), password);
                 match reset.handle.reset(auth).await {
                     Ok(()) => {
-                        caelum_core::rt::spawn(set_up(client, events, reset.passphrase));
+                        caelum_core::rt::spawn(set_up(
+                            client,
+                            events,
+                            while_away,
+                            reset.passphrase,
+                        ));
                     }
                     // The server refused the password: the reset can go on
                     // with another.
@@ -109,7 +120,7 @@ impl Session {
                 // Waits for the approval, for up to two minutes.
                 caelum_core::rt::spawn(async move {
                     match reset.handle.reset(oauth.as_auth_data()).await {
-                        Ok(()) => set_up(client, events, reset.passphrase).await,
+                        Ok(()) => set_up(client, events, while_away, reset.passphrase).await,
                         Err(e) => {
                             log::warn!("approving the encryption reset failed: {e:#}");
                             events.send(EncryptionEvent::RecoveryFailed(
@@ -123,19 +134,41 @@ impl Session {
     }
 }
 
+/// Unlocks recovery with the recovery key, or a passphrase. Returns the key,
+/// as getting it from a passphrase takes a while and, in the browser, stops
+/// the page.
+pub(crate) async fn unlock(client: &Client, typed: &str) -> Result<String, RecoveryError> {
+    let encryption = client.encryption();
+    let storage = encryption.secret_storage();
+    let key = storage
+        .open_secret_store(typed.trim())
+        .await?
+        .secret_storage_key();
+    encryption.recovery().recover(&key).await?;
+    Ok(key)
+}
+
 /// Sets up secret storage and the key backup, and sends the key for the user
 /// to save. `passphrase` unlocks them too.
-pub(crate) async fn set_up(client: Client, events: EventSink, passphrase: Option<String>) {
+pub(crate) async fn set_up(
+    client: Client,
+    events: EventSink,
+    while_away: UnboundedSender<Ask>,
+    passphrase: Option<String>,
+) {
     let recovery = client.encryption().recovery();
     let mut enable = recovery.enable();
     if let Some(passphrase) = &passphrase {
         enable = enable.with_passphrase(passphrase);
     }
     match enable.await {
-        Ok(key) => events.send(EncryptionEvent::RecoveryKey(key)),
+        Ok(key) => {
+            events.send(EncryptionEvent::RecoveryKey(key.clone()));
+            let _ = while_away.send(Ask::Unlocked(key));
+        }
         Err(e) => {
             log::warn!("setting up recovery failed: {e:#}");
-            events.send(EncryptionEvent::RecoveryFailed(recovery_error(&e)))
+            events.send(EncryptionEvent::RecoveryFailed(recovery_error(&e)));
         }
     };
 }

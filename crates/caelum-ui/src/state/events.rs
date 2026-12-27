@@ -5,13 +5,14 @@
 
 use caelum_core::{
     AccountEvent, AccountId, AddressStep, BackendEvent, ConversationId, EncryptionEvent,
-    LinkPreviewResult, MediaEvent, ResetAuth, RoomEvent, TimelineEvent, VerificationStage,
+    KeysWhileAway, LinkPreviewResult, MediaEvent, ResetAuth, RoomEvent, TimelineEvent,
+    VerificationStage,
 };
 use gpui::Context;
 
 use super::{
     Account, Avatar, ChatEvent, ChatState, Connection, KeyFile, LinkPreview, Linking, Preview,
-    RecoveryTask, ShownLink, ThreadList,
+    RecoveryTask, ShownLink, ThreadList, WhileAway,
 };
 
 impl ChatState {
@@ -650,6 +651,21 @@ impl ChatState {
                 account
                     .security
                     .insert(security.conversation.clone(), security);
+            }
+            EncryptionEvent::KeysWhileAway(state) => {
+                let before = account.while_away.take().unwrap_or_default();
+                account.while_away = Some(WhileAway {
+                    on: match &state {
+                        KeysWhileAway::On => true,
+                        KeysWhileAway::Off => false,
+                        KeysWhileAway::Failed(_) => before.on,
+                    },
+                    busy: false,
+                    failed: match state {
+                        KeysWhileAway::Failed(reason) => Some(reason),
+                        _ => None,
+                    },
+                });
             }
             EncryptionEvent::VerificationWith(peer) => account.verification_with = peer,
             EncryptionEvent::Verification(stage) => {

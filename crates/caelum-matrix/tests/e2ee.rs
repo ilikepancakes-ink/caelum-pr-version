@@ -23,11 +23,12 @@ use std::time::Duration;
 use caelum_core::{
     AccountCommand, AccountEvent, AccountId, Alert, AttachmentKind, BackendCommand, BackendEvent,
     ConversationCommand, ConversationId, DeviceTrust, Doubt, EncryptionCommand, EncryptionEvent,
-    IdentityChange, IdentityTrust, ImagePack, InviteRules, LoginRequest, MediaCommand, MediaEvent,
-    MediaPreviews, Message, MessageCommand, MessageKind, MessageState, Notification, NotifyAbout,
-    NotifyDefaults, NotifyLevel, PackChange, PasswordReset, Protocol, PushEndpoint, Reaction,
-    RecoveryStatus, ResetAuth, RoomCommand, RoomEvent, SessionEnd, ShowPictures, Standing,
-    StartMode, ThreadCommand, TimelineEvent, VerificationPeer, VerificationStage,
+    IdentityChange, IdentityTrust, ImagePack, InviteRules, KeysWhileAway, LoginRequest,
+    MediaCommand, MediaEvent, MediaPreviews, Message, MessageCommand, MessageKind, MessageState,
+    Notification, NotifyAbout, NotifyDefaults, NotifyLevel, PackChange, PasswordReset, Protocol,
+    PushEndpoint, Reaction, RecoveryStatus, ResetAuth, RoomCommand, RoomEvent, SessionEnd,
+    ShowPictures, Standing, StartMode, ThreadCommand, TimelineEvent, VerificationPeer,
+    VerificationStage,
 };
 use common::{STEP, in_front_of, login, read_qr};
 use futures_util::StreamExt as _;
@@ -41,6 +42,7 @@ use matrix_sdk::encryption::verification::{
 };
 use matrix_sdk::room::MessagesOptions;
 use matrix_sdk::ruma::api::client::account::register;
+use matrix_sdk::ruma::api::client::dehydrated_device::get_dehydrated_device;
 use matrix_sdk::ruma::api::client::receipt::create_receipt::v3::ReceiptType;
 use matrix_sdk::ruma::api::client::room::create_room;
 use matrix_sdk::ruma::api::client::uiaa::{AuthData, Dummy};
@@ -53,6 +55,7 @@ use matrix_sdk::ruma::events::room::message::{MessageType, Relation, RoomMessage
 use matrix_sdk::ruma::events::{
     AnySyncMessageLikeEvent, AnySyncTimelineEvent, SyncMessageLikeEvent,
 };
+use matrix_sdk_crypto::store::types::DehydratedDeviceKey;
 use tokio::sync::mpsc;
 
 const PASSWORD: &str = "anemo-test-password";
@@ -6140,6 +6143,208 @@ async fn expect_keys_on_a_new_device(hs: &str, user: &str, old_key: &str, new_ke
     next.expect_trust(DeviceTrust::Verified, RecoveryStatus::Enabled)
         .await;
     next.stop().await;
+}
+
+/// Waits until messages that come while the user is signed out everywhere can
+/// be read later, or no longer.
+async fn expect_while_away(anemo: &Anemo, wanted: KeysWhileAway) {
+    anemo
+        .expect(&format!("while away: {wanted:?}"), |e| match e {
+            BackendEvent::Encryption(EncryptionEvent::KeysWhileAway(state)) => {
+                if let (KeysWhileAway::Failed(reason), KeysWhileAway::On | KeysWhileAway::Off) =
+                    (state, &wanted)
+                {
+                    panic!("while away: {reason}");
+                }
+                (*state == wanted).then_some(())
+            }
+            _ => None,
+        })
+        .await;
+}
+
+async fn sign_out(anemo: Anemo) {
+    anemo.handle.send(BackendCommand::Logout);
+    anemo
+        .expect("signed out", |e| {
+            matches!(e, BackendEvent::LoggedOut).then_some(())
+        })
+        .await;
+}
+
+/// A dehydrated device takes the keys of what comes while the user is signed
+/// out everywhere, and the recovery key opens it.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs CAELUM_TEST_HOMESERVER"]
+async fn messages_from_while_signed_out_are_read_later() {
+    let hs = homeserver();
+    let (alice, bob) = (unique("alice"), unique("bob"));
+    register(&hs, &alice).await;
+    register(&hs, &bob).await;
+    let bob = OtherDevice::sign_in(&hs, &bob).await;
+    let name = bob.client.user_id().unwrap().server_name().to_owned();
+    let alice_id = matrix_sdk::ruma::UserId::parse(format!("@{alice}:{name}")).unwrap();
+
+    let first = Anemo::sign_in(&hs, &alice);
+    expect_while_away(&first, KeysWhileAway::Off).await;
+    first
+        .handle
+        .send(EncryptionCommand::EnableRecovery { passphrase: None });
+    let key = expect_recovery_key(&first).await;
+    expect_while_away(&first, KeysWhileAway::On).await;
+
+    let mut create = create_room::v3::Request::new();
+    create.invite = vec![alice_id.clone()];
+    let there = bob.client.create_room(create).await.unwrap();
+    there.enable_encryption().await.unwrap();
+    let room = ConversationId(there.room_id().to_string());
+    expect_listed(&first, "invited", &room, Some(&|c| c.invite.is_some())).await;
+    first.handle.send(ConversationCommand::AnswerInvite {
+        conversation: room.clone(),
+        accept: true,
+    });
+    expect_listed(&first, "joined", &room, Some(&|c| c.invite.is_none())).await;
+
+    // It is no session of the user.
+    let sessions = async |anemo: &Anemo| {
+        anemo.handle.send(AccountCommand::ListDevices);
+        anemo
+            .expect("the sessions", |e| match e {
+                BackendEvent::Account(AccountEvent::Devices(devices)) => devices.clone().ok(),
+                _ => None,
+            })
+            .await
+    };
+    let listed = sessions(&first).await;
+    assert!(listed.len() == 1 && listed[0].current, "{listed:?}");
+    sign_out(first).await;
+
+    // Signed out everywhere: the server lists what is left.
+    let left = async || {
+        let devices = bob.client.encryption();
+        let devices = devices.request_user_identity(&alice_id).await.map(|_| ());
+        devices.unwrap();
+        let devices = bob.client.encryption().get_user_devices(&alice_id).await;
+        let devices = devices.unwrap();
+        devices
+            .devices()
+            .map(|d| (d.is_dehydrated(), d.is_cross_signed_by_owner()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(left().await, [(true, true)]);
+    there
+        .send(RoomMessageEventContent::text_plain("are you there?"))
+        .await
+        .unwrap();
+
+    let second = Anemo::sign_in(&hs, &alice);
+    expect_while_away(&second, KeysWhileAway::On).await;
+    expect_listed(&second, "the room there", &room, Some(&|_| true)).await;
+    second
+        .handle
+        .send(ConversationCommand::OpenConversation(room.clone()));
+    expect_timeline(&second, "a message without its key", &room, |messages| {
+        messages
+            .iter()
+            .any(|m| m.kind == MessageKind::Undecryptable)
+            .then_some(())
+    })
+    .await;
+    second.handle.send(EncryptionCommand::Recover(key.clone()));
+    // The open room shows it by itself, and another device is left there.
+    let (mut read, mut left_another) = (false, false);
+    second
+        .expect("the message readable", |e| {
+            match e {
+                BackendEvent::Timeline(
+                    TimelineEvent::TimelineReset { messages, .. }
+                    | TimelineEvent::MessagesUpserted { messages, .. },
+                ) => read |= messages.iter().any(|m| m.body == "are you there?"),
+                BackendEvent::Encryption(EncryptionEvent::KeysWhileAway(KeysWhileAway::On)) => {
+                    left_another = true;
+                }
+                _ => {}
+            }
+            (read && left_another).then_some(())
+        })
+        .await;
+    let listed = sessions(&second).await;
+    assert!(listed.len() == 1 && listed[0].current, "{listed:?}");
+
+    // Turned off, it stays so for those who sign in later.
+    second.handle.send(EncryptionCommand::StopKeysWhileAway);
+    expect_while_away(&second, KeysWhileAway::Off).await;
+    sign_out(second).await;
+    assert_eq!(left().await, []);
+    let third = Anemo::sign_in(&hs, &alice);
+    expect_while_away(&third, KeysWhileAway::Off).await;
+    let turn_on = |key: &str| EncryptionCommand::TakeKeysWhileAway {
+        recovery_key: key.into(),
+    };
+    third.handle.send(turn_on(&key));
+    let failed = |reason: &str| KeysWhileAway::Failed(reason.into());
+    let unverified = "Couldn’t change this: verify this session first";
+    expect_while_away(&third, failed(unverified)).await;
+    third.handle.send(EncryptionCommand::Recover(key.clone()));
+    third
+        .expect_trust(DeviceTrust::Verified, RecoveryStatus::Enabled)
+        .await;
+    expect_while_away(&third, KeysWhileAway::Off).await;
+
+    // Until the user turns it on again.
+    third.handle.send(turn_on("not the key"));
+    let wrong = "That recovery key or passphrase is not correct.";
+    expect_while_away(&third, failed(wrong)).await;
+    third.handle.send(turn_on(&key));
+    expect_while_away(&third, KeysWhileAway::On).await;
+
+    // Signing out everywhere ends it too, which the settings warn of.
+    third.handle.send(AccountCommand::SignOutEverywhere);
+    third
+        .expect("signed out", |e| {
+            matches!(e, BackendEvent::LoggedOut).then_some(())
+        })
+        .await;
+    assert_eq!(left().await, []);
+}
+
+/// A client that was started again replaces the dehydrated device with the
+/// key it kept (a Caelum patch of the SDK).
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs CAELUM_TEST_HOMESERVER"]
+async fn a_dehydrated_device_is_replaced_without_the_recovery_key() {
+    let hs = homeserver();
+    let user = unique("dehydrated");
+    register(&hs, &user).await;
+    let device = OtherDevice::sign_in(&hs, &user).await;
+    let devices = device.client.encryption().dehydrated_devices();
+    let held = async || {
+        let request = get_dehydrated_device::msc3814::Request::new();
+        let answer = device.client.send(request).await;
+        answer.ok().map(|answer| answer.device_id)
+    };
+    assert!(!devices.renew(None).await.unwrap(), "no key to do it with");
+    assert_eq!(held().await, None);
+
+    let key = DehydratedDeviceKey::new();
+    let first = devices.create(None, &key).await.unwrap();
+    assert!(!devices.renew(None).await.unwrap(), "the key is not kept");
+    devices.cache_key(&key).await.unwrap();
+    assert!(devices.renew(None).await.unwrap());
+    let second = held().await.expect("another device");
+    assert_ne!(first, second);
+
+    // Another client replaced it, and has another key.
+    let other = DehydratedDeviceKey::new();
+    let third = devices.create(None, &other).await.unwrap();
+    assert!(!devices.renew(None).await.unwrap(), "not ours to replace");
+    assert_eq!(held().await, Some(third));
+
+    // Another client removed it.
+    devices.delete().await.unwrap();
+    devices.cache_key(&key).await.unwrap();
+    assert!(!devices.renew(None).await.unwrap(), "it stays removed");
+    assert_eq!(held().await, None);
 }
 
 /// The keys of messages go to a file, and from there to a device that has

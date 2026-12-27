@@ -22,6 +22,10 @@ The changes to the code, marked "Caelum patch" in the source:
   `SessionChange::UnknownToken` says whether the homeserver keeps the device
   (`soft_logout`). Upstream always says that it doesn't, so its keys would be
   thrown away.
+- `DehydratedDevices::renew` replaces the dehydrated device (MSC3814) with a
+  fresh one after the client was restarted. Upstream does that every week, but
+  only for as long as the client runs that opened the secret storage.
+  `DehydratedDevices::cache_key` is public.
 
 The integration tests are left out, and with them their entry in `Cargo.toml`.
 

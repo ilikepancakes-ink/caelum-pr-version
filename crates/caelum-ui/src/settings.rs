@@ -13,9 +13,9 @@ use crate::layout::{Edge as _, chip_row, form_row, row_gap};
 use crate::theme::space;
 use crate::zoom::px;
 use caelum_core::{
-    AccountCommand, AccountId, Alert, BackendCommand, Device, DeviceTrust, InviteRules,
-    LinkedAddress, MediaPreviews, NotifyAbout, NotifyDefaults, NotifyLevel, OwnPresence, Presence,
-    Protocol, ResetAuth, ShowPictures,
+    AccountCommand, AccountId, Alert, BackendCommand, Device, DeviceTrust, EncryptionCommand,
+    InviteRules, LinkedAddress, MediaPreviews, NotifyAbout, NotifyDefaults, NotifyLevel,
+    OwnPresence, Presence, Protocol, ResetAuth, ShowPictures,
 };
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, EventEmitter, FontWeight, IntoElement,
@@ -27,7 +27,7 @@ use gpui_base::input::{InputEvent, InputState};
 use crate::icons::{Icon, icon};
 use crate::motion::HoverFadeExt as _;
 use crate::pages::{Entry, Group, Pages, section};
-use crate::state::{Account, ChatState, KeyFile, Linking};
+use crate::state::{Account, ChatState, KeyFile, Linking, WhileAway};
 use crate::theme::{Palette, ThemeChoice, Type as _};
 use crate::widgets::{ButtonKind, KeepInView, button, icon_button, selectable, tag, text_field};
 use crate::{PlatformHooks, app_name};
@@ -126,6 +126,10 @@ pub struct SettingsPanel {
     key_passphrase: Entity<InputState>,
     key_repeat: Entity<InputState>,
     key_problem: Option<&'static str>,
+    /// Asked to keep messages readable that come while the user is signed
+    /// out, which takes the recovery key.
+    keeping_messages: bool,
+    recovery_key: Entity<InputState>,
     /// A word to be notified of.
     keyword: Entity<InputState>,
     /// A person or a server to take no invitations from.
@@ -160,6 +164,9 @@ impl SettingsPanel {
         let delete_password = cx.new(|cx| InputState::new(window, cx).masked(true));
         let key_passphrase = cx.new(|cx| InputState::new(window, cx).masked(true));
         let key_repeat = cx.new(|cx| InputState::new(window, cx).masked(true));
+        let recovery_key = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("EsTx xxxx xxxx … or your passphrase")
+        });
         let keyword = cx.new(|cx| InputState::new(window, cx).placeholder("A word or a name"));
         let refused = cx.new(|cx| InputState::new(window, cx).placeholder("@someone:example.org"));
         let address =
@@ -180,6 +187,7 @@ impl SettingsPanel {
             &delete_password,
             &key_passphrase,
             &key_repeat,
+            &recovery_key,
             &address_password,
         ] {
             hooks.bind_input(input, crate::ime::Field::Secret, window, cx);
@@ -202,6 +210,11 @@ impl SettingsPanel {
             }),
             cx.subscribe(&key_repeat, move |this, _, event, cx| {
                 transfer(this, event, cx)
+            }),
+            cx.subscribe(&recovery_key, |this, _, event: &InputEvent, cx| {
+                if let InputEvent::PressEnter { .. } = event {
+                    this.keep_messages(cx);
+                }
             }),
             cx.subscribe_in(
                 &lock[2],
@@ -324,6 +337,8 @@ impl SettingsPanel {
             key_passphrase,
             key_repeat,
             key_problem: None,
+            keeping_messages: false,
+            recovery_key,
             keyword,
             refused,
             address,
@@ -376,6 +391,7 @@ impl SettingsPanel {
             &self.address,
             &self.address_code,
             &self.address_password,
+            &self.recovery_key,
         ];
         for input in fields.into_iter().chain(&self.lock) {
             input.update(cx, |input, cx| input.set_value("", window, cx));
@@ -415,6 +431,7 @@ impl SettingsPanel {
         if std::mem::take(&mut self.deleting)
             || std::mem::take(&mut self.ending_all)
             || self.keys.take().is_some()
+            || std::mem::take(&mut self.keeping_messages)
             || self.removing_address.take().is_some()
         {
         } else if self.renaming.take().is_some() || self.signing_out.take().is_some() {
@@ -713,6 +730,43 @@ impl SettingsPanel {
             });
         }
         cx.notify();
+    }
+
+    /// Asks for the recovery key, to keep messages readable that come while
+    /// the user is signed out.
+    fn ask_recovery_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.keeping_messages = true;
+        self.recovery_key.update(cx, |input, cx| {
+            input.set_value("", window, cx);
+            input.focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    /// Does so with the recovery key typed.
+    fn keep_messages(&mut self, cx: &mut Context<Self>) {
+        let recovery_key = self.recovery_key.read(cx).value().trim().to_owned();
+        if !recovery_key.is_empty() {
+            self.set_while_away(EncryptionCommand::TakeKeysWhileAway { recovery_key }, cx);
+        }
+    }
+
+    fn set_while_away(&mut self, command: EncryptionCommand, cx: &mut Context<Self>) {
+        if let Some(id) = &self.open {
+            self.chat.update(cx, |chat, cx| {
+                chat.set_while_away(id, command);
+                cx.notify();
+            });
+        }
+    }
+
+    /// Types a recovery key to keep messages readable, and submits it.
+    #[cfg(test)]
+    pub fn try_keeping_messages(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.ask_recovery_key(window, cx);
+        self.recovery_key
+            .update(cx, |input, cx| input.set_value(key.to_owned(), window, cx));
+        self.keep_messages(cx);
     }
 
     /// Lets the user pick the file of message keys to read.
@@ -2162,6 +2216,70 @@ impl SettingsPanel {
         list
     }
 
+    /// Whether messages that come while the user is signed out everywhere can
+    /// be read later.
+    fn render_while_away(
+        &self,
+        state: &WhileAway,
+        palette: &Palette,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> gpui::Div {
+        // Turned on by now.
+        let asking = self.keeping_messages && !state.on;
+        let choices = [
+            (
+                true,
+                "Keep new messages readable",
+                "Your server holds their keys for you, and only your recovery key opens them",
+            ),
+            (
+                false,
+                "Leave new messages locked",
+                "You won’t be able to read encrypted messages sent in that time",
+            ),
+        ];
+        let mut list = crate::widgets::radio_list();
+        for (keep, label, meaning) in choices {
+            let on = (state.on || asking) == keep;
+            let id = gpui::ElementId::Name(format!("while-away-{keep}").into());
+            let row = crate::widgets::radio_row(id, label, meaning, on, palette);
+            list = list.child(row.on_click(cx.listener(move |this, _, window, cx| {
+                if on {
+                    return;
+                }
+                this.keeping_messages = false;
+                if keep {
+                    this.ask_recovery_key(window, cx);
+                } else if !asking {
+                    this.set_while_away(EncryptionCommand::StopKeysWhileAway, cx);
+                }
+                cx.notify();
+            })));
+        }
+        let mut column = div().flex().flex_col().gap_3().child(list);
+        if asking && !state.busy {
+            column = column.child(field_with_button(
+                "while-away-key",
+                "Recovery key",
+                &self.recovery_key,
+                "Turn on",
+                palette,
+                window,
+                cx,
+                |this, cx| this.keep_messages(cx),
+            ));
+        }
+        let note = match &state.failed {
+            _ if state.busy => Some(("One moment…", palette.muted_foreground)),
+            Some(reason) => Some((reason.as_str(), palette.destructive)),
+            None => None,
+        };
+        column.when_some(note, |d, (text, color)| {
+            d.child(div().t_small().text_color(color).child(text.to_owned()))
+        })
+    }
+
     fn render_sign_out_everywhere(
         &self,
         account: &Account,
@@ -2199,8 +2317,15 @@ impl SettingsPanel {
                     .child(format!(
                         "Sign {} out on all devices, this one too? To read earlier encrypted \
                          messages after signing in again, you need your recovery key or a file \
-                         with your exported keys.",
-                        account.user_id
+                         with your exported keys.{}",
+                        account.user_id,
+                        // The server drops all that signing in made.
+                        match account.while_away.as_ref().is_some_and(|away| away.on) {
+                            true =>
+                                " Encrypted messages sent until then won’t be readable. To keep \
+                                 those, sign out of your sessions one by one.",
+                            false => "",
+                        }
                     )),
             )
             .child(answers(vec![
@@ -2720,6 +2845,7 @@ impl SettingsPanel {
     fn show(&mut self, page: Option<Page>, cx: &mut Context<Self>) {
         self.page = page;
         self.ending_all = false;
+        self.keeping_messages = false;
         self.keep = Default::default();
         cx.notify();
     }
@@ -2835,6 +2961,10 @@ impl SettingsPanel {
                     "Where you are signed in",
                     self.render_sessions(account, palette, window, cx),
                 ));
+                if let Some(state) = &account.while_away {
+                    let content = self.render_while_away(state, palette, window, cx);
+                    sections.push(("While you are signed out everywhere", content));
+                }
                 // The server's own page ends the sessions made on it.
                 if account.account_page.clone().flatten().is_none() {
                     let content = self.render_sign_out_everywhere(account, palette, cx);

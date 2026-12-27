@@ -17,7 +17,7 @@ use matrix_sdk::ruma::UserId;
 use matrix_sdk_crypto::RoomKeyImportResult;
 
 use crate::error::SdkResult as _;
-use crate::{Session, crypto, qr_login, recovery, recovery_error};
+use crate::{Session, crypto, qr_login, recovery, recovery_error, while_away};
 
 impl Session {
     pub(super) async fn encryption_command(&mut self, command: EncryptionCommand) -> Result<()> {
@@ -25,12 +25,16 @@ impl Session {
             EncryptionCommand::Recover(key) => {
                 let client = self.client.clone();
                 let events = self.ctx.events.clone();
+                let while_away = self.while_away.asks();
                 caelum_core::rt::spawn(async move {
-                    match client.encryption().recovery().recover(key.trim()).await {
-                        Ok(()) => events.send(EncryptionEvent::RecoveryUnlocked),
+                    match recovery::unlock(&client, &key).await {
+                        Ok(key) => {
+                            events.send(EncryptionEvent::RecoveryUnlocked);
+                            let _ = while_away.send(while_away::Ask::Unlocked(key));
+                        }
                         Err(e) => {
                             log::warn!("recovery failed: {e:#}");
-                            events.send(EncryptionEvent::RecoveryFailed(recovery_error(&e)))
+                            events.send(EncryptionEvent::RecoveryFailed(recovery_error(&e)));
                         }
                     };
                 });
@@ -39,8 +43,15 @@ impl Session {
                 caelum_core::rt::spawn(recovery::set_up(
                     self.client.clone(),
                     self.ctx.events.clone(),
+                    self.while_away.asks(),
                     passphrase,
                 ));
+            }
+            EncryptionCommand::TakeKeysWhileAway { recovery_key } => {
+                self.while_away.ask(while_away::Ask::TurnOn(recovery_key));
+            }
+            EncryptionCommand::StopKeysWhileAway => {
+                self.while_away.ask(while_away::Ask::TurnOff);
             }
             EncryptionCommand::ExportKeys { path, passphrase } => {
                 self.export_keys(path, passphrase)
