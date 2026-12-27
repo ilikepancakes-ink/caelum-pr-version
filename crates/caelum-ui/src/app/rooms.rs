@@ -54,6 +54,18 @@ pub(super) enum Confirm {
     Destroy,
 }
 
+/// What a dialog asks the user the reason of.
+pub(super) enum Why {
+    /// Reporting something, and how the dialog names it.
+    Report(ReportTarget, String),
+    /// Deleting someone else's message.
+    Delete {
+        conversation: ConversationId,
+        message: String,
+        sender: String,
+    },
+}
+
 /// What the details panel and dialogs for rooms keep between renders.
 pub(super) struct RoomUi {
     /// Why a member is removed or banned.
@@ -62,9 +74,9 @@ pub(super) struct RoomUi {
     pub level: Entity<InputState>,
     pub alias: Entity<InputState>,
     pub tag: Entity<InputState>,
-    /// What the report dialog is about, and how it names it, while shown.
-    pub report: Option<(ReportTarget, String)>,
-    pub report_reason: Entity<InputState>,
+    /// What the dialog that asks for a reason is about, while shown.
+    pub why: Option<Why>,
+    pub why_reason: Entity<InputState>,
     /// What the user set in the room settings dialog.
     pub form: Option<super::room_form::RoomFormUi>,
     /// A new name for the space being browsed, and whom to invite to it.
@@ -90,7 +102,7 @@ impl RoomUi {
         let level = new("", window, cx);
         let alias = new("#name:server, or just a name", window, cx);
         let tag = new("Work, Family…", window, cx);
-        let report_reason = new("What is wrong", window, cx);
+        let why_reason = new("What is wrong", window, cx);
         let space_name = new("Name", window, cx);
         let space_topic = new("What it is about", window, cx);
         let space_invite = new("@friend:example.org", window, cx);
@@ -99,7 +111,7 @@ impl RoomUi {
         for input in [
             &reason,
             &tag,
-            &report_reason,
+            &why_reason,
             &space_name,
             &space_topic,
             &directory_query,
@@ -114,8 +126,8 @@ impl RoomUi {
             level,
             alias,
             tag,
-            report: None,
-            report_reason,
+            why: None,
+            why_reason,
             form: None,
             space_name,
             space_topic,
@@ -159,11 +171,11 @@ impl RoomUi {
                 },
             ),
             cx.subscribe_in(
-                &self.report_reason,
+                &self.why_reason,
                 window,
                 |this, _, event: &InputEvent, window, cx| {
                     if let InputEvent::PressEnter { .. } = event {
-                        this.send_report(window, cx);
+                        this.submit_why(window, cx);
                     }
                 },
             ),
@@ -333,24 +345,63 @@ impl CaelumApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.rooms.report = Some((target, what));
-        self.rooms.report_reason.update(cx, |input, cx| {
+        self.ask_why(Why::Report(target, what), window, cx);
+    }
+
+    /// Asks why the user deletes someone else's message, which may be left
+    /// unsaid.
+    pub(super) fn start_deleting(
+        &mut self,
+        message: &Message,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(conversation) = self.chat.read(cx).active_conversation.clone() else {
+            return;
+        };
+        let why = Why::Delete {
+            conversation,
+            message: message.id.clone(),
+            sender: message.sender_name.clone(),
+        };
+        self.ask_why(why, window, cx);
+    }
+
+    fn ask_why(&mut self, why: Why, window: &mut Window, cx: &mut Context<Self>) {
+        let hint = match why {
+            Why::Report(..) => "What is wrong",
+            Why::Delete { .. } => "Optional",
+        };
+        self.rooms.why = Some(why);
+        self.rooms.why_reason.update(cx, |input, cx| {
+            input.set_placeholder(hint, window, cx);
             input.set_value("", window, cx);
             input.focus(window, cx);
         });
         cx.notify();
     }
 
-    fn send_report(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((target, _)) = self.rooms.report.take() else {
+    pub(super) fn submit_why(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(why) = self.rooms.why.take() else {
             return;
         };
-        let reason = self.rooms.report_reason.read(cx).value().trim().to_owned();
-        self.chat.update(cx, |chat, _| {
-            chat.send_active(caelum_core::AccountCommand::Report { target, reason })
+        let reason = self.rooms.why_reason.read(cx).value().trim().to_owned();
+        self.chat.update(cx, |chat, _| match why {
+            Why::Report(target, _) => {
+                chat.send_active(caelum_core::AccountCommand::Report { target, reason })
+            }
+            Why::Delete {
+                conversation,
+                message: message_id,
+                ..
+            } => chat.send_active(caelum_core::MessageCommand::DeleteMessage {
+                conversation,
+                message_id,
+                reason: (!reason.is_empty()).then_some(reason),
+            }),
         });
         self.rooms
-            .report_reason
+            .why_reason
             .update(cx, |input, cx| input.set_value("", window, cx));
         cx.notify();
     }
@@ -1295,45 +1346,35 @@ impl CaelumApp {
         banners
     }
 
-    /// The dialog that asks why the user reports something.
-    pub(super) fn render_report_dialog(
+    /// The dialog that asks why the user reports something, or deletes
+    /// someone else's message.
+    pub(super) fn render_why_dialog(
         &self,
         palette: &Palette,
         window: &Window,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
-        let (target, what) = self.rooms.report.as_ref()?;
         let blocks = self.chat.read(cx).capabilities().blocks_on_server;
-        let title = match target {
-            ReportTarget::Message { .. } => "Report message".to_owned(),
-            ReportTarget::Room(_) => format!("Report {what}"),
-            ReportTarget::User(_) => format!("Report {what}"),
-        };
-        // XMPP servers take a report as part of blocking the sender.
-        let text = match target {
-            ReportTarget::Message { .. } if blocks => format!(
-                "Tell your server about this message from {what}, and block them. Your \
-                 server sees your reason."
+        let (title, text, action) = match self.rooms.why.as_ref()? {
+            Why::Report(target, what) => (
+                match target {
+                    ReportTarget::Message { .. } => "Report message".to_owned(),
+                    ReportTarget::Room(_) | ReportTarget::User(_) => format!("Report {what}"),
+                },
+                report_text(target, what, blocks),
+                "Report",
             ),
-            ReportTarget::User(_) if blocks => format!(
-                "Tell your server about {what}, and block them. Your server sees your reason."
-            ),
-            _ => match target {
-                ReportTarget::Message { .. } => format!(
-                    "Tell your server's administrators about this message from {what}. They see \
-                 the message and your reason."
+            Why::Delete { sender, .. } => (
+                "Delete message".to_owned(),
+                format!(
+                    "Delete this message from {sender} for everyone? If you give a reason, \
+                     everyone here sees it."
                 ),
-                ReportTarget::Room(_) => {
-                    "Tell your server's administrators about this room. They see your reason."
-                        .to_owned()
-                }
-                ReportTarget::User(_) => {
-                    format!("Tell your server's administrators about {what}. They see your reason.")
-                }
-            },
+                "Delete",
+            ),
         };
         let overlay = div()
-            .id("report-overlay")
+            .id("why-overlay")
             .absolute()
             .inset_0()
             .flex()
@@ -1365,9 +1406,9 @@ impl CaelumApp {
                                 .child(text),
                         )
                         .child(text_field(
-                            "report-reason",
+                            "why-reason",
                             "Reason",
-                            &self.rooms.report_reason,
+                            &self.rooms.why_reason,
                             palette,
                             window,
                             cx,
@@ -1378,26 +1419,50 @@ impl CaelumApp {
                                 .justify_end()
                                 .gap_2()
                                 .child(button(
-                                    "report-cancel",
+                                    "why-cancel",
                                     "Cancel",
                                     ButtonKind::Ghost,
                                     palette,
                                     cx.listener(|this, _, _, cx| {
-                                        this.rooms.report = None;
+                                        this.rooms.why = None;
                                         cx.notify();
                                     }),
                                 ))
                                 .child(button(
-                                    "report-send",
-                                    "Report",
+                                    "why-submit",
+                                    action,
                                     ButtonKind::Danger,
                                     palette,
-                                    cx.listener(|this, _, window, cx| this.send_report(window, cx)),
+                                    cx.listener(|this, _, window, cx| this.submit_why(window, cx)),
                                 )),
                         ),
                 )
                 .into_any_element(),
         )
+    }
+}
+
+/// Who a report goes to, and what they see of it. XMPP servers take one as
+/// part of blocking the sender: `blocks`.
+fn report_text(target: &ReportTarget, what: &str, blocks: bool) -> String {
+    match target {
+        ReportTarget::Message { .. } if blocks => format!(
+            "Tell your server about this message from {what}, and block them. Your server sees \
+             your reason."
+        ),
+        ReportTarget::User(_) if blocks => {
+            format!("Tell your server about {what}, and block them. Your server sees your reason.")
+        }
+        ReportTarget::Message { .. } => format!(
+            "Tell your server's administrators about this message from {what}. They see the \
+             message and your reason."
+        ),
+        ReportTarget::Room(_) => {
+            "Tell your server's administrators about this room. They see your reason.".to_owned()
+        }
+        ReportTarget::User(_) => {
+            format!("Tell your server's administrators about {what}. They see your reason.")
+        }
     }
 }
 

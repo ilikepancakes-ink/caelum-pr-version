@@ -2909,6 +2909,64 @@ fn staying_connected_is_asked_once(cx: &mut TestAppContext) {
     assert!(!asks(&cx), "the user said no");
 }
 
+/// Deleting someone else's message asks for a reason, which may be left out.
+#[gpui::test]
+fn a_moderator_says_why_a_message_is_deleted(cx: &mut TestAppContext) {
+    let (mut cx, app, chat, rx, _dir, id) = chat_fixture(cx);
+    let room = ConversationId("!a:example.org".into());
+    app.update(&mut cx, |app, cx| app.open_conversation(room.clone(), cx));
+    let spam = Message::text("m1", "@bo:example.org", "Cheap watches!", 1);
+    let events: [BackendEvent; 2] = [
+        TimelineEvent::MessagesUpserted {
+            conversation: room.clone(),
+            messages: vec![spam.clone()],
+        }
+        .into(),
+        RoomEvent::Details(caelum_core::ConversationDetails {
+            conversation: room.clone(),
+            room: Some(caelum_core::RoomSettings {
+                own_power: 50,
+                redact_power: Some(50),
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+        .into(),
+    ];
+    chat.update(&mut cx, |chat, cx| {
+        for event in events {
+            chat.apply_test_event(id.clone(), event, cx);
+        }
+    });
+    draw(&mut cx);
+    app.update(&mut cx, |app, cx| {
+        app.open_message_menu("m1".into(), gpui::Point::default(), cx)
+    });
+    assert!(menu_labels(&app, &mut cx).contains(&"Delete…".to_owned()));
+    app.update(&mut cx, |app, cx| app.close_message_menu(cx));
+    for (typed, sent) in [("  off topic ", Some("off topic")), (" ", None)] {
+        app.update_in(&mut cx, |app, window, cx| {
+            app.start_deleting(&spam, window, cx);
+            app.rooms
+                .why_reason
+                .update(cx, |s, cx| s.set_value(typed, window, cx));
+        });
+        draw(&mut cx);
+        while rx.try_recv().is_ok() {}
+        app.update_in(&mut cx, |app, window, cx| {
+            assert_eq!(app.back_target(cx), Some(BackTarget::Why));
+            app.submit_why(window, cx);
+            assert!(app.rooms.why.is_none());
+        });
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(BackendCommand::Message(MessageCommand::DeleteMessage {
+                conversation, message_id, reason,
+            })) if conversation == room && message_id == "m1" && reason.as_deref() == sent
+        ));
+    }
+}
+
 /// The labels of the open message menu.
 fn menu_labels(app: &Entity<CaelumApp>, cx: &mut VisualTestContext) -> Vec<String> {
     app.update(cx, |app, cx| labels(app.message_menu(cx)))

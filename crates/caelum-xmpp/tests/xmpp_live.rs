@@ -1532,6 +1532,7 @@ async fn captioned_files_are_one_message() {
         alice.send(MessageCommand::DeleteMessage {
             conversation: conversation(&bob_jid),
             message_id: sent.id.clone(),
+            reason: None,
         });
         bob.message("the file deleted", &alice_jid, |m| {
             m.kind == MessageKind::Redacted && m.attachment.is_none()
@@ -4060,6 +4061,7 @@ async fn moderating_messages() {
     bob.send(MessageCommand::DeleteMessage {
         conversation: conversation(&room),
         message_id: welcome.id.clone(),
+        reason: None,
     });
     let refused = bob.error("deleting Alice's message").await;
     assert!(refused.contains("moderators"), "{refused}");
@@ -4067,6 +4069,7 @@ async fn moderating_messages() {
     alice.send(MessageCommand::DeleteMessage {
         conversation: conversation(&room),
         message_id: spam.id.clone(),
+        reason: Some("advertising".into()),
     });
     for who in [&alice, &bob] {
         let removed = who
@@ -4074,7 +4077,7 @@ async fn moderating_messages() {
                 m.kind == caelum_core::MessageKind::Redacted
             })
             .await;
-        assert_eq!(removed.body, "Removed by a moderator");
+        assert_eq!(removed.body, "Removed by a moderator: advertising");
         assert_ne!(removed.id, welcome.id);
         if who.jid == alice_jid {
             assert_eq!(removed.id, spam.id);
@@ -4107,6 +4110,7 @@ async fn moderating_messages() {
     alice.send(MessageCommand::DeleteMessage {
         conversation: conversation(&room),
         message_id: file.id.clone(),
+        reason: None,
     });
     bob.message("the file removed", &room, |m| {
         m.id == advert.id && m.kind == MessageKind::Redacted

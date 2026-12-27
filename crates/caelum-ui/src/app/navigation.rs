@@ -19,7 +19,8 @@ pub(super) enum BackTarget {
     About,
     Security,
     Settings,
-    Report,
+    /// The dialog that asks for a reason.
+    Why,
     RoomForm,
     Preview,
     AddBox,
@@ -126,8 +127,8 @@ impl CaelumApp {
             Some(BackTarget::Security)
         } else if signed_in && self.settings.read(cx).is_open() {
             Some(BackTarget::Settings)
-        } else if signed_in && self.rooms.report.is_some() {
-            Some(BackTarget::Report)
+        } else if signed_in && self.rooms.why.is_some() {
+            Some(BackTarget::Why)
         } else if signed_in && chat.room_form.is_some() {
             Some(BackTarget::RoomForm)
         } else if signed_in && (chat.previewed.is_some() || chat.previewed_person.is_some()) {
@@ -169,7 +170,7 @@ impl CaelumApp {
                 let narrow = crate::zoom::viewport_width(window) < super::WIDE_LAYOUT;
                 self.settings.update(cx, |panel, cx| panel.back(narrow, cx))
             }
-            BackTarget::Report => self.rooms.report = None,
+            BackTarget::Why => self.rooms.why = None,
             BackTarget::RoomForm => self.chat.update(cx, |chat, cx| chat.close_room_form(cx)),
             BackTarget::Preview => self.chat.update(cx, |chat, cx| chat.close_preview(cx)),
             BackTarget::Page => self.close_page(cx),

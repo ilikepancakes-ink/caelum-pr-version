@@ -2687,6 +2687,7 @@ impl ChatState {
         self.send_to_open(|conversation| MessageCommand::DeleteMessage {
             conversation,
             message_id,
+            reason: None,
         });
     }
 

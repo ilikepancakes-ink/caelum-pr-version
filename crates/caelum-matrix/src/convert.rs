@@ -472,6 +472,12 @@ pub fn message(item: &TimelineItem, own: &Own) -> Option<Message> {
             _ => None,
         });
     let body = location.as_ref().map_or(body, Location::uri);
+    let body = match event.redaction_reason().map(str::trim) {
+        Some(reason) if kind == MessageKind::Redacted && !reason.is_empty() => {
+            format!("{body}: {reason}")
+        }
+        _ => body,
+    };
     Some(Message {
         id: item.unique_id().0.clone(),
         event_id: event.event_id().map(ToString::to_string),

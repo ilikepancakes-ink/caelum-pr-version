@@ -128,7 +128,7 @@ spec features and MSCs one by one.
   join and read the history, turning on encryption and upgrading the room.
   **Permissions** there shows and sets the level that each thing takes, and
   which servers may take part. The list of members changes their roles, and
-  removes and bans them; and others' messages can be deleted. Report messages,
+  removes and bans them; and others' messages can be deleted, with a reason. Report messages,
   rooms and people to your server.
 - End-to-end encrypted rooms through matrix-sdk, with an encrypted SQLite
   store.

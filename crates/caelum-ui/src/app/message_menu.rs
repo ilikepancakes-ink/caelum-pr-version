@@ -113,11 +113,7 @@ impl CaelumApp {
                     .py_1()
                     .t_small()
                     .text_color(palette.muted_foreground)
-                    .child(if message.own {
-                        "Delete this message for everyone?"
-                    } else {
-                        "Delete this message for everyone? Its sender is not told."
-                    })
+                    .child("Delete this message for everyone?")
                     .into_any_element(),
             ));
             let id = message.id.clone();
@@ -438,8 +434,19 @@ impl CaelumApp {
                 }),
             ));
         }
-        // Moderators delete others' messages too.
-        if deletable {
+        // Moderators delete others' messages too, which they can give a
+        // reason for.
+        if deletable && !message.own {
+            let message = message.clone();
+            items.push(MenuItem::danger(
+                format!("delete-{}", message.id),
+                Icon::Trash2,
+                "Delete…",
+                self.menu_action(cx, move |this, window, cx| {
+                    this.start_deleting(&message, window, cx)
+                }),
+            ));
+        } else if deletable {
             items.push(MenuItem::danger(
                 format!("delete-{}", message.id),
                 Icon::Trash2,

@@ -1332,10 +1332,15 @@ impl Session {
         Ok(())
     }
 
-    async fn delete_message(&mut self, to: BareJid, id: String) -> Result<()> {
+    async fn delete_message(
+        &mut self,
+        to: BareJid,
+        id: String,
+        reason: Option<String>,
+    ) -> Result<()> {
         let theirs = self.timelines.get(&to, &id).is_some_and(|m| !m.own);
         if theirs && self.rooms.contains_key(&to) {
-            return self.moderate_message(to, &id).await;
+            return self.moderate_message(to, &id, reason).await;
         }
         self.own_message(&to, &id)?;
         let target = self.reference(&to, &id)?;

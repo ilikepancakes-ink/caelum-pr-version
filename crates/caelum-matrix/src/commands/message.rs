@@ -187,10 +187,11 @@ impl Session {
             MessageCommand::DeleteMessage {
                 conversation,
                 message_id,
+                reason,
             } => {
                 let (timeline, event) = self.find_message(&conversation, &message_id).await?;
                 timeline
-                    .redact(&event.identifier(), None)
+                    .redact(&event.identifier(), reason.as_deref())
                     .await
                     .into_anyhow()?;
                 if let Some(file) = event

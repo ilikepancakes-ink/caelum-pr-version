@@ -46,6 +46,29 @@ pub enum ModerationIq {
     Delete,
 }
 
+/// What asks a room to delete the message `target` (XEP-0425), in the
+/// version of it that the room takes.
+fn moderation(target: &str, ns: &str, reason: Option<&str>) -> Element {
+    let retract = |ns| Element::builder("retract", ns).build();
+    let reason = |ns| reason.map(|text| Element::builder("reason", ns).append(text).build());
+    if ns == NS_MODERATE {
+        return Element::builder("moderate", NS_MODERATE)
+            .attr(xml_ncname!("id").into(), target)
+            .append(retract(NS_RETRACT))
+            .append_all(reason(NS_MODERATE))
+            .build();
+    }
+    Element::builder("apply-to", NS_FASTEN)
+        .attr(xml_ncname!("id").into(), target)
+        .append(
+            Element::builder("moderate", NS_MODERATE_0)
+                .append(retract(NS_RETRACT_0))
+                .append_all(reason(NS_MODERATE_0))
+                .build(),
+        )
+        .build()
+}
+
 /// The power level of a rank in a room.
 pub fn power(affiliation: &Affiliation, role: &Role) -> i64 {
     match affiliation {
@@ -344,7 +367,12 @@ impl Session {
 
     /// Asks a room to delete someone's message for everyone, as its
     /// moderator (XEP-0425).
-    pub(crate) async fn moderate_message(&mut self, room: BareJid, id: &str) -> Result<()> {
+    pub(crate) async fn moderate_message(
+        &mut self,
+        room: BareJid,
+        id: &str,
+        reason: Option<String>,
+    ) -> Result<()> {
         let target = self.reference(&room, id)?;
         let joined = self.rooms.get(&room).filter(|r| r.joined);
         let Some(ns) = joined.and_then(|r| r.moderate) else {
@@ -357,28 +385,19 @@ impl Session {
         let mut targets = vec![target];
         targets.extend(self.timelines.link_references(&room, id, true));
         for target in targets {
-            self.moderate(&room, &target, ns).await?;
+            self.moderate(&room, &target, ns, reason.as_deref()).await?;
         }
         Ok(())
     }
 
-    async fn moderate(&mut self, room: &BareJid, target: &str, ns: &str) -> Result<()> {
-        let retract = |ns| Element::builder("retract", ns).build();
-        let payload = if ns == NS_MODERATE {
-            Element::builder("moderate", NS_MODERATE)
-                .attr(xml_ncname!("id").into(), target)
-                .append(retract(NS_RETRACT))
-                .build()
-        } else {
-            Element::builder("apply-to", NS_FASTEN)
-                .attr(xml_ncname!("id").into(), target)
-                .append(
-                    Element::builder("moderate", NS_MODERATE_0)
-                        .append(retract(NS_RETRACT_0))
-                        .build(),
-                )
-                .build()
-        };
+    async fn moderate(
+        &mut self,
+        room: &BareJid,
+        target: &str,
+        ns: &str,
+        reason: Option<&str>,
+    ) -> Result<()> {
+        let payload = moderation(target, ns, reason);
         let id = self.next_id("moderate");
         self.moderation.iqs.insert(id.clone(), ModerationIq::Delete);
         self.send(crate::iq_set(id, Some(Jid::from(room.clone())), payload).into())
@@ -425,6 +444,23 @@ mod tests {
             .parse()
             .unwrap();
         assert_eq!(item_power(&[presence]), ADMIN);
+    }
+
+    #[test]
+    fn deleting_a_message_says_why() {
+        let new = moderation("sid-7", NS_MODERATE, Some("Spam"));
+        assert_eq!(new.attr("id"), Some("sid-7"));
+        assert!(new.has_child("retract", NS_RETRACT));
+        assert_eq!(new.get_child("reason", NS_MODERATE).unwrap().text(), "Spam");
+        let old = moderation("sid-7", NS_MODERATE_0, Some("Spam"));
+        let moderate = old.get_child("moderate", NS_MODERATE_0).unwrap();
+        assert!(moderate.has_child("retract", NS_RETRACT_0));
+        assert_eq!(
+            moderate.get_child("reason", NS_MODERATE_0).unwrap().text(),
+            "Spam"
+        );
+        let silent = moderation("sid-7", NS_MODERATE, None);
+        assert!(!silent.has_child("reason", NS_MODERATE));
     }
 
     #[test]

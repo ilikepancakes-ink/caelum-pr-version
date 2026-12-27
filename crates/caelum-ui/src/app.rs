@@ -785,7 +785,7 @@ impl CaelumApp {
                 d.child(self.settings.clone())
                     .child(self.security.clone())
                     .children(room_settings)
-                    .children(self.render_report_dialog(&palette, window, cx))
+                    .children(self.render_why_dialog(&palette, window, cx))
                     .children(self.render_room_form(&palette, window, cx))
                     .children(self.render_room_preview(&palette, cx))
                     .children(self.render_person_preview(&palette, cx))

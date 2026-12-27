@@ -89,8 +89,9 @@ impl Session {
             MessageCommand::DeleteMessage {
                 conversation,
                 message_id,
+                reason,
             } => {
-                self.delete_message(BareJid::new(&conversation.0)?, message_id)
+                self.delete_message(BareJid::new(&conversation.0)?, message_id, reason)
                     .await?
             }
             MessageCommand::Forward {

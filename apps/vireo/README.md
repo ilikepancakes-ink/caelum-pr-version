@@ -37,7 +37,8 @@ and XEPs one by one, as [`vireo.doap`](vireo.doap) does for machines (XEP-0453).
   chat settings**, from the menu or the info, owners rename one and moderators
   set its topic; owners change any setting the server offers for it under
   **More settings**, and can close it for everyone. Moderators delete
-  others' messages (XEP-0425) and, from the list of members, remove people;
+  others' messages, with a reason if they give one (XEP-0425), and, from the
+  list of members, remove people;
   admins ban and unban them there and make them admins, moderators or members. Where only
   some may write, ask the moderators to let you, or answer such requests in
   that list, where moderators also let someone write or only read, and where

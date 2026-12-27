@@ -261,10 +261,12 @@ pub enum MessageCommand {
         body: String,
     },
     /// Delete a message for everyone: an own one, or someone else's where
-    /// `RoomSettings::can_delete_others` lets the user.
+    /// `RoomSettings::can_delete_others` lets the user, which everyone in
+    /// the room can be told the reason of.
     DeleteMessage {
         conversation: ConversationId,
         message_id: String,
+        reason: Option<String>,
     },
     /// Try again to send a message that failed (where
     /// [`Features::resends`](crate::Features::resends)).

@@ -1338,6 +1338,7 @@ async fn edit_and_delete_own_messages() {
     anemo.handle.send(MessageCommand::DeleteMessage {
         conversation: id.clone(),
         message_id: typo.clone(),
+        reason: None,
     });
     expect_timeline(&anemo, "the deletion", &id, |messages| {
         let m = messages.iter().find(|m| m.id == typo)?;
@@ -6772,11 +6773,12 @@ async fn moderators_manage_members_addresses_and_access() {
     alice_anemo.handle.send(MessageCommand::DeleteMessage {
         conversation: room.clone(),
         message_id: bobs,
+        reason: Some("off topic".into()),
     });
     expect_timeline(&bob_anemo, "his message deleted", &room, |messages| {
-        let deleted = messages
-            .iter()
-            .any(|m| m.own && m.kind == MessageKind::Redacted);
+        let deleted = messages.iter().any(|m| {
+            m.own && m.kind == MessageKind::Redacted && m.body == "Message deleted: off topic"
+        });
         let left = messages.iter().any(|m| m.body == "delete me");
         (deleted && !left).then_some(())
     })
