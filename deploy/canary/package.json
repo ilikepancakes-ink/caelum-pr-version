@@ -1,0 +1,10 @@
+{
+  "name": "caelum-canary",
+  "private": true,
+  "type": "module",
+  "license": "AGPL-3.0-or-later",
+  "devDependencies": {
+    "cf": "1.4.0",
+    "wrangler": "4.177.0"
+  }
+}

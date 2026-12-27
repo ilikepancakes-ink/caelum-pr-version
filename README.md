@@ -331,6 +331,27 @@ Anemo pushes through the gateway that `index.html` names in
 Vireo uses the same app server as on Android (see
 [its README](apps/vireo/README.md)).
 
+#### Canary builds
+
+The latest commit on `main` that passed CI is at
+[canary.anemo.caelum.im](https://canary.anemo.caelum.im) and
+[canary.vireo.caelum.im](https://canary.vireo.caelum.im), as release builds.
+The workflow `canary.yml` puts them there after each run of `ci.yml`, or when
+started by hand. Each is a Cloudflare Worker with static files, set up in
+`deploy/canary`. Cloudflare takes no file over 25 MiB, so `prepare.js`
+compresses the modules before they go there, and `worker.js` serves those.
+
+The workflow's token (`CLOUDFLARE_API_TOKEN` in the environment `canary`) may
+change the account's Workers, but not their domains. To add an app or change a
+domain, deploy once from a computer signed in with `cf auth login`:
+
+```sh
+scripts/build-web.sh anemo --release
+cd deploy/canary && npm ci --ignore-scripts
+node prepare.js anemo
+npx cf deploy --mode anemo
+```
+
 ## Running
 
 - Data lives in the platform data directory, here for Anemo; Vireo's is named

@@ -9,3 +9,6 @@ target/
 *.keystore
 *.apk
 /android/app/src/main/assets/fonts/NotoColorEmoji.ttf
+node_modules/
+.cloudflare/
+/deploy/canary/site/
