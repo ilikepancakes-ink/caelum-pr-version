@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Additional permission under AGPLv3 section 7: see LICENSE-EXCEPTION.md.
+#
+# Runs CI's formatting check and lints before a push, on the files as they are
+# in the working tree. To turn it on, once per clone:
+#
+#   git config core.hooksPath scripts/hooks
+#
+# `git push --no-verify` skips it.
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+
+# Deleting a branch pushes no code.
+pushes=false
+while read -r _ sha _; do
+    [[ $sha =~ ^0+$ ]] || pushes=true
+done
+$pushes || exit 0
+
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings

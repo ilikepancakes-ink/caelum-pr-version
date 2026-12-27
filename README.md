@@ -456,6 +456,7 @@ scripts/check-split.sh          # neither app has the other's protocol in it
 scripts/check-android-java.py   # Java and Rust agree on the native methods
 scripts/check-layout.py         # the interface uses the shared sizes and edges
 scripts/licenses.py check       # the licenses screen lists what the apps are built from
+cargo deny check advisories sources  # no crate has a known vulnerability
 # The tests against real servers, which it starts in Podman or Docker:
 scripts/test-live.sh            # or some of: matrix oauth xmpp omemo livekit
 # By hand, Matrix tests against a server need one with open registration, such as a
@@ -476,11 +477,14 @@ cargo run -p caelum-ui --features demo --example screenshots -- anemo target/scr
 cargo run -p caelum-ui --features demo --example screenshots -- vireo target/screenshots/vireo
 ```
 
+`git config core.hooksPath scripts/hooks` has Git check the formatting and run
+the first Clippy command before each push; `git push --no-verify` skips that.
+
 ### Live tests
 
 `scripts/test-live.sh` runs all the tests below against throwaway servers on
 loopback, and stops them afterwards. The workflow `live.yml` does so every
-night. The rest of this section says what they cover, and how to set the
+night, and opens an issue when they fail. The rest of this section says what they cover, and how to set the
 servers up by hand.
 
 #### XMPP

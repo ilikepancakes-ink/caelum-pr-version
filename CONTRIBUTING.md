@@ -38,6 +38,9 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
+`git config core.hooksPath scripts/hooks` makes Git run the first two before
+each push.
+
 Keep a pull request to one subject, and say in it what you tested and on which
 platforms. Commit messages follow
 [Conventional Commits](https://www.conventionalcommits.org/), such as
