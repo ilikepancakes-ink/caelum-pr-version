@@ -6,7 +6,7 @@
 //! user's settings in any client. Each room's level is its push rule mode.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use caelum_core::{
     Alert, ConversationId, EventSink, Notification, NotificationQueue, NotifyAbout, NotifyDefaults,
@@ -379,16 +379,46 @@ pub async fn thread_replies(
     described
 }
 
+/// The rooms whose invitation the user knows of. The sync can bring one twice,
+/// even after they accepted it.
+#[derive(Clone)]
+pub struct KnownInvites(Arc<Mutex<HashSet<OwnedRoomId>>>);
+
+impl KnownInvites {
+    /// Starts with those there are, which notified in an earlier session.
+    pub fn of(client: &Client) -> Self {
+        let invited = client.invited_rooms();
+        let known = invited.iter().map(|room| room.room_id().to_owned());
+        Self(Arc::new(Mutex::new(known.collect())))
+    }
+
+    /// Records the invitation to a room, and says whether it is new.
+    fn first_time(&self, room: &RoomId) -> bool {
+        let mut known = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        known.insert(room.to_owned())
+    }
+
+    /// Forgets rooms the user is no longer in or invited to: another
+    /// invitation there is a new one.
+    pub fn forget_left(&self, client: &Client) {
+        let mut known = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        known.retain(|room| {
+            let state = client.get_room(room).map(|room| room.state());
+            matches!(state, Some(RoomState::Invited | RoomState::Joined))
+        });
+    }
+}
+
 /// What the user should be told about an event the push rules say notifies.
 /// `None` for the user's own events, edits, events from before the session
-/// started, invitations known before it or not `allowed`, and kinds of event
-/// with nothing worth saying.
+/// started, invitations they know of or that are not `allowed`, and kinds of
+/// event with nothing worth saying.
 pub async fn describe(
     notification: &matrix_sdk::sync::Notification,
     room: &Room,
     own: &UserId,
     started_ms: i64,
-    known_invites: &HashSet<OwnedRoomId>,
+    known_invites: &KnownInvites,
     allowed: &watch::Receiver<Allowed>,
 ) -> Option<Notification> {
     let told = Told::by(&notification.actions);
@@ -404,8 +434,8 @@ pub async fn describe(
             if member.content.membership != MembershipState::Invite
                 || member.state_key != own
                 || room.state() != RoomState::Invited
-                || known_invites.contains(room.room_id())
                 || allowed.borrow().refuses(Some(member.sender.as_str()))
+                || !known_invites.first_time(room.room_id())
             {
                 return None;
             }

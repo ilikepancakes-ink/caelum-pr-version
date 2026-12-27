@@ -845,6 +845,7 @@ struct Session {
     /// Rooms the user is invited to and has open in the UI, which get a
     /// timeline once joined.
     open_invites: HashSet<ConversationId>,
+    known_invites: notify::KnownInvites,
     /// The push rules, read for each room's notification level.
     notify_settings: matrix_sdk::notification_settings::NotificationSettings,
     /// When the session started: older events notify no one.
@@ -999,17 +1000,11 @@ impl Session {
             },
         );
         let incoming_handlers = [to_device, in_room, steps];
-        // What the push rules say notifies, as it syncs. Invitations
-        // already known were notified in an earlier session.
+        // What the push rules say notifies, as it syncs.
         let own = client.user_id().context("no user id")?.to_owned();
         let started_ms = caelum_core::now_ms();
-        let known_invites: Arc<HashSet<OwnedRoomId>> = Arc::new(
-            client
-                .invited_rooms()
-                .iter()
-                .map(|r| r.room_id().to_owned())
-                .collect(),
-        );
+        let known_invites = notify::KnownInvites::of(&client);
+        let handler_invites = known_invites.clone();
         let allowed = strangers::follow(&client, ctx.events.clone()).await;
         let invites_allowed = allowed.clone();
         let notifier = notify::Notifier::start(ctx.events.clone());
@@ -1020,7 +1015,7 @@ impl Session {
             .register_notification_handler(move |notification, room: Room, _| {
                 let notifier = handler_notifier.clone();
                 let own = own.clone();
-                let known_invites = known_invites.clone();
+                let known_invites = handler_invites.clone();
                 let allowed = invites_allowed.clone();
                 let notified = handler_notified.clone();
                 async move {
@@ -1116,6 +1111,7 @@ impl Session {
             incoming,
             incoming_handlers,
             open_invites: HashSet::new(),
+            known_invites,
             notify_settings,
             started_ms,
             notified,
@@ -1362,6 +1358,7 @@ impl Session {
                     for diff in diffs {
                         diff.apply(&mut rooms);
                     }
+                    self.known_invites.forget_left(&self.client);
                     invites.clear();
                     for room in rooms.iter() {
                         if room.state() == RoomState::Invited {

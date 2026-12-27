@@ -3463,7 +3463,7 @@ async fn notifications_follow_push_rules() {
     say(RoomMessageEventContent::text_plain("Who is coming?")).await;
     let n = expect_notification(&alice_anemo, "Carol's message", &plans_id, None).await;
     assert_eq!(n.title, "Plans");
-    assert_eq!(n.sender.as_deref(), Some(carol.as_str()));
+    assert_eq!(n.sender.as_deref(), Some(carol.as_str()), "{n:?}");
     assert_eq!((n.text.as_str(), n.mention), ("Who is coming?", false));
     assert!(n.avatar.is_some_and(|key| key.starts_with("mxc://")));
     assert!(n.picture.is_some_and(|b| b.starts_with(b"\x89PNG")));
@@ -3558,6 +3558,15 @@ async fn notifications_follow_push_rules() {
     bob_says("Pasta?");
     let n = expect_notification(&alice_anemo, "the next message", &dm, Some("Pizza?")).await;
     assert_eq!(n.text, "Pasta?");
+
+    // The invitation notified once, even if it synced again; another one
+    // after Alice was removed is a new one.
+    let alice_user = <&matrix_sdk::ruma::UserId>::try_from(alice_id.as_str()).unwrap();
+    plans.kick_user(alice_user, None).await.unwrap();
+    expect_listed(&alice_anemo, "Alice removed", &plans_id, None).await;
+    plans.invite_user_by_id(alice_user).await.unwrap();
+    let n = expect_notification(&alice_anemo, "the new invitation", &plans_id, None).await;
+    assert!(n.text.contains("invited you"), "{n:?}");
 
     alice_anemo.stop().await;
     bob_anemo.stop().await;
