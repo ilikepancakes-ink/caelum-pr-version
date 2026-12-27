@@ -295,6 +295,7 @@ impl ChatState {
                 query,
                 messages,
                 note,
+                done,
                 error,
             } => {
                 let open = is_active && active_conversation.as_ref() == Some(&conversation);
@@ -302,7 +303,7 @@ impl ChatState {
                     search.messages = messages;
                     search.note = note;
                     search.error = error;
-                    search.loading = false;
+                    search.loading = !done;
                 }
             }
             TimelineEvent::SearchedFurther {

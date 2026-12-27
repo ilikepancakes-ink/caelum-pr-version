@@ -970,18 +970,23 @@ fn search_results_answer_the_open_conversation_and_query(cx: &mut TestAppContext
                 if conversation == room && query == "lunch"
         ));
         assert!(chat.search.as_ref().unwrap().loading);
-        let results = |query: &str| {
+        let results = |query: &str, done| {
             BackendEvent::Timeline(TimelineEvent::SearchResults {
                 conversation: room.clone(),
                 query: query.into(),
                 messages: vec![Message::text("1", "@ann:example.org", "lunch?", 1)],
                 note: Some("Only loaded messages.".into()),
+                done,
                 error: None,
             })
         };
-        chat.apply(id.clone(), results("dinner"), cx);
+        chat.apply(id.clone(), results("dinner", true), cx);
         assert!(chat.search.as_ref().unwrap().messages.is_empty());
-        chat.apply(id.clone(), results("lunch"), cx);
+        // What it has found so far shows while it goes on.
+        chat.apply(id.clone(), results("lunch", false), cx);
+        let search = chat.search.as_ref().unwrap();
+        assert_eq!((search.messages.len(), search.loading), (1, true));
+        chat.apply(id.clone(), results("lunch", true), cx);
         let search = chat.search.as_ref().unwrap();
         assert_eq!(search.messages.len(), 1);
         assert!(!search.loading);
@@ -1018,6 +1023,7 @@ fn a_search_goes_on_through_older_history(cx: &mut TestAppContext) {
                 query: "lunch".into(),
                 messages: vec![found("new", 9)],
                 note: Some("Only loaded messages.".into()),
+                done: true,
                 error: None,
             }),
             cx,

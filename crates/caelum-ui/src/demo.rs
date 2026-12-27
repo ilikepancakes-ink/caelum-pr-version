@@ -338,6 +338,7 @@ pub fn search_results(query: &str) -> BackendEvent {
             .filter(|m| caelum_core::matches_query(&m.body, query))
             .collect(),
         note: Some("Searched the messages this device has loaded.".into()),
+        done: true,
         error: None,
     })
 }

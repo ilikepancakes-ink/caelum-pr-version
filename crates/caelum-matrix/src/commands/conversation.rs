@@ -199,22 +199,27 @@ impl Session {
         let sieve = self.sieve(&room);
         let note = self.history.borrow().note(room.room_id());
         let note = note.unwrap_or_else(|| self.index_reach.borrow().note().to_owned());
-        caelum_core::rt::spawn(async move {
-            let (messages, error) = match search::search(&room, &query, &own).await {
-                Ok(mut messages) => {
-                    sieve.keep(&mut messages);
-                    (messages, None)
-                }
-                Err(e) => (Vec::new(), Some(format!("{e:#}"))),
+        let texts = self.texts.clone();
+        self.searching = Some(caelum_core::rt::spawn(async move {
+            let send = |mut messages: Vec<caelum_core::Message>, done, error| {
+                sieve.keep(&mut messages);
+                events.send(TimelineEvent::SearchResults {
+                    conversation: conversation.clone(),
+                    query: query.clone(),
+                    messages,
+                    note: Some(note.clone()),
+                    done,
+                    error,
+                });
             };
-            events.send(TimelineEvent::SearchResults {
-                conversation,
-                query,
-                messages,
-                note: Some(note),
-                error,
+            let found = search::search(&room, &query, &own, &texts, |messages| {
+                send(messages, false, None)
             });
-        });
+            match found.await {
+                Ok(messages) => send(messages, true, None),
+                Err(e) => send(Vec::new(), true, Some(format!("{e:#}"))),
+            }
+        }));
         Ok(())
     }
 
@@ -230,7 +235,7 @@ impl Session {
         let own = self.client.user_id().context("no user id")?.to_owned();
         let events = self.ctx.events.clone();
         let sieve = self.sieve(&room);
-        self.searching_further = Some(caelum_core::rt::spawn(async move {
+        self.searching = Some(caelum_core::rt::spawn(async move {
             let mut last = search::Progress::default();
             let send = |progress: search::Progress, done, error| {
                 let mut messages = progress.messages;
@@ -260,7 +265,7 @@ impl Session {
     }
 
     pub(crate) fn stop_searching(&mut self) {
-        if let Some(searching) = self.searching_further.take() {
+        if let Some(searching) = self.searching.take() {
             searching.abort();
         }
     }

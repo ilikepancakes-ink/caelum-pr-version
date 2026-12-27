@@ -55,6 +55,8 @@ mod space_order;
 mod spaces;
 mod spoiler;
 mod strangers;
+#[cfg(any(target_family = "wasm", test))]
+mod texts;
 mod threads;
 mod topic;
 mod uploads;
@@ -926,7 +928,8 @@ struct Session {
     /// The rooms with a timeline.
     open_rooms: tokio::sync::watch::Sender<HashSet<OwnedRoomId>>,
     /// Going on with a search through older history.
-    searching_further: Option<JoinHandle<()>>,
+    searching: Option<JoinHandle<()>>,
+    texts: search::Texts,
 }
 
 /// See [`Session::prepared_previews`].
@@ -1172,7 +1175,8 @@ impl Session {
             history: tokio::sync::watch::channel(Default::default()).1,
             history_loading: None,
             open_rooms: Default::default(),
-            searching_further: None,
+            searching: None,
+            texts: Default::default(),
         })
     }
 

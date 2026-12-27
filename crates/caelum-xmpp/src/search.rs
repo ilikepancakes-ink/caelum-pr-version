@@ -353,6 +353,7 @@ impl Session {
             query: search.query,
             messages,
             note,
+            done: true,
             // A failed archive search still has the loaded matches, which
             // the note explains.
             error: None,

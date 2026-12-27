@@ -269,6 +269,8 @@ pub enum TimelineEvent {
         /// Said about how far the search went, such as that only the
         /// messages loaded on this device were searched.
         note: Option<String>,
+        /// If not, another answer follows, with these and more.
+        done: bool,
         error: Option<String>,
     },
     /// How a `SearchFurther` goes on, sent as it does.

@@ -2,9 +2,9 @@
 // Additional permission under AGPLv3 section 7: see LICENSE-EXCEPTION.md.
 
 //! Searching a room's messages: in the index the SDK keeps of the messages
-//! this device loaded, or in the browser, which has none, in the messages it
-//! saved; loading the last months of every room for that; and going on
-//! through a room's older history.
+//! this device loaded, or in the browser, which has none, in the texts of the
+//! messages it saved (see `texts`); loading the last months of every room for
+//! that; and going on through a room's older history.
 use std::collections::HashSet;
 use std::time::Duration;
 
@@ -121,9 +121,24 @@ fn filled_lately(marker: Option<&[u8]>, now_ms: i64) -> bool {
         .is_some_and(|filled| (0..DAY_MS).contains(&(now_ms - filled)))
 }
 
+/// What the browser holds of the room searched last. Elsewhere the index has
+/// it.
+#[derive(Clone, Default)]
+pub(crate) struct Texts {
+    #[cfg(target_family = "wasm")]
+    held: std::sync::Arc<tokio::sync::Mutex<Option<crate::texts::Held>>>,
+}
+
 /// The messages of `room` that match `query`, newest first, each with its
 /// latest edit.
-pub async fn search(room: &Room, query: &str, own: &UserId) -> anyhow::Result<Vec<Message>> {
+#[cfg(not(target_family = "wasm"))]
+pub(crate) async fn search(
+    room: &Room,
+    query: &str,
+    own: &UserId,
+    _texts: &Texts,
+    _report: impl FnMut(Vec<Message>),
+) -> anyhow::Result<Vec<Message>> {
     let query = index_query(query);
     if query.is_empty() {
         return Ok(Vec::new());
@@ -133,15 +148,74 @@ pub async fn search(room: &Room, query: &str, own: &UserId) -> anyhow::Result<Ve
         return Ok(Vec::new());
     };
     let (cache, _tasks) = client_cache.room(room.room_id()).await.into_anyhow()?;
-    let found = matching(room, &cache, &query).await?;
+    // Best first.
+    let found = room.search(&query, LIMIT, None).await?.events;
     let mut messages = Vec::with_capacity(found.len());
-    for event_id in found {
+    for (_, event_id) in found {
         // Only what this device holds: the index has nothing else.
-        if let Some((message, text)) = describe(room, &cache, &event_id, own).await
-            // The index knows of edits; the texts themselves do not.
-            && (cfg!(not(target_family = "wasm")) || holds(&text, &query))
-        {
+        if let Some((message, _)) = describe(room, &cache, &event_id, own).await {
             messages.push(message);
+        }
+    }
+    Ok(messages)
+}
+
+/// The same in the browser. What is found is told to `report` as the search
+/// goes on, which can take seconds the first time a room is searched.
+#[cfg(target_family = "wasm")]
+pub(crate) async fn search(
+    room: &Room,
+    query: &str,
+    own: &UserId,
+    texts: &Texts,
+    mut report: impl FnMut(Vec<Message>),
+) -> anyhow::Result<Vec<Message>> {
+    /// How often it is told.
+    const PAUSE: Duration = Duration::from_millis(300);
+    let query = index_query(query);
+    let client = room.client();
+    let Some(client_cache) = client.event_cache().filter(|_| !query.is_empty()) else {
+        return Ok(Vec::new());
+    };
+    let (cache, _tasks) = client_cache.room(room.room_id()).await.into_anyhow()?;
+    let mut held = texts.held.lock().await;
+    let id = room.room_id().to_owned();
+    if held.as_ref().is_none_or(|held| !held.is_of(&id)) {
+        let store = client.event_cache_store().clone();
+        let news = client_cache.subscribe_to_room_generic_updates();
+        *held = Some(crate::texts::Held::new(id, store, news));
+    }
+    let held = held.as_mut().expect("it is there now");
+    held.refresh().await?;
+    let mut messages = Vec::new();
+    let mut seen = HashSet::new();
+    let (mut told, mut last) = (0, web_time::Instant::now());
+    let mut ix = 0;
+    while ix < held.len() {
+        let Some(texts) = held.texts(ix).await? else {
+            // What was read is still held, and what was found is in `seen`.
+            held.refresh().await?;
+            ix = 0;
+            continue;
+        };
+        ix += 1;
+        for event_id in matching(texts, &query, &HashSet::new()) {
+            if !seen.insert(event_id.clone()) {
+                continue;
+            }
+            // An edit may have taken the words out again.
+            if let Some((message, text)) = describe(room, &cache, &event_id, own).await
+                && holds(&text, &query)
+            {
+                messages.push(message);
+                if messages.len() == LIMIT {
+                    return Ok(messages);
+                }
+            }
+        }
+        if messages.len() > told && last.elapsed() > PAUSE {
+            (told, last) = (messages.len(), web_time::Instant::now());
+            report(messages.clone());
         }
     }
     Ok(messages)
@@ -337,7 +411,8 @@ async fn look(
             }
         }
     }
-    let mut candidates = candidates(events, query, &looked.wanted);
+    let texts: Vec<Text> = events.iter().filter_map(Text::of).collect();
+    let mut candidates = matching(&texts, query, &looked.wanted);
     candidates.retain(|id| !looked.done.contains(id));
     let mut messages = Vec::new();
     for id in candidates {
@@ -354,29 +429,46 @@ async fn look(
     messages
 }
 
-/// The messages that `events` say may match: those whose text does, those an
-/// edit gives such a text, and `wanted` ones. In the order of `events`, each
+/// A text that a message has, or that an edit gives it.
+#[derive(Clone, Debug)]
+pub(crate) struct Text {
+    message: OwnedEventId,
+    edit: bool,
+    pub(crate) text: String,
+}
+
+impl Text {
+    pub(crate) fn of(event: &TimelineEvent) -> Option<Self> {
+        let message = original(event.raw())?;
+        Some(match message.content.relates_to {
+            Some(Relation::Replacement(edit)) => Self {
+                message: edit.event_id,
+                edit: true,
+                text: edit.new_content.msgtype.body().to_owned(),
+            },
+            _ => Self {
+                message: message.event_id,
+                edit: false,
+                text: message.content.msgtype.body().to_owned(),
+            },
+        })
+    }
+}
+
+/// The messages that `texts` say may match: those whose text does, those an
+/// edit gives such a text, and `wanted` ones. In the order of `texts`, each
 /// once.
-fn candidates(
-    events: &[TimelineEvent],
+fn matching<'a>(
+    texts: impl IntoIterator<Item = &'a Text>,
     query: &str,
     wanted: &HashSet<OwnedEventId>,
 ) -> Vec<OwnedEventId> {
     let mut seen = HashSet::new();
-    events
-        .iter()
-        .filter_map(|event| {
-            let message = original(event.raw())?;
-            match message.content.relates_to {
-                Some(Relation::Replacement(edit)) => {
-                    holds(edit.new_content.msgtype.body(), query).then_some(edit.event_id)
-                }
-                _ => (wanted.contains(&message.event_id)
-                    || holds(message.content.msgtype.body(), query))
-                .then_some(message.event_id),
-            }
-        })
-        .filter(|id| seen.insert(id.clone()))
+    texts
+        .into_iter()
+        .filter(|text| !text.edit && wanted.contains(&text.message) || holds(&text.text, query))
+        .filter(|text| seen.insert(&text.message))
+        .map(|text| text.message.clone())
         .collect()
 }
 
@@ -387,52 +479,6 @@ fn holds(text: &str, query: &str) -> bool {
 
 fn time_of(event: &TimelineEvent) -> Option<i64> {
     Some(i64::from(event.timestamp()?.0))
-}
-
-/// The events the index finds for `query`, best first.
-#[cfg(not(target_family = "wasm"))]
-async fn matching(
-    room: &Room,
-    _cache: &RoomEventCache,
-    query: &str,
-) -> anyhow::Result<Vec<OwnedEventId>> {
-    let page = room.search(query, LIMIT, None).await?;
-    Ok(page.events.into_iter().map(|(_, id)| id).collect())
-}
-
-/// The messages this browser saved whose text holds every word of `query`,
-/// newest first. There is no search index here: they are searched as they
-/// are.
-#[cfg(target_family = "wasm")]
-async fn matching(
-    room: &Room,
-    cache: &RoomEventCache,
-    query: &str,
-) -> anyhow::Result<Vec<OwnedEventId>> {
-    let mut events = match saved(room).await {
-        Ok(events) => events,
-        Err(e) => {
-            log::warn!("could not read the saved messages to search them: {e:#}");
-            Vec::new()
-        }
-    };
-    events.extend(cache.events().await.into_anyhow()?);
-    events.sort_by_key(|event| std::cmp::Reverse(time_of(event)));
-    let mut found = candidates(&events, query, &HashSet::new());
-    found.truncate(LIMIT);
-    Ok(found)
-}
-
-/// The room's messages in this browser's store.
-#[cfg(target_family = "wasm")]
-async fn saved(room: &Room) -> anyhow::Result<Vec<TimelineEvent>> {
-    use matrix_sdk_common::cross_process_lock::MappedCrossProcessLockState::{Clean, Dirty};
-    let client = room.client();
-    let (Clean(store) | Dirty(store)) = client.event_cache_store().lock().await.into_anyhow()?;
-    store
-        .get_room_events(room.room_id(), Some("m.room.message"), None)
-        .await
-        .into_anyhow()
 }
 
 fn original(
@@ -505,7 +551,8 @@ mod tests {
                 .iter()
                 .map(|id| EventId::parse(id).unwrap())
                 .collect();
-            candidates(&events, &index_query("soup, lunch"), &wanted)
+            let texts: Vec<Text> = events.iter().filter_map(Text::of).collect();
+            matching(&texts, &index_query("soup, lunch"), &wanted)
                 .iter()
                 .map(ToString::to_string)
                 .collect::<Vec<_>>()
