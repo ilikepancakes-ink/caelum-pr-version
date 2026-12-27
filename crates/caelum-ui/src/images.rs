@@ -12,7 +12,7 @@ use std::sync::Arc;
 use crate::zoom::px;
 use gpui::{
     App, AppContext as _, Context, Entity, Global, ImageCacheError, ImageSource, RenderImage,
-    Styled as _, StyledImage as _, Subscription, WeakEntity,
+    SharedString, Styled as _, StyledImage as _, Subscription, WeakEntity,
 };
 use imagesize::ImageType;
 
@@ -107,7 +107,13 @@ impl Picture {
     }
 
     pub fn cover(self, width: f32, height: f32) -> gpui::Img {
-        gpui::img(self.source(width, height))
+        self.cover_after(None, width, height)
+    }
+
+    /// [`cover`](Self::cover), with the blurred picture of a BlurHash shown
+    /// while this one is being decoded.
+    pub fn cover_after(self, blurhash: Option<String>, width: f32, height: f32) -> gpui::Img {
+        gpui::img(self.source(width, height, blurhash))
             .w(px(width))
             .h(px(height))
             .object_fit(gpui::ObjectFit::Cover)
@@ -115,7 +121,7 @@ impl Picture {
 
     /// The whole picture, as large as fits `width` × `height`.
     pub fn contain(self, width: f32, height: f32) -> gpui::Img {
-        gpui::img(self.source(width, height))
+        gpui::img(self.source(width, height, None))
             .w(px(width))
             .h(px(height))
             .object_fit(gpui::ObjectFit::Contain)
@@ -123,8 +129,9 @@ impl Picture {
 
     /// The frames as [`Pictures`] shares them. They go by the physical size,
     /// so moving a window between screens picks up the new pixel density.
-    fn source(self, width: f32, height: f32) -> ImageSource {
+    fn source(self, width: f32, height: f32, blurhash: Option<String>) -> ImageSource {
         let Self { kind, bytes, hash } = self;
+        let blurhash = blurhash.map(SharedString::from);
         ImageSource::from(move |window: &mut gpui::Window, cx: &mut gpui::App| {
             let scale = window.scale_factor() * crate::zoom::factor();
             let pixels = |side: f32| ((side * scale).round() as u32).max(1);
@@ -144,9 +151,51 @@ impl Picture {
                     }
                 },
             );
-            shown.read(cx).decoded.read(cx).0.clone()
+            let picture = shown.read(cx).decoded.read(cx).0.clone();
+            picture.or_else(|| blurred_frame(blurhash.as_ref()?, (width, height), window, cx))
         })
     }
+}
+
+/// The blurred picture that a BlurHash stands for, filling a box of this size
+/// until the picture itself is there. `None` for a text that is no hash.
+pub fn blurred(hash: &str, width: f32, height: f32) -> Option<gpui::Img> {
+    // Cheap enough to see now whether it is one.
+    caelum_image::blurhash::decode(hash, 1, 1)?;
+    let hash = SharedString::from(hash.to_owned());
+    let source = ImageSource::from(move |window: &mut gpui::Window, cx: &mut App| {
+        blurred_frame(&hash, (width, height), window, cx)
+    });
+    Some(
+        gpui::img(source)
+            .w(px(width))
+            .h(px(height))
+            .object_fit(gpui::ObjectFit::Fill),
+    )
+}
+
+/// The pixels of a BlurHash for a box of this shape, kept for as long as the
+/// element that asks shows them.
+fn blurred_frame(
+    hash: &SharedString,
+    shape: (f32, f32),
+    window: &mut gpui::Window,
+    cx: &mut App,
+) -> Option<Loaded> {
+    let mut key = DefaultHasher::new();
+    (hash, shape.0.to_bits(), shape.1.to_bits()).hash(&mut key);
+    let hash = hash.clone();
+    let shown = window.use_keyed_state(("blurred", key.finish()), cx, |_, cx| {
+        cx.on_release(|image: &mut Option<Arc<RenderImage>>, cx| {
+            if let Some(image) = image.take() {
+                cx.drop_image(image, None);
+            }
+        })
+        .detach();
+        let frame = caelum_image::blurred(&hash, shape)?;
+        Some(Arc::new(RenderImage::new(vec![frame])))
+    });
+    shown.read(cx).clone().map(Ok)
 }
 
 /// The picture in `bytes` decoded as `key` says, now on its way if it was not.
@@ -220,7 +269,7 @@ mod tests {
         }
         let bytes = include_bytes!("../../caelum-image/tests/images/two.png");
         let ImageSource::Custom(load) =
-            Picture::new(ImageType::Png, Arc::new(bytes.to_vec())).source(6., 6.)
+            Picture::new(ImageType::Png, Arc::new(bytes.to_vec())).source(6., 6., None)
         else {
             unreachable!()
         };
@@ -257,6 +306,41 @@ mod tests {
         // GPUI releases entities dropped during a test draw on the next update.
         cx.update(|_, _| {});
         cx.update(|window, _| assert!(!window.has_image_atlas_entry(&frames)));
+    }
+
+    #[gpui::test]
+    fn a_blurred_picture_shows_until_the_real_one_is_decoded(cx: &mut gpui::TestAppContext) {
+        use gpui::{Context, IntoElement, Render, Window, img};
+        use std::{cell::RefCell, rc::Rc};
+
+        struct View(ImageSource);
+        impl Render for View {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                img(self.0.clone())
+            }
+        }
+        let hash = "LEHV6nWB2yk8pyo0adR*.7kCMdnj";
+        assert!(blurred(hash, 6., 6.).is_some());
+        assert!(blurred("a picture", 6., 6.).is_none());
+        let bytes = include_bytes!("../../caelum-image/tests/images/two.png");
+        let ImageSource::Custom(load) = Picture::new(ImageType::Png, Arc::new(bytes.to_vec()))
+            .source(6., 6., Some(hash.to_owned()))
+        else {
+            unreachable!()
+        };
+        let frames = Rc::new(RefCell::new(Vec::new()));
+        let shown = frames.clone();
+        let picture = ImageSource::from(move |window: &mut Window, cx: &mut gpui::App| {
+            let result = load(window, cx);
+            let frame = result.as_ref().and_then(|r| r.as_ref().ok());
+            shown.borrow_mut().push(frame.map(|f| f.frame_count()));
+            result
+        });
+        cx.add_window_view(|_, _| View(picture));
+        cx.run_until_parked();
+        let frames = frames.borrow();
+        assert_eq!(frames.first(), Some(&Some(1)), "{frames:?}");
+        assert_eq!(frames.last(), Some(&Some(2)), "{frames:?}");
     }
 
     #[gpui::test]

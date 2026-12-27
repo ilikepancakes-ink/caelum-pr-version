@@ -172,7 +172,7 @@ for the event types and endpoints below.
 | [MSC4559](https://github.com/matrix-org/matrix-spec-proposals/pull/4559) | Presence in sliding sync | 📅 | | See presence above. |
 | [MSC4274](https://github.com/matrix-org/matrix-spec-proposals/pull/4274) | Galleries | 📅 | | |
 | [MSC4193](https://github.com/matrix-org/matrix-spec-proposals/pull/4193) | Spoilers on media | 📅 | | |
-| [MSC2448](https://github.com/matrix-org/matrix-spec-proposals/pull/2448) | BlurHash | 📅 | | |
+| [MSC2448](https://github.com/matrix-org/matrix-spec-proposals/pull/2448) | BlurHash | 🟡 | 0.1.0 | Sent and read as `xyz.amorgan.blurhash`. Pictures show it while they load, and behind "Show picture" where they do not show by themselves; videos have it read but show as files until their thumbnail is there. Sent with pictures that are not see-through; sent videos, stickers and profile pictures have none. |
 | [MSC4568](https://github.com/matrix-org/matrix-spec-proposals/pull/4568) | Keypad tones in calls | 📅 | | |
 | [MSC2747](https://github.com/matrix-org/matrix-spec-proposals/pull/2747) | Transfers in calls | 📅 | | |
 | [MSC1767](https://github.com/matrix-org/matrix-spec-proposals/pull/1767) | Extensible events | ❌ | | Not until servers and other clients adopt it. |

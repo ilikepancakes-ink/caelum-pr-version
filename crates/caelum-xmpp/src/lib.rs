@@ -2165,9 +2165,7 @@ impl Session {
             duration_ms,
             waveform: waveform.unwrap_or_default(),
             voice: voice_message,
-            sticker: false,
-            sticker_pack: None,
-            has_thumbnail: false,
+            ..Default::default()
         });
         if let Some(room) = self.rooms.get(&to) {
             echo.sender_name = room.nick.clone();

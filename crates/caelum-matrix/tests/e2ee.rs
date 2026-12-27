@@ -2464,6 +2464,8 @@ async fn send_and_fetch_files() {
     .expect("the friend never received the picture");
     assert!(thumbnail.thumbnail_source.is_some(), "{thumbnail:?}");
     assert_eq!(thumbnail.is_animated, Some(false));
+    let blurhash = thumbnail.blurhash.expect("a BlurHash");
+    assert_eq!(blurhash.len(), 28, "{blurhash}");
     let thumbnail = thumbnail.thumbnail_info.expect("thumbnail info");
     assert_eq!(
         (thumbnail.width, thumbnail.height),

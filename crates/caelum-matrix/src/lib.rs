@@ -2575,6 +2575,7 @@ fn send_attachment(
         if let Some(AttachmentInfo::Image(info)) = &mut config.info {
             let looks = Looks::of(&bytes).await;
             config.thumbnail = looks.thumbnail;
+            info.blurhash = looks.blurhash;
             info.is_animated = looks.animated;
         }
         let filename = path
@@ -2606,6 +2607,9 @@ fn send_attachment(
 struct Looks {
     /// For one larger than [`THUMBNAIL_SIZE`].
     thumbnail: Option<Thumbnail>,
+    /// Its colours, which show before even the thumbnail is there
+    /// (MSC2448).
+    blurhash: Option<String>,
     /// Whether it moves, which a thumbnail does not show (MSC4230).
     animated: Option<bool>,
 }
@@ -2624,9 +2628,9 @@ impl Looks {
     }
 
     fn read(bytes: &[u8]) -> Self {
-        let made = caelum_image::thumbnail(bytes, THUMBNAIL_SIZE).unwrap_or_else(|e| {
+        let (made, blurhash) = caelum_image::likeness(bytes, THUMBNAIL_SIZE).unwrap_or_else(|e| {
             log::warn!("no thumbnail: {e:#}");
-            None
+            (None, None)
         });
         let thumbnail = made.and_then(|thumbnail| {
             Some(Thumbnail {
@@ -2639,6 +2643,7 @@ impl Looks {
         });
         Self {
             thumbnail,
+            blurhash,
             animated: caelum_image::animated(bytes),
         }
     }

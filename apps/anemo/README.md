@@ -59,9 +59,10 @@ spec features and MSCs one by one.
   members; their clients notify them (`m.mentions`). `@room` mentions
   everyone, where your power level allows.
 - Images in the timeline, and sending files and images (encrypted in encrypted
-  rooms), large pictures with a thumbnail. What you type goes with the file as
-  its caption. A large file's message goes ahead of the file (MSC2246), so
-  that what you write next does not wait for it.
+  rooms), large pictures with a thumbnail. A picture's blurred colours show
+  while it loads (BlurHash). What you type goes with the file as its caption.
+  A large file's message goes ahead of the file (MSC2246), so that what you
+  write next does not wait for it.
 - Reactions (MSC2677), replies, and editing and deleting your own messages:
   tap or click a message for its actions.
 - Spaces: the rail at the window's edge holds Home and your spaces. A space's

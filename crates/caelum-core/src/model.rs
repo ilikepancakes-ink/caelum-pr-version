@@ -1456,6 +1456,9 @@ pub struct Attachment {
     pub sticker_pack: Option<String>,
     /// The message holds a small picture of the file (XMPP).
     pub has_thumbnail: bool,
+    /// The colours of an image or video, to show before it is there, as a
+    /// BlurHash (Matrix).
+    pub blurhash: Option<String>,
 }
 
 impl Attachment {

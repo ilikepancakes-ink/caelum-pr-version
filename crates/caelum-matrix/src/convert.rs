@@ -858,6 +858,7 @@ fn content(content: &TimelineItemContent) -> Option<Content> {
                     size: info.size.map(u64::from),
                     dimensions,
                     sticker: true,
+                    blurhash: info.blurhash.clone(),
                     ..Default::default()
                 }),
             )
@@ -910,14 +911,18 @@ pub fn message_type(msgtype: &MessageType) -> (MessageKind, String, Option<Attac
         MessageType::ServerNotice(n) => (MessageKind::Text, n.body.clone(), None),
         MessageType::Image(i) => {
             let info = i.info.as_deref();
-            media(
+            let mut image = media(
                 AttachmentKind::Image,
                 i.filename(),
                 i.caption(),
                 info.and_then(|i| i.mimetype.clone()),
                 uint(info.and_then(|i| i.size)),
                 info.and_then(|i| pixels(i.width, i.height)),
-            )
+            );
+            if let Some(attachment) = &mut image.2 {
+                attachment.blurhash = info.and_then(|i| i.blurhash.clone());
+            }
+            image
         }
         MessageType::Video(v) => {
             let info = v.info.as_deref();
@@ -931,6 +936,7 @@ pub fn message_type(msgtype: &MessageType) -> (MessageKind, String, Option<Attac
             );
             if let Some(attachment) = &mut video.2 {
                 attachment.duration_ms = info.and_then(|i| i.duration).map(ms);
+                attachment.blurhash = info.and_then(|i| i.blurhash.clone());
             }
             video
         }
@@ -1247,6 +1253,22 @@ mod tests {
         };
         assert_eq!(said.line(ConversationKind::Group), "Ann: hello");
         assert_eq!(said.line(ConversationKind::Direct), "hello");
+    }
+
+    #[test]
+    fn a_picture_brings_its_colors() {
+        let hash = "LEHV6nWB2yk8pyo0adR*.7kCMdnj";
+        for kind in ["m.image", "m.video"] {
+            let content: MessageType = serde_json::from_value(serde_json::json!({
+                "msgtype": kind,
+                "body": "a file",
+                "url": "mxc://example.org/a",
+                "info": { "xyz.amorgan.blurhash": hash },
+            }))
+            .unwrap();
+            let attachment = message_type(&content).2.unwrap();
+            assert_eq!(attachment.blurhash.as_deref(), Some(hash), "{kind}");
+        }
     }
 
     #[test]

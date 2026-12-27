@@ -593,6 +593,7 @@ pub fn populate(chat: &Entity<ChatState>, cx: &mut App) -> ConversationId {
                 mime: Some("image/bmp".into()),
                 size: Some(192_054),
                 dimensions: Some((320, 200)),
+                blurhash: Some("LEHV6nWB2yk8pyo0adR*.7kCMdnj".into()),
                 ..Default::default()
             });
             m

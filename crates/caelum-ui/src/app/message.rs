@@ -979,6 +979,17 @@ impl CaelumApp {
                 .gap_1()
                 .relative()
                 .bg(palette.muted);
+            // Its colours, until it is there.
+            let blurred = |w: f32, h: f32| {
+                let hash = attachment.blurhash.as_deref()?;
+                Some(
+                    crate::images::blurred(hash, w, h)?
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .rounded(px(8.)),
+                )
+            };
             return match preview {
                 Some(Preview::Ready { image, .. }) => frame
                     .id(gpui::ElementId::Name(format!("open-{}", message.id).into()))
@@ -992,7 +1003,7 @@ impl CaelumApp {
                     })
                     .child(
                         image
-                            .cover(w, h)
+                            .cover_after(attachment.blurhash.clone(), w, h)
                             .id("attachment")
                             .with_fallback(|| {
                                 div().child("Cannot display image").into_any_element()
@@ -1035,12 +1046,17 @@ impl CaelumApp {
                 }
                 Some(Preview::Hidden) => {
                     let id = message.id.clone();
+                    // At least what the button takes.
+                    let (w, h) = (w.max(160.), h.max(48. + space::CHIP));
+                    let blurred = blurred(w, h);
                     frame
-                        // At least what the button takes.
-                        .w(px(w.max(160.)))
-                        .h(px(h).max(px(48. + space::CHIP)))
+                        .w(px(w))
+                        .h(px(h))
                         .p_2()
-                        .child(icon(Icon::Image, 22., palette.muted_foreground))
+                        .when(blurred.is_none(), |d| {
+                            d.child(icon(Icon::Image, 22., palette.muted_foreground))
+                        })
+                        .children(blurred)
                         .child(
                             action_chip(
                                 format!("show-{}", message.id),
@@ -1063,25 +1079,40 @@ impl CaelumApp {
                         )
                         .into_any_element()
                 }
-                Some(Preview::Loading) | None => frame
-                    .child(icon(Icon::Image, 22., palette.muted_foreground))
-                    // A small picture's box has room for the icon alone.
-                    .when(w >= 140. && h >= 56., |d| {
-                        d.child(div().t_meta().text_color(palette.muted_foreground).child(
-                            if message.state == MessageState::Sending {
-                                "Uploading…".to_owned()
-                            } else {
-                                match self.chat.read(cx).download(&message.id) {
-                                    Some((received, total)) => format!(
-                                        "Loading image… {}",
-                                        media::progress(received, total)
-                                    ),
-                                    None => "Loading image…".to_owned(),
-                                }
-                            },
-                        ))
-                    })
-                    .into_any_element(),
+                Some(Preview::Loading) | None => {
+                    let blurred = blurred(w, h);
+                    let progress = match self.chat.read(cx).download(&message.id) {
+                        _ if message.state == MessageState::Sending => {
+                            Some("Uploading…".to_owned())
+                        }
+                        Some((received, total)) => Some(format!(
+                            "Loading image… {}",
+                            media::progress(received, total)
+                        )),
+                        // The blurred picture says as much.
+                        None => blurred.is_none().then(|| "Loading image…".to_owned()),
+                    };
+                    let over = blurred.is_some();
+                    frame
+                        .when(!over, |d| {
+                            d.child(icon(Icon::Image, 22., palette.muted_foreground))
+                        })
+                        .children(blurred)
+                        // A small picture's box has room for the icon alone.
+                        .children(progress.filter(|_| w >= 140. && h >= 56.).map(|progress| {
+                            div()
+                                .t_meta()
+                                .text_color(palette.muted_foreground)
+                                .when(over, |d| {
+                                    d.px_2()
+                                        .py_0p5()
+                                        .rounded_full()
+                                        .bg(palette.background.opacity(0.85))
+                                })
+                                .child(progress)
+                        }))
+                        .into_any_element()
+                }
             };
         }
         let download = self.chat.read(cx).download(&message.id);

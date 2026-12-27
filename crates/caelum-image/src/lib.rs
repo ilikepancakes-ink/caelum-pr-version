@@ -12,6 +12,7 @@
 //! there is a future that pauses between frames and lets the page paint and
 //! take input. Elsewhere it runs on a background thread in one go.
 
+pub mod blurhash;
 pub mod qr;
 
 use std::io::Cursor;
@@ -45,6 +46,12 @@ const FRAME_BUDGET: usize = 64 * 1024 * 1024;
 /// The smallest copy [`decode_levels`] makes is no larger than this either
 /// way.
 const SMALLEST_LEVEL: u32 = 512;
+/// The longer side of the copy of a picture that its blurhash is made of.
+const HASHED: u32 = 32;
+/// The longer side of what is made of a hash. The graphics card enlarges it
+/// smoothly, but its outermost pixels run into what is beside them, which
+/// shows as an edge when they are large.
+const BLURRED: u32 = 160;
 
 /// Decodes a picture to be shown at `target` device pixels, cropped like
 /// GPUI's `ObjectFit::Cover`. Frames come out in BGRA, the channel order of
@@ -240,21 +247,48 @@ pub struct Thumbnail {
 /// it is see-through. `None` when the picture fits already. It decodes the
 /// whole picture, so it belongs on a background thread.
 pub fn thumbnail(bytes: &[u8], max: u32) -> Result<Option<Thumbnail>> {
+    match fits(bytes, max)? {
+        true => Ok(None),
+        false => shrunk(&upright(bytes)?, max).map(Some),
+    }
+}
+
+/// A picture's [`thumbnail`], and its [`blurhash`] where it has one.
+pub fn likeness(bytes: &[u8], max: u32) -> Result<(Option<Thumbnail>, Option<String>)> {
+    let fits = fits(bytes, max)?;
+    let image = upright(bytes)?;
+    let thumbnail = match fits {
+        true => None,
+        false => Some(shrunk(&image, max)?),
+    };
+    let blurred = blurhash::encode(&image.thumbnail(HASHED, HASHED).into_rgba8());
+    Ok((thumbnail, blurred))
+}
+
+/// Whether a picture that may be decoded is no larger than `max` pixels
+/// either way.
+fn fits(bytes: &[u8], max: u32) -> Result<bool> {
     let size = imagesize::blob_size(bytes).context("Not a picture this app can read")?;
     let (width, height) = (size.width as u64, size.height as u64);
     ensure!(
         width.saturating_mul(height) <= u64::from(MAX_STILL_PIXELS),
         "Image too large"
     );
-    if width <= u64::from(max) && height <= u64::from(max) {
-        return Ok(None);
-    }
+    Ok(width <= u64::from(max) && height <= u64::from(max))
+}
+
+/// A picture's first frame, turned as its file says.
+fn upright(bytes: &[u8]) -> Result<DynamicImage> {
     let mut decoder = image::ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()?
         .into_decoder()?;
     let orientation = decoder.orientation()?;
     let mut image = DynamicImage::from_decoder(decoder)?;
     image.apply_orientation(orientation);
+    Ok(image)
+}
+
+fn shrunk(image: &DynamicImage, max: u32) -> Result<Thumbnail> {
     let pixels = image.thumbnail(max, max).into_rgba8();
     let (width, height) = pixels.dimensions();
     let see_through = pixels.pixels().any(|p| p.0[3] < u8::MAX);
@@ -271,12 +305,25 @@ pub fn thumbnail(bytes: &[u8], max: u32) -> Result<Option<Thumbnail>> {
             .context("Could not write the thumbnail")?;
         "image/jpeg"
     };
-    Ok(Some(Thumbnail {
+    Ok(Thumbnail {
         data,
         mime,
         width,
         height,
-    }))
+    })
+}
+
+/// The picture a [`blurhash`] stands for, blurred, to fill a box of this
+/// shape with, in BGRA as from [`decode`]. `None` for a text that is no
+/// hash.
+pub fn blurred(hash: &str, shape: (f32, f32)) -> Option<Frame> {
+    let scale = BLURRED as f32 / shape.0.max(shape.1).max(1.);
+    let side = |length: f32| ((length * scale).round() as u32).clamp(1, BLURRED);
+    let mut pixels = blurhash::decode(hash, side(shape.0), side(shape.1))?;
+    for pixel in pixels.pixels_mut() {
+        pixel.0.swap(0, 2);
+    }
+    Some(Frame::new(pixels))
 }
 
 /// [`decode`] in one go, for a background thread. Only the browser build
@@ -860,6 +907,24 @@ mod tests {
         assert_eq!(levels.len(), 1);
         assert_eq!(levels[0].len(), 2);
         assert_eq!(levels[0][0].buffer().dimensions(), (16, 16));
+    }
+
+    #[test]
+    fn a_likeness_has_a_hash_whatever_the_size() {
+        let picture = |side: u32| {
+            let pixels = RgbaImage::from_pixel(side, side, Rgba([200, 10, 10, 255]));
+            png(pixels).unwrap()
+        };
+        let (thumbnail, small) = likeness(&picture(20), 100).unwrap();
+        assert!(thumbnail.is_none());
+        let (thumbnail, large) = likeness(&picture(200), 100).unwrap();
+        assert_eq!(thumbnail.unwrap().width, 100);
+        assert_eq!(small, large);
+        let frame = blurred(&small.unwrap(), (300., 150.)).unwrap();
+        assert_eq!(frame.buffer().dimensions(), (BLURRED, BLURRED / 2));
+        let [b, g, r, _] = frame.buffer().get_pixel(9, 9).0;
+        assert!(r > 190 && g < 30 && b < 30, "{r} {g} {b}");
+        assert!(blurred("no hash", (1., 1.)).is_none());
     }
 
     #[test]
