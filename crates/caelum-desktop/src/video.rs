@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use caelum_audio::Audio;
-use caelum_core::Arriving;
+use caelum_core::{Arriving, Still, StillReader};
 use caelum_ui::{PlaybackStatus, VideoDevice, VideoFrame, VideoPlayer, VideoStatus};
 
 use caelum_video::Source;
@@ -43,6 +43,29 @@ impl DesktopVideo {
             caelum_video::Player::open(source, self.0.clone()).map_err(|e| format!("{e:#}"))?;
         Ok(Rc::new(Player(player)))
     }
+}
+
+/// Finds out what a video looks like, on a thread of its own.
+pub fn still_reader() -> StillReader {
+    Arc::new(|path, max| {
+        let (found, still) = async_channel::bounded(1);
+        let read = move || match caelum_video::still(&path, (max, max)) {
+            Ok(still) => {
+                let _ = found.try_send(Still {
+                    size: still.size,
+                    duration_ms: still.duration.map(ms),
+                    picture_size: (still.frame.width, still.frame.height),
+                    bgra: still.frame.bgra,
+                });
+            }
+            Err(e) => log::info!("no picture of a video: {e:#}"),
+        };
+        let thread = std::thread::Builder::new().name("caelum-still".into());
+        if let Err(e) = thread.spawn(read) {
+            log::warn!("no picture of a video: {e}");
+        }
+        still
+    })
 }
 
 struct Player(caelum_video::Player);

@@ -34,7 +34,7 @@ const FAR_BEHIND: Micros = 1_000_000;
 /// once rather than bit by bit.
 const APART: Micros = 80_000;
 /// A file whose first this many pictures are all damaged does not play.
-const MOST_DAMAGED: usize = 60;
+pub(crate) const MOST_DAMAGED: usize = 60;
 /// No encoded picture is larger.
 const LARGEST_SAMPLE: u32 = 64 * 1024 * 1024;
 /// Once the film ran into what is still downloading, it goes on when this
@@ -121,7 +121,7 @@ struct Clock {
     shown: u32,
 }
 
-fn duration(at: Micros) -> Duration {
+pub(crate) fn duration(at: Micros) -> Duration {
     Duration::from_micros(at.max(0) as u64)
 }
 
@@ -604,7 +604,13 @@ impl Supply {
     }
 }
 
-fn read(input: &mut dyn Input, offset: u64, size: u32, into: &mut Vec<u8>) -> Result<()> {
+/// Reads an encoded picture or piece of sound.
+pub(crate) fn read(
+    input: &mut dyn Input,
+    offset: u64,
+    size: u32,
+    into: &mut Vec<u8>,
+) -> Result<()> {
     ensure!(size <= LARGEST_SAMPLE, "a sample of {size} bytes");
     into.resize(size as usize, 0);
     input.seek(SeekFrom::Start(offset))?;

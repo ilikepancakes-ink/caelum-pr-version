@@ -113,6 +113,8 @@ pub struct BackendContext {
     pub can_scan_qr: Arc<AtomicBool>,
     /// Follows the device, to share where it goes, where the platform can.
     pub follow_location: Option<crate::LocationFollower>,
+    /// Finds out what a video looks like, where the platform plays them.
+    pub read_still: Option<crate::StillReader>,
 }
 
 impl BackendContext {
@@ -247,6 +249,7 @@ pub fn account_channels(
         storage,
         can_scan_qr: Arc::default(),
         follow_location: None,
+        read_still: None,
     };
     (handle, ctx)
 }

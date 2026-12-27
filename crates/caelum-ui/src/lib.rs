@@ -197,6 +197,8 @@ pub struct PlatformHooks {
     pub audio: Option<Rc<dyn AudioDevice>>,
     /// Plays videos. Without it, they open in another app.
     pub video: Option<Rc<dyn VideoDevice>>,
+    /// Finds out what a video looks like, to send that along with it.
+    pub read_still: Option<caelum_core::StillReader>,
     /// Opens a downloaded image, video or audio file in another app, where
     /// GPUI's `open_with_system` cannot (Android).
     pub open_file: Option<FileOpener>,

@@ -60,8 +60,9 @@ spec features and MSCs one by one.
   everyone, where your power level allows.
 - Coloured text and parts that unfold, in messages from others.
 - Images in the timeline, and sending files and images (encrypted in encrypted
-  rooms), large pictures with a thumbnail. A picture's blurred colours show
-  while it loads (BlurHash). What you type goes with the file as its caption.
+  rooms), large pictures with a thumbnail, and videos with their first picture,
+  size and length. A picture's blurred colours show while it loads (BlurHash).
+  What you type goes with the file as its caption.
   Files can go as spoilers, which show the reason you give, if any, until their
   reader asks to see them, and several as one message.
   A large file's message goes ahead of the file (MSC2246), so that what you

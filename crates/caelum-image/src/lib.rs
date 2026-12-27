@@ -273,6 +273,23 @@ pub fn likeness(bytes: &[u8], max: u32) -> Result<(Option<Thumbnail>, Option<Str
     Ok((thumbnail, blurred))
 }
 
+/// A picture of a video of this size, in BGRA, as a [`thumbnail`] of at most
+/// `max` pixels both ways, and its [`blurhash`].
+pub fn still(
+    (width, height): (u32, u32),
+    mut bgra: Vec<u8>,
+    max: u32,
+) -> Result<(Thumbnail, Option<String>)> {
+    for pixel in bgra.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+    let picture =
+        RgbaImage::from_raw(width, height, bgra).context("a picture smaller than it says")?;
+    let picture = DynamicImage::ImageRgba8(picture);
+    let blurred = blurhash::encode(&picture.thumbnail(HASHED, HASHED).into_rgba8());
+    Ok((shrunk(&picture, max.min(width.max(height)))?, blurred))
+}
+
 /// Whether a picture that may be decoded is no larger than `max` pixels
 /// either way.
 fn fits(bytes: &[u8], max: u32) -> Result<bool> {
@@ -933,6 +950,25 @@ mod tests {
         let [b, g, r, _] = frame.buffer().get_pixel(9, 9).0;
         assert!(r > 190 && g < 30 && b < 30, "{r} {g} {b}");
         assert!(blurred("no hash", (1., 1.)).is_none());
+    }
+
+    #[test]
+    fn a_videos_picture_becomes_a_thumbnail() {
+        let blue = |w: u32, h: u32| ((w, h), [200, 10, 10, 255].repeat((w * h) as usize));
+        let (size, bgra) = blue(300, 200);
+        let (thumbnail, hash) = still(size, bgra, 100).unwrap();
+        assert_eq!((thumbnail.width, thumbnail.height), (100, 67));
+        assert_eq!(thumbnail.mime, "image/jpeg");
+        let shown = image::load_from_memory(&thumbnail.data).unwrap();
+        let [r, g, b, _] = shown.into_rgba8().get_pixel(50, 30).0;
+        assert!(r < 20 && g < 20 && b > 190, "{r} {g} {b}");
+        assert!(hash.is_some());
+        // A small one goes along too, as the video shows nothing by itself.
+        let (size, bgra) = blue(30, 20);
+        let (thumbnail, _) = still(size, bgra, 100).unwrap();
+        assert_eq!((thumbnail.width, thumbnail.height), (30, 20));
+        let (_, bgra) = blue(30, 20);
+        assert!(still((30, 21), bgra, 100).is_err());
     }
 
     #[test]

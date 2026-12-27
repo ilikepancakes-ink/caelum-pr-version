@@ -5,8 +5,8 @@
 
 use std::sync::Arc;
 
-use caelum_core::{AttachmentKind, EventSink, LocalFile};
-use matrix_sdk::attachment::{AttachmentInfo, BaseFileInfo, BaseImageInfo};
+use caelum_core::{AttachmentKind, BackendContext, LocalFile, StillReader};
+use matrix_sdk::attachment::{AttachmentInfo, BaseFileInfo, BaseImageInfo, BaseVideoInfo};
 use matrix_sdk::ruma::events::Mentions;
 use matrix_sdk::ruma::events::room::message::{
     GalleryItemType, MessageType, TextMessageEventContent,
@@ -14,7 +14,7 @@ use matrix_sdk::ruma::events::room::message::{
 use matrix_sdk::ruma::{OwnedEventId, UInt};
 use matrix_sdk_ui::timeline::{AttachmentSource, GalleryConfig, GalleryItemInfo, Timeline};
 
-use crate::{Looks, spoiler};
+use crate::{looks, spoiler};
 
 /// How many files one message holds at most. An event is 64 KiB at most, and
 /// an encrypted picture with its thumbnail takes about 1.5 KiB of that, or 2
@@ -52,6 +52,10 @@ pub fn info(file: &LocalFile) -> AttachmentInfo {
             size,
             ..Default::default()
         }),
+        AttachmentKind::Video => AttachmentInfo::Video(BaseVideoInfo {
+            size,
+            ..Default::default()
+        }),
         _ => AttachmentInfo::File(BaseFileInfo { size }),
     }
 }
@@ -65,16 +69,16 @@ pub fn send(
     (caption, mentions): (Option<TextMessageEventContent>, Option<Mentions>),
     spoiler: Option<String>,
     in_reply_to: Option<OwnedEventId>,
-    events: &EventSink,
+    ctx: &BackendContext,
 ) {
-    let events = events.clone();
+    let (events, stills) = (ctx.events.clone(), ctx.read_still.clone());
     // Reading can take a while.
     caelum_core::rt::spawn(async move {
         let mut messages = files.chunks(MOST).peekable();
         while let Some(files) = messages.next() {
             let mut gallery = GalleryConfig::new();
             for file in files {
-                match item(file, spoiler.as_deref()).await {
+                match item(file, spoiler.as_deref(), stills.as_ref()).await {
                     Ok(item) => gallery = gallery.add_item(item),
                     Err(e) => {
                         events.error(format!("Could not send {}: {e}", file.name));
@@ -100,14 +104,15 @@ pub fn send(
     });
 }
 
-async fn item(file: &LocalFile, spoiler: Option<&str>) -> std::io::Result<GalleryItemInfo> {
+async fn item(
+    file: &LocalFile,
+    spoiler: Option<&str>,
+    stills: Option<&StillReader>,
+) -> std::io::Result<GalleryItemInfo> {
     let path = file.path.clone();
     let bytes = caelum_core::rt::spawn_blocking(move || caelum_core::fs::read(path)).await?;
     let mut attachment_info = info(file);
-    let mut thumbnail = None;
-    if let AttachmentInfo::Image(info) = &mut attachment_info {
-        thumbnail = Looks::of(&bytes).await.put_in(info);
-    }
+    let thumbnail = looks(&mut attachment_info, &file.path, &bytes, stills).await;
     Ok(GalleryItemInfo {
         source: AttachmentSource::Data {
             bytes,

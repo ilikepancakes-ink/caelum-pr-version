@@ -694,6 +694,7 @@ mod android {
             audio: Some(Rc::new(crate::audio::AndroidAudio)),
             calls: Some(Rc::new(crate::calls::AndroidCalls)),
             video: Some(Rc::new(crate::video::AndroidVideo)),
+            read_still: Some(crate::video::still_reader()),
             open_file: Some(Arc::new(crate::audio::open_file)),
             qr_scanner: Some(crate::qr::scanner()),
             locate: Some(crate::location::locator()),

@@ -180,6 +180,7 @@ fn hooks(root: &std::path::Path, camera: Option<caelum_ui::QrScanner>) -> caelum
         follow_location: location::follower(),
         audio: Some(Rc::new(audio::WebAudio::default())),
         video: Some(Rc::new(video::WebVideo)),
+        read_still: Some(video::still_reader()),
         calls: calls::device(),
         passphrase_changed: Some(Rc::new(|| {
             let told = web_sys::BroadcastChannel::new(&lock_channel())

@@ -654,6 +654,8 @@ pub struct ChatState {
     can_scan_qr: Arc<AtomicBool>,
     /// Follows where the device goes, if the platform can.
     follow_location: Option<caelum_core::LocationFollower>,
+    /// Finds out what a video looks like, if the platform can.
+    read_still: Option<caelum_core::StillReader>,
     /// Finds out whether there is a camera now, where that may change.
     camera_check: Option<crate::CameraCheck>,
     /// It is finding out.
@@ -710,16 +712,18 @@ impl EventEmitter<ChatEvent> for ChatState {}
 
 impl ChatState {
     pub fn new(storage: Storage, cx: &mut Context<Self>) -> Self {
-        Self::on_device(storage, false, None, cx)
+        Self::on_device(storage, false, None, None, cx)
     }
 
     /// With `can_scan_qr`, the platform scans QR codes, so verifications
     /// offer to scan the other side's code. With `follow_location`, the
-    /// user can share where they go.
+    /// user can share where they go, and with `read_still`, the videos they
+    /// send show before they play.
     pub fn on_device(
         storage: Storage,
         can_scan_qr: bool,
         follow_location: Option<caelum_core::LocationFollower>,
+        read_still: Option<caelum_core::StillReader>,
         cx: &mut Context<Self>,
     ) -> Self {
         let runtime = Runtime::new().expect("cannot start network runtime");
@@ -784,6 +788,7 @@ impl ChatState {
             notified: HashSet::new(),
             can_scan_qr: Arc::new(can_scan_qr.into()),
             follow_location,
+            read_still,
             camera_check: None,
             camera_asked: false,
             drafts,
@@ -1027,6 +1032,7 @@ impl ChatState {
             account_channels(id.clone(), mode, self.events.clone(), self.storage.clone());
         ctx.can_scan_qr = self.can_scan_qr.clone();
         ctx.follow_location = self.follow_location.clone();
+        ctx.read_still = self.read_still.clone();
         let task = self.runtime.spawn(caelum_core::run_account(ctx));
         if !self.window_active {
             handle.send(BackendCommand::SetInForeground(false));

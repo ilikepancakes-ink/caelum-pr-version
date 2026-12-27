@@ -2623,8 +2623,9 @@ const THUMBNAIL_SIZE: u32 = 800;
 
 /// Uploads the file at `path` and sends it through the send queue, whose
 /// local echo shows meanwhile. A large one follows its message where the
-/// server allows that (see [`uploads`]). A large picture goes with a thumbnail, which
-/// clients show in the timeline instead of downloading the whole.
+/// server allows that (see [`uploads`]). A large picture and a video go with a
+/// thumbnail, which clients show in the timeline instead of downloading the
+/// whole.
 fn send_attachment(
     timeline: Arc<Timeline>,
     uploads: uploads::Uploads,
@@ -2632,9 +2633,9 @@ fn send_attachment(
     mime: mime::Mime,
     mut config: AttachmentConfig,
     name: String,
-    events: &EventSink,
+    ctx: &BackendContext,
 ) {
-    let events = events.clone();
+    let (events, stills) = (ctx.events.clone(), ctx.read_still.clone());
     // Uploading can take a while.
     caelum_core::rt::spawn(async move {
         // Read here rather than by the SDK, which knows only `std::fs`: in
@@ -2648,8 +2649,8 @@ fn send_attachment(
                 return;
             }
         };
-        if let Some(AttachmentInfo::Image(info)) = &mut config.info {
-            config.thumbnail = Looks::of(&bytes).await.put_in(info);
+        if let Some(info) = &mut config.info {
+            config.thumbnail = looks(info, &path, &bytes, stills.as_ref()).await;
         }
         let filename = path
             .file_name()
@@ -2674,6 +2675,47 @@ fn send_attachment(
             events.error(format!("Could not send {name}: {e}"));
         }
     });
+}
+
+/// Adds to what a message says of a file what others show before they have
+/// it, and gives its thumbnail: for a picture by its `bytes`, for a video by
+/// what `stills` makes of the file at `path`.
+async fn looks(
+    info: &mut AttachmentInfo,
+    path: &std::path::Path,
+    bytes: &[u8],
+    stills: Option<&caelum_core::StillReader>,
+) -> Option<Thumbnail> {
+    match info {
+        AttachmentInfo::Image(info) => Looks::of(bytes).await.put_in(info),
+        AttachmentInfo::Video(info) => {
+            let still = caelum_core::media::still(stills?, path, THUMBNAIL_SIZE).await?;
+            let (width, height) = still.size;
+            info.width = Some(width.into());
+            info.height = Some(height.into());
+            info.duration = still.duration_ms.map(Duration::from_millis);
+            let made = caelum_core::rt::spawn_blocking(move || {
+                caelum_image::still(still.picture_size, still.bgra, THUMBNAIL_SIZE)
+            });
+            let made = made
+                .await
+                .inspect_err(|e| log::warn!("no thumbnail: {e:#}"));
+            let (thumbnail, blurhash) = made.ok()?;
+            info.blurhash = blurhash;
+            sent_thumbnail(thumbnail)
+        }
+        _ => None,
+    }
+}
+
+fn sent_thumbnail(made: caelum_image::Thumbnail) -> Option<Thumbnail> {
+    Some(Thumbnail {
+        size: UInt::try_from(made.data.len()).ok()?,
+        data: made.data,
+        content_type: made.mime.parse().ok()?,
+        width: made.width.into(),
+        height: made.height.into(),
+    })
 }
 
 /// What goes with a picture for others to show before they have it.
@@ -2712,17 +2754,8 @@ impl Looks {
             log::warn!("no thumbnail: {e:#}");
             (None, None)
         });
-        let thumbnail = made.and_then(|thumbnail| {
-            Some(Thumbnail {
-                size: UInt::try_from(thumbnail.data.len()).ok()?,
-                data: thumbnail.data,
-                content_type: thumbnail.mime.parse().ok()?,
-                width: thumbnail.width.into(),
-                height: thumbnail.height.into(),
-            })
-        });
         Self {
-            thumbnail,
+            thumbnail: made.and_then(sent_thumbnail),
             blurhash,
             animated: caelum_image::animated(bytes),
         }

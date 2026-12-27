@@ -167,6 +167,7 @@ fn hooks(running: caelum_ui::RunningHooks) -> caelum_ui::PlatformHooks {
     let mut hooks = caelum_ui::PlatformHooks {
         audio: Some(std::rc::Rc::new(audio::DesktopAudio(audio.clone()))),
         video: Some(std::rc::Rc::new(video::DesktopVideo(audio))),
+        read_still: Some(video::still_reader()),
         qr_scanner: Some(camera::scanner()),
         calls: Some(std::rc::Rc::new(calls::DesktopCalls::default())),
         running: Some(running),

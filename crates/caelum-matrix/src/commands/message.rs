@@ -81,8 +81,7 @@ impl Session {
                     None => None,
                 };
                 let text = self.caption(&timeline, caption, &mentions).await;
-                let events = &self.ctx.events;
-                gallery::send(timeline, files, text, spoiler, in_reply_to, events);
+                gallery::send(timeline, files, text, spoiler, in_reply_to, &self.ctx);
             }
             MessageCommand::SendVoice {
                 conversation,
@@ -311,7 +310,7 @@ impl Session {
             mime,
             config,
             file.name,
-            &self.ctx.events,
+            &self.ctx,
         );
         Ok(())
     }
@@ -368,7 +367,7 @@ impl Session {
             mime,
             config,
             file.name,
-            &self.ctx.events,
+            &self.ctx,
         );
         Ok(())
     }

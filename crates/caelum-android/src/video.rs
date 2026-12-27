@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use ::jni::objects::{Global, JByteArray, JByteBuffer, JClass, JLongArray, JObject, JValue};
-use caelum_core::{Arriving, Part};
+use caelum_core::{Arriving, Part, Still, StillReader};
 use caelum_ui::{PlaybackStatus, VideoDevice, VideoFrame, VideoPlayer, VideoStatus};
 use gpui_mobile::android::jni;
 
@@ -20,6 +20,8 @@ use crate::audio::with_class;
 
 /// Bytes before the pixels in a picture's buffer: width and height.
 const HEADER: usize = 8;
+/// Bytes before the pixels in the buffer of a [`Still`]: five numbers.
+const STILL_HEADER: usize = 20;
 
 pub struct AndroidVideo;
 
@@ -60,6 +62,72 @@ impl VideoDevice for AndroidVideo {
         })?;
         Ok(Rc::new(Player(player)))
     }
+}
+
+/// Finds out what a video looks like, on a thread of its own.
+pub fn still_reader() -> StillReader {
+    Arc::new(|path, max| {
+        let (found, still) = async_channel::bounded(1);
+        let read = move || match read_still(&path, max) {
+            Ok(Some(still)) => {
+                let _ = found.try_send(still);
+            }
+            // Java said why.
+            Ok(None) => {}
+            Err(e) => log::warn!("video: {e}"),
+        };
+        let thread = std::thread::Builder::new().name("caelum-still".into());
+        if let Err(e) = thread.spawn(read) {
+            log::warn!("video: {e}");
+        }
+        still
+    })
+}
+
+fn read_still(path: &Path, max: u32) -> Result<Option<Still>, String> {
+    let path = path.to_string_lossy().into_owned();
+    let max = i32::try_from(max).unwrap_or(i32::MAX);
+    with_class("im.caelum.app.Video", |env, class| {
+        let path = env.new_string(&path)?;
+        let buffer = env
+            .call_static_method(
+                class,
+                ::jni::jni_str!("still"),
+                ::jni::jni_sig!("(Ljava/lang/String;I)Ljava/nio/ByteBuffer;"),
+                &[JValue::Object(&path), JValue::Int(max)],
+            )?
+            .l()?;
+        if buffer.is_null() {
+            return Ok(None);
+        }
+        let buffer = env.cast_local::<JByteBuffer>(buffer)?;
+        let address = env.get_direct_buffer_address(&buffer)?;
+        let capacity = env.get_direct_buffer_capacity(&buffer)?;
+        // SAFETY: the buffer is of that size, `buffer` keeps it alive, and
+        // nobody else has it.
+        let bytes = unsafe { std::slice::from_raw_parts(address.cast_const(), capacity) };
+        Ok(still(bytes))
+    })
+}
+
+/// What Java's `still` wrote into a buffer.
+fn still(bytes: &[u8]) -> Option<Still> {
+    let (header, pixels) = bytes.split_at_checked(STILL_HEADER)?;
+    let [width, height, length, w, h] = std::array::from_fn(|i| {
+        let number = header[i * 4..][..4].try_into().unwrap_or_default();
+        u32::from_ne_bytes(number)
+    });
+    let len = (w as usize).checked_mul(h as usize)?.checked_mul(4)?;
+    let mut bgra = pixels.get(..len)?.to_vec();
+    for pixel in bgra.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+    Some(Still {
+        size: (width, height),
+        duration_ms: Some(length.into()).filter(|&length| length > 0),
+        picture_size: (w, h),
+        bgra,
+    })
 }
 
 fn unplayable(e: impl std::fmt::Display) -> String {

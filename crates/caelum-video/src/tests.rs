@@ -22,7 +22,7 @@ use crate::decode::{Chroma, Decoder, Picture};
 use crate::hardware::{Cards, Helper};
 use crate::helper::{Card, Gpu, Nv12, Pictures, serve};
 use crate::media::{self, Media, Micros, Rotation, Source};
-use crate::{Player, VideoFrame};
+use crate::{Player, VideoFrame, still};
 
 const VIDEOS: [&str; 7] = [
     "h264.mp4",
@@ -177,6 +177,26 @@ fn sound_lasts_as_long_as_the_pictures() {
 fn a_turned_video_says_so() {
     let media = media::open(&film("rotated.mp4")).unwrap();
     assert_eq!(media.rotation, Rotation::ThreeQuarters);
+}
+
+#[test]
+fn a_still_is_the_picture_a_video_starts_with() {
+    for name in VIDEOS {
+        let (media, pictures) = decoded(&video(name)).unwrap();
+        let (_, first) = pictures.iter().find(|(at, _)| *at >= 0).unwrap();
+        let whole = (u32::MAX, u32::MAX);
+        let mut converter = Converter::default();
+        let first = converter.convert(first, media.color, media.rotation, whole);
+        let still = still(&video(name), whole).unwrap();
+        assert_eq!(still.size, (still.frame.width, still.frame.height));
+        assert!(still.frame.bgra == first.unwrap().bgra, "{name}");
+        let lasts = still.duration.unwrap().as_secs_f64();
+        assert!((1. ..2.5).contains(&lasts), "{name}: {lasts}");
+    }
+    let turned = still(&video("rotated.mp4"), (96, 96)).unwrap();
+    assert_eq!(turned.size, (108, 192));
+    assert_eq!((turned.frame.width, turned.frame.height), (54, 96));
+    assert!(still(&video("unsupported.mp4"), (96, 96)).is_err());
 }
 
 /// Plays until `until`, and returns the pictures it showed.

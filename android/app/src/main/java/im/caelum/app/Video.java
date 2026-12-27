@@ -3,9 +3,11 @@
 package im.caelum.app;
 
 import android.app.Activity;
+import android.graphics.Bitmap;
 import android.graphics.SurfaceTexture;
 import android.media.AudioAttributes;
 import android.media.MediaDataSource;
+import android.media.MediaMetadataRetriever;
 import android.media.MediaPlayer;
 import android.opengl.EGL14;
 import android.opengl.EGLConfig;
@@ -39,6 +41,8 @@ public final class Video {
     private static final int LARGEST = 2560;
     /** Bytes before the pixels in a picture's buffer: width and height. */
     private static final int HEADER = 8;
+    /** Bytes before the pixels of a `still`: five ints. */
+    private static final int STILL_HEADER = 20;
 
     private final MediaPlayer player = new MediaPlayer();
     private final Pictures pictures;
@@ -250,6 +254,52 @@ public final class Video {
         if (arriving != null) arriving.close();
         player.release();
         pictures.quit();
+    }
+
+    /**
+     * What a video looks like before it plays: its width and height, its
+     * length in milliseconds or 0, and the width and height of its first
+     * picture, no larger than `max`, as ints in the device's byte order; then
+     * that picture's pixels as red, green, blue and alpha. Null if Android
+     * cannot read it. Takes a while, so not for the UI thread.
+     */
+    public static ByteBuffer still(String path, int max) {
+        MediaMetadataRetriever film = new MediaMetadataRetriever();
+        try {
+            film.setDataSource(path);
+            Bitmap picture = film.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+            if (picture == null) return null;
+            int width = picture.getWidth();
+            int height = picture.getHeight();
+            while (Math.max(picture.getWidth(), picture.getHeight()) > max) {
+                // By half at most, for each pixel to count.
+                float by = (float) Math.max(picture.getWidth(), picture.getHeight()) / max;
+                by = Math.min(by, 2);
+                picture = Bitmap.createScaledBitmap(picture,
+                        Math.max(1, (int) (picture.getWidth() / by)),
+                        Math.max(1, (int) (picture.getHeight() / by)), true);
+            }
+            if (picture.getConfig() != Bitmap.Config.ARGB_8888) {
+                picture = picture.copy(Bitmap.Config.ARGB_8888, false);
+            }
+            String length = film.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
+            ByteBuffer still = ByteBuffer.allocateDirect(STILL_HEADER + picture.getByteCount())
+                    .order(ByteOrder.nativeOrder());
+            still.putInt(width).putInt(height);
+            still.putInt(length == null ? 0 : Integer.parseInt(length));
+            still.putInt(picture.getWidth()).putInt(picture.getHeight());
+            picture.copyPixelsToBuffer(still);
+            return still;
+        } catch (RuntimeException | OutOfMemoryError e) {
+            Log.w(BuildConfig.FLAVOR, "video: no picture", e);
+            return null;
+        } finally {
+            try {
+                film.release();
+            } catch (IOException e) {
+                Log.w(BuildConfig.FLAVOR, "video", e);
+            }
+        }
     }
 
     /** Reads a file still downloading, waiting for what is not here yet. */

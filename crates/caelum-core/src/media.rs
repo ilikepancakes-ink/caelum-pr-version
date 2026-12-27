@@ -4,6 +4,8 @@
 //! Shared media limits and facts about a local file the user picked to send.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{Context as _, Result};
 
@@ -89,6 +91,43 @@ fn image_size(path: &Path) -> Option<imagesize::ImageSize> {
     {
         imagesize::blob_size(&crate::fs::read(path).ok()?).ok()
     }
+}
+
+/// What a video looks like before it plays.
+pub struct Still {
+    /// The video's width and height in pixels.
+    pub size: (u32, u32),
+    pub duration_ms: Option<u64>,
+    /// The width and height of the picture it starts with, which may be
+    /// smaller.
+    pub picture_size: (u32, u32),
+    /// Four bytes for each of its pixels: blue, green, red and alpha.
+    pub bgra: Vec<u8>,
+}
+
+/// Reads a video file, once called, for a picture of at most this many
+/// pixels either way. It closes without a word where the platform cannot
+/// play the video.
+#[cfg(not(target_family = "wasm"))]
+pub type StillReader = Arc<dyn Fn(PathBuf, u32) -> async_channel::Receiver<Still> + Send + Sync>;
+/// Reads a video file, once called, for a picture of at most this many
+/// pixels either way. It closes without a word where the platform cannot
+/// play the video.
+#[cfg(target_family = "wasm")]
+pub type StillReader = Arc<dyn Fn(PathBuf, u32) -> async_channel::Receiver<Still>>;
+
+/// How long a video waits to be sent for what it looks like.
+const STILL_PATIENCE: Duration = Duration::from_secs(10);
+
+/// What the video at `path` looks like, if `reader` finds out in time.
+pub async fn still(reader: &StillReader, path: &Path, max: u32) -> Option<Still> {
+    let read = reader(path.to_owned(), max);
+    let still = crate::rt::time::timeout(STILL_PATIENCE, read.recv()).await;
+    let still = still.ok().and_then(Result::ok);
+    if still.is_none() {
+        log::info!("no picture of a video");
+    }
+    still
 }
 
 /// The MIME type a file name suggests, if any.

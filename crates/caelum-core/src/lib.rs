@@ -55,7 +55,7 @@ pub use event::{
     AccountEvent, BackendEvent, CallEvent, EncryptionEvent, MediaEvent, RoomEvent, TimelineEvent,
 };
 pub use geo::{Following, LiveShare, Location, LocationFollower};
-pub use media::LocalFile;
+pub use media::{LocalFile, Still, StillReader};
 pub use model::*;
 pub use notifications::NotificationQueue;
 pub use ringing::RingingCalls;

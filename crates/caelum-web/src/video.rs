@@ -8,7 +8,10 @@
 use std::cell::{Cell, RefCell};
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
 
+use caelum_core::{Still, StillReader};
 use caelum_ui::{PlaybackStatus, VideoDevice, VideoFrame, VideoPlayer, VideoStatus};
 use wasm_bindgen::JsCast as _;
 use wasm_bindgen::prelude::*;
@@ -25,6 +28,8 @@ const RATE: f64 = 30.;
 const HAVE_METADATA: u16 = 1;
 /// `HTMLMediaElement.HAVE_CURRENT_DATA`: there is a picture to show.
 const HAVE_CURRENT_DATA: u16 = 2;
+/// How often to look whether a video shows something yet.
+const LOOK: Duration = Duration::from_millis(30);
 
 pub struct WebVideo;
 
@@ -37,6 +42,44 @@ impl VideoDevice for WebVideo {
         player.play();
         Ok(Rc::new(player))
     }
+}
+
+/// Finds out what a video looks like by playing it for a moment, silent and
+/// out of sight.
+pub fn still_reader() -> StillReader {
+    Arc::new(|path, max| {
+        let (found, still) = async_channel::bounded(1);
+        wasm_bindgen_futures::spawn_local(async move {
+            let read = blob_url(&path, None).and_then(|url| Player::new(url).map_err(describe));
+            let player = match read {
+                Ok(player) => player,
+                Err(e) => return log::warn!("video: {e}"),
+            };
+            // Without sound, browsers let it play without a tap, which
+            // those on phones need to load it.
+            player.set_muted(true);
+            player.play();
+            // Until whoever asked no longer waits.
+            while !found.is_closed() {
+                caelum_core::rt::time::sleep(LOOK).await;
+                let status = player.status();
+                if let Some(e) = status.error {
+                    return log::info!("video: {e}");
+                }
+                let Some((size, frame)) = status.size.zip(player.frame((max, max))) else {
+                    continue;
+                };
+                let _ = found.try_send(Still {
+                    size,
+                    duration_ms: status.playback.duration_ms,
+                    picture_size: (frame.width, frame.height),
+                    bgra: frame.bgra,
+                });
+                return;
+            }
+        });
+        still
+    })
 }
 
 type Callback = Closure<dyn FnMut()>;

@@ -2923,6 +2923,162 @@ async fn the_first_message_in_a_joined_room_is_encrypted() {
     anemo.stop().await;
 }
 
+/// A video goes with its first picture, its size and its length, also in a
+/// message with other files and ahead of a large file; or without, where the
+/// device cannot play it.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs CAELUM_TEST_HOMESERVER"]
+async fn videos_show_before_they_play() {
+    let hs = homeserver();
+    let (me, friend) = (unique("me"), unique("friend"));
+    register(&hs, &me).await;
+    register(&hs, &friend).await;
+    let other = OtherDevice::sign_in(&hs, &friend).await;
+    let my_id = format!("@{me}:{}", other.client.user_id().unwrap().server_name());
+    let mut create = create_room::v3::Request::new();
+    create.invite = vec![my_id.as_str().try_into().unwrap()];
+    let room = other.client.create_room(create).await.unwrap();
+    room.enable_encryption().await.unwrap();
+    let id = ConversationId(room.room_id().to_string());
+
+    // A device that plays all but one of them.
+    let reader: caelum_core::StillReader = Arc::new(|path, max| {
+        let (found, still) = async_channel::bounded(1);
+        if !path.ends_with("odd.mp4") {
+            let _ = found.try_send(caelum_core::Still {
+                size: (1920, 1080),
+                duration_ms: Some(61_500),
+                picture_size: (max, max / 2),
+                bgra: [200, 10, 10, 255].repeat((max * max / 2) as usize),
+            });
+        }
+        still
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let mode = StartMode::Login(LoginRequest {
+        password: PASSWORD.into(),
+        ..login(&hs, &me)
+    });
+    let account = AccountId::generate(Protocol::Matrix);
+    let backend = common::Anemo::start_with(dir.path(), account, mode, |ctx| {
+        ctx.read_still = Some(reader);
+    });
+    let anemo = Anemo { backend, dir };
+    anemo.handle.send(RoomCommand::Join {
+        target: id.0.clone(),
+        via: Vec::new(),
+    });
+    anemo.ready("joined the room").await;
+    anemo
+        .handle
+        .send(ConversationCommand::OpenConversation(id.clone()));
+
+    let files = tempfile::tempdir().unwrap();
+    let file = |name: &str, size: usize| {
+        let path = files.path().join(name);
+        std::fs::write(&path, vec![7; size]).unwrap();
+        path
+    };
+    let paths = [
+        file("small.mp4", 1000),
+        file("large.mp4", 1_500_000),
+        file("odd.mp4", 1000),
+    ];
+    for path in &paths {
+        anemo.handle.send(MessageCommand::SendFile {
+            conversation: id.clone(),
+            path: path.clone(),
+            caption: String::new(),
+            spoiler: None,
+            reply_to: None,
+            mentions: Vec::new(),
+            thread: None,
+        });
+    }
+    anemo.handle.send(MessageCommand::SendFiles {
+        conversation: id.clone(),
+        paths: paths.to_vec(),
+        caption: String::new(),
+        spoiler: None,
+        reply_to: None,
+        mentions: Vec::new(),
+        thread: None,
+    });
+    let sent = expect_timeline(&anemo, "the videos sent", &id, |messages| {
+        let sent = |m: &&Message| m.attachment.is_some() && m.state == MessageState::Sent;
+        let sent: Vec<Message> = messages.iter().filter(sent).cloned().collect();
+        (sent.len() == 4).then_some(sent)
+    })
+    .await;
+    let mut seen = Vec::new();
+    for message in &sent {
+        for message in std::iter::once(message.clone()).chain(message.further_files()) {
+            let file = message.attachment.as_ref().unwrap();
+            assert_eq!(file.kind, AttachmentKind::Video);
+            let odd = file.name == "odd.mp4";
+            assert_eq!(file.dimensions, (!odd).then_some((1920, 1080)));
+            assert_eq!(file.duration_ms, (!odd).then_some(61_500));
+            assert_eq!(file.blurhash.is_some(), !odd);
+            seen.push(file.name.clone());
+            if odd {
+                continue;
+            }
+            let message_id = message.id.clone();
+            anemo.handle.send(MediaCommand::FetchMedia {
+                conversation: id.clone(),
+                message_id: message_id.clone(),
+                thumbnail: true,
+            });
+            let picture = anemo
+                .expect("the picture of a video", |e| match e {
+                    BackendEvent::Media(MediaEvent::Media {
+                        message_id: from,
+                        result,
+                        ..
+                    }) if *from == message_id => Some(result.clone().unwrap()),
+                    _ => None,
+                })
+                .await;
+            let picture = image::load_from_memory(&picture).unwrap().into_rgb8();
+            assert_eq!(picture.dimensions(), (800, 400));
+            assert!(picture.get_pixel(9, 9).0[2] > 190, "it is blue");
+        }
+    }
+    seen.sort();
+    let twice = ["large.mp4", "large.mp4", "odd.mp4", "odd.mp4"];
+    assert_eq!(seen[..4], twice);
+    assert_eq!(seen.len(), 6);
+
+    // Others read the same.
+    let friend_gets = tokio::time::timeout(STEP, async {
+        loop {
+            let options = MessagesOptions::backward();
+            let chunk = room.messages(options).await.unwrap().chunk;
+            let infos: Vec<serde_json::Value> = chunk
+                .iter()
+                .filter_map(|event| {
+                    let event: serde_json::Value =
+                        serde_json::from_str(event.raw().json().get()).ok()?;
+                    let named = event["content"]["body"] == "large.mp4";
+                    named.then(|| event["content"]["info"].clone())
+                })
+                .collect();
+            if let [info] = &infos[..] {
+                break info.clone();
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    });
+    let info = friend_gets.await.expect("the friend got it");
+    let read = |key: &str| info[key].as_u64().unwrap_or_default();
+    assert_eq!((read("w"), read("h")), (1920, 1080));
+    assert_eq!((read("duration"), read("size")), (61_500, 1_500_000));
+    assert!(info["xyz.amorgan.blurhash"].is_string(), "{info}");
+    assert!(info["thumbnail_file"]["url"].is_string(), "{info}");
+    assert_eq!(info["thumbnail_info"]["w"], 800);
+    anemo.stop().await;
+}
+
 /// Serves a page at `/page` that says what it is about, with a picture. The
 /// page at `/after-N` is the same and takes N seconds to answer.
 async fn page_server() -> String {
