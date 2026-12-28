@@ -523,6 +523,8 @@ pub enum AccountEvent {
     VerifiedOnly(bool),
     /// What the server lets the account do, once that is not all.
     Standing(Standing),
+    /// Whom to turn to about the account's server.
+    Support(ServerSupport),
     /// Who may invite the user. Never sent for accounts that take all
     /// invitations.
     InviteRules(InviteRules),

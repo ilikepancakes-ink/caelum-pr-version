@@ -33,7 +33,8 @@ spec features and MSCs one by one.
   the other, and approve the sign-in in the browser.
 - Signing in again when the server ends a session: as the same device, with its
   messages and keys, where the server kept it. Anemo says when the server's
-  administrators suspended or locked your account.
+  administrators suspended or locked your account, and whom to contact about it
+  where the server names someone (MSC1929), as do the **Account** settings.
 - Simplified Sliding Sync (MSC4186) room list.
 - Timelines with scroll-back. The **New messages** line stands where you
   stopped reading on any of your devices, in threads too.

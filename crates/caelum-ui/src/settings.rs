@@ -15,12 +15,13 @@ use crate::zoom::px;
 use caelum_core::{
     AccountCommand, AccountId, Alert, BackendCommand, Device, DeviceTrust, EncryptionCommand,
     InviteFilter, InviteRules, LinkedAddress, MediaPreviews, NotifyAbout, NotifyDefaults,
-    NotifyLevel, OwnPresence, PolicyList, Presence, Protocol, ResetAuth, ShowPictures,
+    NotifyLevel, OwnPresence, PolicyList, Presence, Protocol, ResetAuth, ServerSupport,
+    ShowPictures, Standing, SupportRole,
 };
 use gpui::{
-    AnyElement, AppContext as _, Context, Entity, EventEmitter, FontWeight, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Window, div,
-    prelude::FluentBuilder as _,
+    AnyElement, AppContext as _, Context, Entity, EventEmitter, FontWeight,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
+    Window, div, prelude::FluentBuilder as _,
 };
 use gpui_base::input::{InputEvent, InputState};
 
@@ -58,6 +59,8 @@ pub enum SettingsEvent {
     Security(AccountId),
     /// What the app is.
     About,
+    /// Someone, by their address.
+    Person(String),
 }
 
 /// The colors to tell accounts apart by, but for the first, which shows the
@@ -453,9 +456,21 @@ impl SettingsPanel {
         let id = account.clone();
         self.chat.update(cx, |chat, cx| {
             chat.list_addresses(&id);
+            chat.find_support(&id);
             chat.list_devices(&id, cx)
         });
         cx.notify();
+    }
+
+    /// Opens where it says whom to turn to about the account's server.
+    pub fn open_support(
+        &mut self,
+        account: &AccountId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open(account, window, cx);
+        self.show(Some(Page::Account), cx);
     }
 
     /// Shows the page called `label` at once.
@@ -1316,6 +1331,99 @@ impl SettingsPanel {
                     cx.notify();
                 }),
             ))
+    }
+
+    /// Whom to turn to about the server.
+    fn render_support(
+        &self,
+        support: &ServerSupport,
+        palette: &Palette,
+        cx: &Context<Self>,
+    ) -> gpui::Div {
+        // One way to reach someone, no wider than the page.
+        const WAY: f32 = 28.;
+        let way = |id: String, glyph: Icon, text: &str| {
+            let selector = id.clone();
+            crate::widgets::Button::new(gpui::ElementId::Name(id.into()))
+                .debug_selector(move || selector)
+                .accessibility_label(text.to_owned())
+                .flex()
+                .items_center()
+                .justify_start()
+                .gap_2()
+                .max_w_full()
+                .px(px(space::CHIP_PADDING))
+                .rounded(px(6.))
+                .cursor_pointer()
+                .text_color(palette.brand)
+                .hover_fade(gpui::transparent_black(), palette.accent)
+                .tap_height(WAY)
+                .child(icon(glyph, 14., palette.brand))
+                .child(div().min_w_0().truncate().t_small().child(text.to_owned()))
+        };
+        let contacts = support.contacts.iter().enumerate().map(|(ix, contact)| {
+            let role = match contact.role {
+                SupportRole::Admin => "Administrator",
+                SupportRole::Security => "Security",
+                SupportRole::Moderator => "Moderator",
+                SupportRole::DataProtection => "Data protection",
+                SupportRole::Other => "Contact",
+            };
+            let address = contact.address.clone().map(|address| {
+                let id = format!("support-address-{ix}");
+                way(id, Icon::MessageCircle, &address).on_click(
+                    cx.listener(move |_, _, _, cx| cx.emit(SettingsEvent::Person(address.clone()))),
+                )
+            });
+            let email = contact.email.clone().map(|email| {
+                let id = format!("support-email-{ix}");
+                way(id, Icon::Mail, &email).on_click(cx.listener(move |this, _, _, cx| {
+                    this.hooks.open_url(&format!("mailto:{email}"), cx)
+                }))
+            });
+            div()
+                .flex()
+                .flex_col()
+                .items_start()
+                .child(
+                    div()
+                        .t_meta()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(palette.muted_foreground)
+                        .child(role),
+                )
+                .child(
+                    div()
+                        .chip_words_at_start()
+                        .max_w_full()
+                        .flex()
+                        .flex_col()
+                        .items_start()
+                        .gap(row_gap(WAY, 0.))
+                        .children(address)
+                        .children(email),
+                )
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                div()
+                    .t_small()
+                    .text_color(palette.muted_foreground)
+                    .child(format!("Whom {} says to turn to.", support.server)),
+            )
+            .children(contacts)
+            .children(support.page.clone().map(|page| {
+                div().flex().child(button(
+                    "support-page",
+                    "Open the support page",
+                    ButtonKind::Secondary,
+                    palette,
+                    cx.listener(move |this, _, _, cx| this.hooks.open_url(&page, cx)),
+                ))
+            }))
     }
 
     fn render_close_account(
@@ -3201,6 +3309,15 @@ impl SettingsPanel {
                     "Password",
                     self.render_password(account, palette, window, cx),
                 ));
+                if let Some(support) = &account.support {
+                    let content = self.render_support(support, palette, cx);
+                    // What someone comes for whose account does not work.
+                    let place = match account.standing {
+                        Standing::Good => sections.len(),
+                        Standing::Suspended | Standing::Locked => 0,
+                    };
+                    sections.insert(place, ("Help from your server", content));
+                }
                 sections.push((
                     "Delete account",
                     self.render_close_account(account, palette, window, cx),

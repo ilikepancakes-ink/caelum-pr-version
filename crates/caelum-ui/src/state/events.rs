@@ -5,7 +5,7 @@
 
 use caelum_core::{
     AccountEvent, AccountId, AddressStep, BackendEvent, ConversationId, EncryptionEvent,
-    KeysWhileAway, LinkPreviewResult, MediaEvent, ResetAuth, RoomEvent, TimelineEvent,
+    KeysWhileAway, LinkPreviewResult, MediaEvent, ResetAuth, RoomEvent, Standing, TimelineEvent,
     VerificationStage,
 };
 use gpui::Context;
@@ -820,7 +820,14 @@ impl ChatState {
             AccountEvent::PrivateReceipts(private) => account.private_receipts = private,
             AccountEvent::LoadsHistory(on) => account.loads_history = on,
             AccountEvent::VerifiedOnly(on) => account.verified_only = on,
-            AccountEvent::Standing(standing) => account.standing = standing,
+            AccountEvent::Standing(standing) => {
+                account.standing = standing;
+                // Its administrators are who can change that.
+                if standing != Standing::Good {
+                    self.find_support(&id);
+                }
+            }
+            AccountEvent::Support(support) => account.support = Some(support),
             AccountEvent::InviteRules(rules) => account.invite_rules = Some(rules),
             AccountEvent::PolicyLists(lists) => account.policy_lists = Some(lists),
             AccountEvent::MediaPreviews(chosen) => account.media_previews = Some(chosen),

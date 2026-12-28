@@ -81,6 +81,7 @@ mod tests {
             Icon::Link,
             Icon::Loader,
             Icon::Lock,
+            Icon::Mail,
             Icon::MapPin,
             Icon::LockKeyhole,
             Icon::LockOpen,

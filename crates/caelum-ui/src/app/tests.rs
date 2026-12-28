@@ -5701,6 +5701,58 @@ fn the_list_says_what_the_server_lets_an_account_do(cx: &mut TestAppContext) {
     }
 }
 
+/// Someone whose account is locked finds whom to ask, and can reach them.
+#[gpui::test]
+fn whom_to_turn_to_about_the_server_is_shown(cx: &mut TestAppContext) {
+    use caelum_core::{
+        AccountCommand, AccountEvent, ServerSupport, Standing, SupportContact, SupportRole,
+    };
+    let (mut cx, _app, chat, rx, _dir, id) = chat_fixture(cx);
+    let tell = |event: AccountEvent, cx: &mut VisualTestContext| {
+        chat.update(cx, |chat, cx| {
+            chat.apply_test_event(id.clone(), BackendEvent::Account(event), cx)
+        });
+        draw(cx);
+    };
+    let press = |button: &'static str, cx: &mut VisualTestContext| {
+        let at = cx.debug_bounds(button).expect(button).center();
+        cx.simulate_click(at, gpui::Modifiers::default());
+        cx.run_until_parked();
+        draw(cx);
+    };
+    while rx.try_recv().is_ok() {}
+    tell(AccountEvent::Standing(Standing::Locked), &mut cx);
+    let asked = std::iter::from_fn(|| rx.try_recv().ok()).any(|command| {
+        matches!(
+            command,
+            BackendCommand::Account(AccountCommand::FindSupport)
+        )
+    });
+    assert!(asked, "it asks the server");
+    assert!(cx.debug_bounds("standing").is_some());
+    assert!(cx.debug_bounds("standing-support").is_none());
+
+    let support = ServerSupport {
+        server: "example.org".into(),
+        contacts: vec![SupportContact {
+            role: SupportRole::Admin,
+            address: Some("@admin:example.org".into()),
+            email: Some("admin@example.org".into()),
+        }],
+        page: Some("https://example.org/help".into()),
+    };
+    tell(AccountEvent::Support(support), &mut cx);
+    press("standing-support", &mut cx);
+    press("support-email-0", &mut cx);
+    assert_eq!(cx.opened_url().as_deref(), Some("mailto:admin@example.org"));
+    press("support-page", &mut cx);
+    assert_eq!(cx.opened_url().as_deref(), Some("https://example.org/help"));
+    press("support-address-0", &mut cx);
+    assert!(cx.debug_bounds("support-address-0").is_none(), "it closed");
+    let shown = chat.read_with(&cx, |chat, _| chat.previewed_person.clone());
+    assert_eq!(shown.as_deref(), Some("@admin:example.org"));
+}
+
 /// A notice that the server keeps pinned shows over the list, whatever room
 /// is open, until the user hides it or the server takes it back.
 #[gpui::test]

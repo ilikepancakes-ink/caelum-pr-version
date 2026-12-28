@@ -70,6 +70,7 @@ impl Session {
                 notify::set_all_off(&self.notify_settings, off).await?;
                 self.send_notify_defaults().await;
             }
+            AccountCommand::FindSupport => self.find_support(),
             AccountCommand::ListAddresses => self.list_addresses(),
             AccountCommand::AddAddress(address) => self.add_address(address).await,
             AccountCommand::ConfirmAddress { code, password } => {

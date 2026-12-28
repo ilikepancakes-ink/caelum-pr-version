@@ -573,7 +573,7 @@ impl CaelumApp {
         // again; the others can be waved away.
         let question = self
             .render_session_ended(account, palette, cx)
-            .or_else(|| render_standing(account, palette))
+            .or_else(|| self.render_standing(account, palette, cx))
             .or_else(|| self.render_server_notice(account, palette, cx))
             .or_else(|| self.render_background_question(palette, cx))
             .or_else(|| {
@@ -918,6 +918,49 @@ impl CaelumApp {
         let action = self.sign_in_again_button("ended-sign-in", account.id.clone(), palette, cx);
         let actions = vec![action.h(target_size(32.)).px_3().into_any_element()];
         Some(sidebar_question(Icon::UserRound, text, actions, palette).into_any_element())
+    }
+
+    /// Says that the server lets the account do less than others, and leads to
+    /// whom to ask about that.
+    fn render_standing(
+        &self,
+        account: &Account,
+        palette: &Palette,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let text = match account.standing {
+            Standing::Good => return None,
+            Standing::Suspended => {
+                "Your server suspended this account. You can read, but not write or join rooms, \
+                 until its administrators lift that."
+            }
+            Standing::Locked => {
+                "Your server locked this account. Nothing comes in or goes out until its \
+                 administrators unlock it."
+            }
+        };
+        let id = account.id.clone();
+        let whom = account.support.as_ref().map(|_| {
+            crate::widgets::button(
+                "standing-support",
+                "Whom to contact",
+                crate::widgets::ButtonKind::Primary,
+                palette,
+                cx.listener(move |this, _, window, cx| {
+                    this.settings
+                        .update(cx, |panel, cx| panel.open_support(&id, window, cx))
+                }),
+            )
+            .h(target_size(32.))
+            .px_3()
+            .into_any_element()
+        });
+        let actions = whom.into_iter().collect();
+        Some(
+            sidebar_question(Icon::Lock, text, actions, palette)
+                .debug_selector(|| "standing".into())
+                .into_any_element(),
+        )
     }
 
     /// What the account's server has to say for now, say that it is full.
@@ -1762,27 +1805,6 @@ fn rail_rule(palette: &Palette) -> AnyElement {
         .rounded(px(1.))
         .bg(palette.border)
         .into_any_element()
-}
-
-/// Says that the server lets the account do less than others.
-fn render_standing(account: &Account, palette: &Palette) -> Option<AnyElement> {
-    let text = match account.standing {
-        Standing::Good => return None,
-        Standing::Suspended => {
-            "Your server suspended this account. You can read, but not write or join rooms, until \
-             its administrators lift that."
-        }
-        Standing::Locked => {
-            "Your server locked this account. Nothing comes in or goes out until its \
-             administrators unlock it."
-        }
-    };
-    let question = sidebar_question(Icon::Lock, text, Vec::new(), palette);
-    Some(
-        question
-            .debug_selector(|| "standing".into())
-            .into_any_element(),
-    )
 }
 
 /// What the sidebar says when it lists nothing.

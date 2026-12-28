@@ -19,8 +19,9 @@ use caelum_core::{
     LinkedAddress, LoginRequest, MediaCommand, MediaPreviews, Member, Message, MessageCommand,
     MessageKind, MessageState, Notification, NotifyLevel, OwnPresence, PackChange, PolicyList,
     PreviewSource, PreviewedLink, Protocol, PushEndpoint, ResetAuth, Revision, RoomCommand,
-    Runtime, SessionEnd, SignInCode, SignInQr, Space, SpaceChild, Standing, StartMode, Storage,
-    ThreadCommand, Timeline, Timelines, VerificationPeer, VerificationStage, account_channels,
+    Runtime, ServerSupport, SessionEnd, SignInCode, SignInQr, Space, SpaceChild, Standing,
+    StartMode, Storage, ThreadCommand, Timeline, Timelines, VerificationPeer, VerificationStage,
+    account_channels,
 };
 use gpui::{Context, EventEmitter, Task};
 
@@ -209,6 +210,8 @@ pub struct Account {
     pub addresses: Option<Result<Vec<LinkedAddress>, String>>,
     /// The address being linked.
     pub linking: Linking,
+    /// Whom to turn to about the account's server, where it says so.
+    pub support: Option<ServerSupport>,
     /// The people whose messages the user does not see (Matrix).
     pub ignored: Vec<String>,
     /// The rooms the user shares with people, by their user ID, once
@@ -1234,6 +1237,7 @@ impl ChatState {
             sign_out_needs: None,
             addresses: None,
             linking: Linking::default(),
+            support: None,
             ignored: Vec::new(),
             mutual_rooms: HashMap::new(),
             image_packs: HashMap::new(),
@@ -2977,6 +2981,15 @@ impl ChatState {
         }
     }
 
+    /// Asks an account's server whom to turn to about it.
+    pub fn find_support(&mut self, account: &AccountId) {
+        if let Some(account) = self.account(account)
+            && account.protocol.capabilities().support_contacts
+        {
+            account.send(AccountCommand::FindSupport);
+        }
+    }
+
     /// Asks the server to link an address, or goes on with that.
     pub fn link_address(&mut self, account: &AccountId, command: AccountCommand) {
         if let Some(account) = self.account_mut(account) {
@@ -3980,6 +3993,7 @@ impl ChatState {
             sign_out_needs: None,
             addresses: None,
             linking: Linking::default(),
+            support: None,
             ignored: Vec::new(),
             mutual_rooms: HashMap::new(),
             image_packs: HashMap::new(),

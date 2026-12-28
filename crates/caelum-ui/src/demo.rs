@@ -10,8 +10,9 @@ use caelum_core::{
     ConversationId, ConversationKind, ConversationSecurity, DeviceKey, EncryptionEvent,
     IdentityTrust, Invite, KeyTrust, LinkPreview, LinkPreviewResult, MediaEvent, Message,
     MessageKind, MessageState, OmemoVersion, OwnPresence, PeerIdentity, Poll, PollAnswer, Presence,
-    Protocol, Reaction, Reader, ReplyPreview, RoomEvent, SettingsField, SettingsForm,
-    SettingsInput, Space, SpaceChild, TimelineEvent, now_ms,
+    Protocol, Reaction, Reader, ReplyPreview, RoomEvent, ServerSupport, SettingsField,
+    SettingsForm, SettingsInput, Space, SpaceChild, SupportContact, SupportRole, TimelineEvent,
+    now_ms,
 };
 use gpui::{App, Entity};
 
@@ -981,6 +982,22 @@ pub fn populate(chat: &Entity<ChatState>, cx: &mut App) -> ConversationId {
             status: Some("🌴 On holiday".into()),
         })),
         BackendEvent::Account(AccountEvent::TimeZone(Some("Europe/Lisbon".into()))),
+        BackendEvent::Account(AccountEvent::Support(ServerSupport {
+            server: "example.org".into(),
+            contacts: vec![
+                SupportContact {
+                    role: SupportRole::Admin,
+                    address: Some("@admin:example.org".into()),
+                    email: Some("admin@example.org".into()),
+                },
+                SupportContact {
+                    role: SupportRole::Security,
+                    address: None,
+                    email: Some("security@example.org".into()),
+                },
+            ],
+            page: Some("https://example.org/help".into()),
+        })),
         BackendEvent::Encryption(EncryptionEvent::KeysWhileAway(
             caelum_core::KeysWhileAway::On,
         )),

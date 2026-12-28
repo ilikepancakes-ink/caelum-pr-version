@@ -5342,6 +5342,46 @@ async fn an_account_hears_that_it_was_suspended_or_locked() {
     anemo.stop().await;
 }
 
+/// Whom to turn to about the server is asked where the homeserver is, as the
+/// server's name leads nowhere here.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs CAELUM_TEST_HOMESERVER"]
+async fn a_server_says_whom_to_turn_to() {
+    use caelum_core::{AccountCommand, SupportRole};
+    let hs = in_front_of(&homeserver(), |_, path| {
+        (path == "/.well-known/matrix/support").then_some((
+            200,
+            r#"{
+                "contacts": [{
+                    "matrix_id": "@admin:example.org",
+                    "email_address": "admin@example.org",
+                    "role": "m.role.admin"
+                }],
+                "support_page": "https://example.org/help"
+            }"#,
+        ))
+    })
+    .await;
+    let alice = unique("alice");
+    register(&homeserver(), &alice).await;
+    let anemo = Anemo::sign_in(&hs, &alice);
+    anemo.handle.send(AccountCommand::FindSupport);
+    let support = anemo
+        .expect("the contacts", |e| match e {
+            BackendEvent::Account(AccountEvent::Support(support)) => Some(support.clone()),
+            _ => None,
+        })
+        .await;
+    assert_eq!(support.page.as_deref(), Some("https://example.org/help"));
+    let [admin] = &support.contacts[..] else {
+        panic!("{support:?}")
+    };
+    assert_eq!(admin.role, SupportRole::Admin);
+    assert_eq!(admin.address.as_deref(), Some("@admin:example.org"));
+    assert_eq!(admin.email.as_deref(), Some("admin@example.org"));
+    anemo.stop().await;
+}
+
 /// A server that knows about following threads: replies in one the user
 /// does not follow stay quiet, and writing in it follows it.
 #[tokio::test(flavor = "multi_thread")]

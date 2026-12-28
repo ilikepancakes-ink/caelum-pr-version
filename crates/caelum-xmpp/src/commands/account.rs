@@ -52,6 +52,7 @@ impl Session {
             | AccountCommand::SetKeyword { .. }
             | AccountCommand::SetAlert { .. }
             | AccountCommand::SetAllNotificationsOff(_)
+            | AccountCommand::FindSupport
             | AccountCommand::ListAddresses
             | AccountCommand::AddAddress(_)
             | AccountCommand::ConfirmAddress { .. }

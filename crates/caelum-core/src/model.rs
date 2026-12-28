@@ -87,6 +87,7 @@ impl Protocol {
                 shares_recent_emoji: true,
                 makes_links: true,
                 edit_history: true,
+                support_contacts: true,
             },
             Protocol::Xmpp => Capabilities {
                 user_directory: true,
@@ -136,6 +137,7 @@ impl Protocol {
                 shares_recent_emoji: false,
                 makes_links: false,
                 edit_history: false,
+                support_contacts: false,
             },
         }
     }
@@ -251,6 +253,8 @@ pub struct Capabilities {
     pub makes_links: bool,
     /// What an edited message said before can be listed (`ListRevisions`).
     pub edit_history: bool,
+    /// The server can say whom to turn to about it (`FindSupport`).
+    pub support_contacts: bool,
 }
 
 impl Capabilities {
@@ -303,6 +307,7 @@ impl Capabilities {
         shares_recent_emoji: false,
         makes_links: false,
         edit_history: false,
+        support_contacts: false,
     };
 }
 
@@ -1959,6 +1964,44 @@ pub enum Standing {
     Suspended,
     /// Nothing: they locked it.
     Locked,
+}
+
+/// Whom to turn to about a server, as it says itself.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ServerSupport {
+    pub server: String,
+    pub contacts: Vec<SupportContact>,
+    /// A web page with more.
+    pub page: Option<String>,
+}
+
+impl ServerSupport {
+    pub fn is_empty(&self) -> bool {
+        self.contacts.is_empty() && self.page.is_none()
+    }
+}
+
+/// Someone who looks after a server, with at least one way to reach them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SupportContact {
+    pub role: SupportRole,
+    /// Their address on the protocol.
+    pub address: Option<String>,
+    pub email: Option<String>,
+}
+
+/// What a [`SupportContact`] is there for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SupportRole {
+    /// Anything.
+    Admin,
+    Security,
+    /// What people do on it.
+    Moderator,
+    /// What it keeps about people.
+    DataProtection,
+    /// Something else, or it does not say.
+    Other,
 }
 
 /// Returns the current time in milliseconds since the Unix epoch.

@@ -5,7 +5,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use caelum_core::AccountId;
+use caelum_core::{AccountId, ChatLink};
 use gpui::{
     App, AppContext as _, Context, Entity, FollowMode, ListAlignment, ListState, Subscription,
     Task, Window,
@@ -198,6 +198,11 @@ impl CaelumApp {
                         .security
                         .update(cx, |panel, cx| panel.open(account, window, cx)),
                     SettingsEvent::About => this.about.update(cx, |panel, cx| panel.open(cx)),
+                    SettingsEvent::Person(address) => {
+                        this.settings.update(cx, |panel, cx| panel.close(cx));
+                        let person = ChatLink::Person(address.clone());
+                        this.open_chat_link(person, window, cx)
+                    }
                 },
             ),
             cx.observe(&about, |_, _, cx| cx.notify()),

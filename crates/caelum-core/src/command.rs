@@ -868,6 +868,10 @@ pub enum AccountCommand {
     /// Have nothing notify the user, or what the settings say again;
     /// answered by `NotifyDefaults`.
     SetAllNotificationsOff(bool),
+    /// Ask whom to turn to about the account's server; answered by `Support`
+    /// if it says anything (where
+    /// [`Capabilities::support_contacts`](crate::Capabilities::support_contacts)).
+    FindSupport,
     /// List the addresses linked to the account; answered by `Addresses`
     /// (where [`Capabilities::linked_addresses`](crate::Capabilities::linked_addresses),
     /// as are the next four).
