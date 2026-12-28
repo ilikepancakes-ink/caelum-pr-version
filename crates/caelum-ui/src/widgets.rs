@@ -600,6 +600,15 @@ pub fn selectable(
     selectable_in_order(id, text, 0)
 }
 
+/// Has a screen reader say what `element` is, or says, as it appears and when
+/// it changes, wherever the user is.
+pub fn announced(element: gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div> {
+    use gpui::StatefulInteractiveElement as _;
+    element.a11y_synthetic_children(|node| {
+        node.parent_node().set_live(gpui::accesskit::Live::Polite);
+    })
+}
+
 /// [`selectable`] text at `order` among the texts a selection may take in,
 /// which is the order they are copied in. Texts of the same order are
 /// copied in any order.
@@ -608,15 +617,19 @@ pub fn selectable_in_order(
     text: impl Into<SharedString>,
     order: u64,
 ) -> gpui::Stateful<gpui::Div> {
-    let cell = div().id(id);
+    use gpui::StatefulInteractiveElement as _;
+    let text = text.into();
+    let cell = div()
+        .id(id)
+        .role(gpui::Role::Label)
+        .aria_value(text.clone());
     #[cfg(target_os = "android")]
     {
         let _ = order;
-        cell.child(text.into())
+        cell.child(text)
     }
     #[cfg(not(target_os = "android"))]
     {
-        use gpui::StatefulInteractiveElement as _;
         cell.focusable()
             .cursor_text()
             .child(gpui_base::SelectableText::new("text", text).document_order(order))

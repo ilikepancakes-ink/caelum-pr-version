@@ -443,3 +443,46 @@ fn the_licenses_are_left_step_by_step(cx: &mut TestAppContext) {
         );
     });
 }
+
+/// A screen reader needs a name of its own for each element: two of the same
+/// end a debug build. And what it is told changes nothing on the screen.
+#[gpui::test]
+fn a_screen_reader_tells_everything_apart(cx: &mut TestAppContext) {
+    for size in [DESKTOP, PHONE] {
+        let mut screen = Screen::new(cx, size, false);
+        screen.show(|app, _, cx| app.demo_open(demo::rust_room(), cx));
+        let shown = ["msg-content-r9", "composer-emoji", "chat-search"];
+        let before = shown.map(|id| screen.find(id));
+        assert!(before[0].is_some() && before[1].is_some());
+        screen.simulate_accessibility_activation();
+        screen.show(|_, _, _| {});
+        assert_eq!(shown.map(|id| screen.find(id)), before);
+
+        let shots: [fn(&mut CaelumApp, &mut Window, &mut Context<CaelumApp>); 19] = [
+            |app, _, cx| app.demo_open(demo::ana().id, cx),
+            |app, window, cx| app.demo_details(window, cx),
+            |app, window, cx| app.demo_members(window, cx),
+            |app, window, cx| app.demo_search("text layout", window, cx),
+            |app, _, cx| app.demo_open(demo::rust_room(), cx),
+            |app, window, cx| app.demo_permissions(window, cx),
+            |app, window, cx| app.demo_reply("r9", window, cx),
+            |app, window, cx| app.demo_attached(window, cx),
+            |app, window, cx| app.demo_poll(window, cx),
+            |app, window, cx| app.demo_emoji(window, cx),
+            |app, window, cx| app.demo_switcher(window, cx),
+            |app, window, cx| app.close_switcher(window, cx),
+            |app, _, cx| app.demo_call(true, cx),
+            |app, _, cx| app.demo_shortcuts(cx),
+            |app, _, cx| app.show_shortcuts(false, cx),
+            |app, _, cx| app.demo_licenses(None, cx),
+            |app, _, cx| app.about.update(cx, |about, cx| about.back(cx)),
+            |app, window, cx| app.demo_settings(None, window, cx),
+            |app, window, cx| app.demo_settings(Some("Sessions"), window, cx),
+        ];
+        for shot in shots {
+            screen.show(shot);
+        }
+        let tree = screen.update(|window, _| window.debug_a11y_tree_json());
+        assert!(tree.unwrap().contains("Dialog"));
+    }
+}

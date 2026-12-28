@@ -411,7 +411,8 @@ impl Render for AboutPanel {
             .flex()
             .items_center()
             .justify_center();
-        self.hooks
+        let layer = self
+            .hooks
             .pad_dialog(overlay, 16.)
             .bg(gpui::black().opacity(0.5 * shown))
             .when(open, |d| {
@@ -482,7 +483,9 @@ impl Render for AboutPanel {
                     .children(facts)
                     .child(content)
                     .children(crate::motion::inert(!open)),
-            )
+            );
+        crate::dialog::dialog("about-overlay", self.title(), layer)
+            .closing(!open)
             .into_any_element()
     }
 }

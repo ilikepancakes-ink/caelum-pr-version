@@ -66,6 +66,9 @@ What both apps do is below. Their READMEs say what each does besides:
   same account from the message's actions.
 - Keyboard shortcuts to go to a conversation by its name, step through the list,
   search and more. `Ctrl` + `/`, or `⌘` + `/` on a Mac, shows all of them.
+- For screen readers, each message is one item with its sender, its time and
+  its text, and links in it can be followed. New ones are read out as they
+  come. `Tab` stays inside an open dialog.
 - Search the open conversation from the magnifier in its header, and tap a
   result to see it in the timeline, which loads back to it.
 - An emoji picker, by group or searched by name: the smiley after a message's

@@ -12,6 +12,7 @@ use gpui::{
 };
 
 use super::{CaelumApp, ENTER_SENDS, WIDE_LAYOUT};
+use crate::dialog::dialog;
 use crate::icons::Icon;
 use crate::layout::Edge as _;
 use crate::theme::{Palette, Type as _};
@@ -201,85 +202,86 @@ impl CaelumApp {
             .flex()
             .items_center()
             .justify_center();
-        Some(
-            self.hooks
-                .pad_dialog(overlay, 16.)
-                .bg(gpui::black().opacity(0.5 * shown))
-                .when(open, |d| {
-                    d.occlude().on_mouse_down(
-                        gpui::MouseButton::Left,
-                        cx.listener(|this, _, _, cx| this.show_shortcuts(false, cx)),
-                    )
-                })
-                .child(
-                    div()
-                        .id("shortcuts")
-                        .debug_selector(|| "shortcuts".into())
-                        .relative()
-                        .top(px(8. * (1. - shown)))
-                        .opacity(shown)
-                        .flex()
-                        .flex_col()
-                        .w_full()
-                        .max_w(px(if wide { 720. } else { 440. }))
-                        .max_h_full()
-                        .rounded(px(12.))
-                        .bg(palette.surface)
-                        .border_1()
-                        .border_color(palette.border)
-                        .shadow_lg()
-                        // Clicks inside the card stay in it.
-                        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .child(
-                            div()
-                                .flex()
-                                .flex_none()
-                                .items_center()
-                                .px_5()
-                                .py_3()
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .truncate()
-                                        .t_title()
-                                        .text_color(palette.foreground)
-                                        .child("Keyboard shortcuts"),
-                                )
-                                .child(
-                                    icon_button(
-                                        "shortcuts-close",
-                                        Icon::X,
-                                        "Close",
-                                        palette,
-                                        cx.listener(|this, _, _, cx| {
-                                            this.show_shortcuts(false, cx)
-                                        }),
-                                    )
-                                    .icon_at_end(),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .id("shortcuts-list")
-                                .flex_1()
-                                .min_h_0()
-                                .overflow_y_scroll()
-                                .px_5()
-                                .pb_5()
-                                .flex()
-                                .map(|d| {
-                                    if wide {
-                                        d.gap_8()
-                                    } else {
-                                        d.flex_col().gap_5()
-                                    }
-                                })
-                                .children(first)
-                                .child(rest),
-                        )
-                        .children(crate::motion::inert(!open)),
+        let layer = self
+            .hooks
+            .pad_dialog(overlay, 16.)
+            .bg(gpui::black().opacity(0.5 * shown))
+            .when(open, |d| {
+                d.occlude().on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(|this, _, _, cx| this.show_shortcuts(false, cx)),
                 )
+            })
+            .child(
+                div()
+                    .id("shortcuts")
+                    .debug_selector(|| "shortcuts".into())
+                    .relative()
+                    .top(px(8. * (1. - shown)))
+                    .opacity(shown)
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .max_w(px(if wide { 720. } else { 440. }))
+                    .max_h_full()
+                    .rounded(px(12.))
+                    .bg(palette.surface)
+                    .border_1()
+                    .border_color(palette.border)
+                    .shadow_lg()
+                    // Clicks inside the card stay in it.
+                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .px_5()
+                            .py_3()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .t_title()
+                                    .text_color(palette.foreground)
+                                    .child("Keyboard shortcuts"),
+                            )
+                            .child(
+                                icon_button(
+                                    "shortcuts-close",
+                                    Icon::X,
+                                    "Close",
+                                    palette,
+                                    cx.listener(|this, _, _, cx| this.show_shortcuts(false, cx)),
+                                )
+                                .icon_at_end(),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("shortcuts-list")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .px_5()
+                            .pb_5()
+                            .flex()
+                            .map(|d| {
+                                if wide {
+                                    d.gap_8()
+                                } else {
+                                    d.flex_col().gap_5()
+                                }
+                            })
+                            .children(first)
+                            .child(rest),
+                    )
+                    .children(crate::motion::inert(!open)),
+            );
+        Some(
+            dialog("shortcuts-overlay", "Keyboard shortcuts", layer)
+                .closing(!open)
                 .into_any_element(),
         )
     }

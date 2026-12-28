@@ -14,13 +14,14 @@ use std::time::Duration;
 
 use crate::zoom::px;
 use caelum_core::markup::{Block, BlockKind, Rich, Style};
+use gpui::accesskit::{Action, Node, NodeId, Role};
 use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, ClipboardItem, CursorStyle, Element, ElementId,
-    FontStyle, FontWeight, GlobalElementId, HighlightStyle, Hitbox, HitboxBehavior, Hsla,
-    InspectorElementId, InteractiveElement as _, IntoElement, LayoutId, MouseButton,
-    MouseDownEvent, MouseUpEvent, ParentElement as _, Pixels, Point, RenderOnce, SharedString,
-    StatefulInteractiveElement as _, StrikethroughStyle, Styled as _, StyledText, Task,
-    UnderlineStyle, Window, div, point, size,
+    A11ySubtreeBuilder, AnyElement, App, AvailableSpace, Bounds, ClipboardItem, CursorStyle,
+    Element, ElementId, FontStyle, FontWeight, GlobalElementId, HighlightStyle, Hitbox,
+    HitboxBehavior, Hsla, InspectorElementId, InteractiveElement as _, IntoElement, LayoutId,
+    MouseButton, MouseDownEvent, MouseUpEvent, ParentElement as _, Pixels, Point, RenderOnce,
+    SharedString, StatefulInteractiveElement as _, StrikethroughStyle, Styled as _, StyledText,
+    Task, UnderlineStyle, Window, div, point, size,
 };
 
 use crate::icons::{Icon, icon};
@@ -230,6 +231,9 @@ fn summary(
     };
     div()
         .id(("fold", ix))
+        .role(Role::DisclosureTriangle)
+        .aria_label(block.text.clone())
+        .aria_expanded(open)
         .debug_selector(|| format!("fold-{ix}"))
         .ml(indent(block))
         .flex()
@@ -475,6 +479,17 @@ struct Retained {
 pub struct LinkPrepaint {
     links: Vec<(Hitbox, usize)>,
     pictures: Vec<AnyElement>,
+    /// The links as a screen reader has them.
+    aloud: Vec<(NodeId, usize)>,
+}
+
+/// Does what clicking a part of a text does.
+fn follow(target: &Target, clicks: &Clicks, window: &mut Window, cx: &mut App) {
+    match (target, &clicks.reveal) {
+        (Target::Link(url), _) => (clicks.link)(url, window, cx),
+        (Target::Reveal, Some(reveal)) => reveal(window, cx),
+        (Target::Reveal, None) => {}
+    }
 }
 
 impl Element for LinkText {
@@ -487,6 +502,43 @@ impl Element for LinkText {
 
     fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
         None
+    }
+
+    fn a11y_role(&self) -> Option<Role> {
+        Some(Role::Label)
+    }
+
+    fn write_a11y_info(&self, node: &mut Node) {
+        node.set_value(self.text.to_string());
+    }
+
+    /// The links are among the text, so they are elements of their own only
+    /// here.
+    fn a11y_synthetic_children(
+        &mut self,
+        prepaint: &mut Self::PrepaintState,
+        text: &mut A11ySubtreeBuilder,
+    ) {
+        for (ix, (range, target)) in self.links.iter().enumerate() {
+            let mut node = match target {
+                Target::Link(url) => {
+                    let mut node = Node::new(Role::Link);
+                    node.set_label(self.text.get(range.clone()).unwrap_or(url).to_owned());
+                    node.set_url(url.to_string());
+                    node
+                }
+                Target::Reveal => {
+                    let mut node = Node::new(Role::Button);
+                    node.set_label("Show the hidden text");
+                    node
+                }
+            };
+            node.add_action(Action::Click);
+            let id = text.synthetic_node_id(ix);
+            if text.push_child(id, node) {
+                prepaint.aloud.push((id, ix));
+            }
+        }
     }
 
     fn request_layout(
@@ -596,7 +648,11 @@ impl Element for LinkText {
             element.prepaint_as_root(origin, space, window, cx);
             pictures.push(element);
         }
-        LinkPrepaint { links, pictures }
+        LinkPrepaint {
+            links,
+            pictures,
+            aloud: Vec::new(),
+        }
     }
 
     fn paint(
@@ -644,6 +700,12 @@ impl Element for LinkText {
             picture.paint(window, cx);
         }
 
+        for (node, ix) in prepaint.aloud.drain(..) {
+            let (target, clicks) = (self.links[ix].1.clone(), self.clicks.clone());
+            window.on_a11y_action(node, Action::Click, move |_, window, cx| {
+                follow(&target, &clicks, window, cx)
+            });
+        }
         if prepaint.links.is_empty() {
             return;
         }
@@ -681,11 +743,7 @@ impl Element for LinkText {
             if hovered(window) == Some(ix) && !gpui_base::TextSelection::has_selection(window, cx) {
                 // The bubble around the text must not also open its actions.
                 cx.stop_propagation();
-                match (&links[ix], &clicks.reveal) {
-                    (Target::Link(url), _) => (clicks.link)(url, window, cx),
-                    (Target::Reveal, Some(reveal)) => reveal(window, cx),
-                    (Target::Reveal, None) => {}
-                }
+                follow(&links[ix], &clicks, window, cx);
             }
         });
     }

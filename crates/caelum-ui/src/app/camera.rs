@@ -14,6 +14,7 @@ use gpui::{
 
 use super::CaelumApp;
 use super::video::render_image;
+use crate::dialog::dialog;
 use crate::icons::{Icon, icon};
 use crate::theme::{Palette, Type as _};
 use crate::widgets::{ButtonKind, button};
@@ -163,7 +164,6 @@ impl CaelumApp {
         let layer = self.camera.as_ref()?;
         let overlay = div()
             .id("camera-overlay")
-            .track_focus(&layer.focus)
             .absolute()
             .inset_0()
             .flex()
@@ -186,45 +186,49 @@ impl CaelumApp {
                 ),
                 None => d.child(icon(Icon::QrCode, 48., palette.muted_foreground)),
             });
+        let over = self
+            .hooks
+            .pad_dialog(overlay, 16.)
+            .bg(gpui::black().opacity(0.5))
+            .occlude()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .w_full()
+                    .max_w(px(PICTURE.0 + 40.))
+                    .p_5()
+                    .rounded(px(12.))
+                    .bg(palette.surface)
+                    .border_1()
+                    .border_color(palette.border)
+                    .shadow_lg()
+                    .child(
+                        div()
+                            .t_title()
+                            .text_color(palette.foreground)
+                            .child("Scan a QR code"),
+                    )
+                    .child(picture)
+                    .child(
+                        div()
+                            .t_small()
+                            .text_color(palette.muted_foreground)
+                            .child(layer.text.clone()),
+                    )
+                    .child(div().flex().justify_end().child(button(
+                        "camera-cancel",
+                        "Cancel",
+                        ButtonKind::Secondary,
+                        palette,
+                        cx.listener(|this, _, _, _| this.close_camera()),
+                    ))),
+            );
         Some(
-            self.hooks
-                .pad_dialog(overlay, 16.)
-                .bg(gpui::black().opacity(0.5))
-                .occlude()
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_4()
-                        .w_full()
-                        .max_w(px(PICTURE.0 + 40.))
-                        .p_5()
-                        .rounded(px(12.))
-                        .bg(palette.surface)
-                        .border_1()
-                        .border_color(palette.border)
-                        .shadow_lg()
-                        .child(
-                            div()
-                                .t_title()
-                                .text_color(palette.foreground)
-                                .child("Scan a QR code"),
-                        )
-                        .child(picture)
-                        .child(
-                            div()
-                                .t_small()
-                                .text_color(palette.muted_foreground)
-                                .child(layer.text.clone()),
-                        )
-                        .child(div().flex().justify_end().child(button(
-                            "camera-cancel",
-                            "Cancel",
-                            ButtonKind::Secondary,
-                            palette,
-                            cx.listener(|this, _, _, _| this.close_camera()),
-                        ))),
-                )
+            dialog("camera-overlay", "Scan a QR code", over)
+                .about(layer.text.clone())
+                .focus(&layer.focus)
                 .into_any_element(),
         )
     }

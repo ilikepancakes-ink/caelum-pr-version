@@ -30,6 +30,7 @@ use web_time::Instant;
 use super::CaelumApp;
 use super::media::MediaKey;
 use super::video::{self, Film};
+use crate::dialog::dialog;
 use crate::icons::{Icon, icon};
 use crate::layout::{icon_inset, target_size};
 use crate::motion::HoverFade;
@@ -1427,68 +1428,75 @@ impl CaelumApp {
 
         let bar = self.render_viewer_bar(&message, narrow, zoomed, layout, palette, cx);
         let insets = self.hooks.safe_area();
+        let layer = div()
+            .id("viewer")
+            .absolute()
+            .inset_0()
+            .key_context("MediaViewer")
+            // The arrow keys move the video's slider while it has focus.
+            .on_action(cx.listener(|this, _: &ShowPrevious, window, cx| {
+                if this.film_slider_focused(window) {
+                    cx.propagate();
+                } else {
+                    this.show_neighbor(-1, window, cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ShowNext, window, cx| {
+                if this.film_slider_focused(window) {
+                    cx.propagate();
+                } else {
+                    this.show_neighbor(1, window, cx)
+                }
+            }))
+            // The space bar presses a button that has focus.
+            .on_action(cx.listener(|this, _: &TogglePlay, window, cx| {
+                let on_stage = this
+                    .viewer
+                    .as_ref()
+                    .is_some_and(|v| v.focus.is_focused(window));
+                if on_stage || this.film_slider_focused(window) {
+                    this.toggle_film(cx);
+                } else {
+                    cx.propagate();
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ToggleMute, _, cx| this.toggle_film_sound(cx)))
+            .on_action(cx.listener(move |this, _: &ZoomIn, _, cx| {
+                if let Some(zoom) = this.viewer.as_ref().map(|v| v.zoom) {
+                    this.zoom_viewer(zoom * KEY_STEP, Point::default(), layout, cx);
+                }
+            }))
+            .on_action(cx.listener(move |this, _: &ZoomOut, _, cx| {
+                if let Some(zoom) = this.viewer.as_ref().map(|v| v.zoom) {
+                    this.zoom_viewer(zoom / KEY_STEP, Point::default(), layout, cx);
+                }
+            }))
+            .on_action(cx.listener(move |this, _: &ZoomToFit, _, cx| {
+                this.zoom_viewer(1., Point::default(), layout, cx)
+            }))
+            .occlude()
+            .flex()
+            .flex_col()
+            .pt(px(insets.top))
+            .pb(px(insets.bottom))
+            .pl(px(insets.left))
+            .pr(px(insets.right))
+            .bg(backdrop)
+            .text_color(white)
+            .child(bar.opacity(shown))
+            .child(stage_element.opacity(shown))
+            .children(controls.map(|controls| controls.opacity(shown)))
+            .children(crate::motion::inert(closing));
+        let name = if video { "Video" } else { "Picture" };
         Some(
-            div()
-                .id("viewer")
-                .absolute()
-                .inset_0()
-                .track_focus(&viewer.focus)
-                .key_context("MediaViewer")
-                // The arrow keys move the video's slider while it has focus.
-                .on_action(cx.listener(|this, _: &ShowPrevious, window, cx| {
-                    if this.film_slider_focused(window) {
-                        cx.propagate();
-                    } else {
-                        this.show_neighbor(-1, window, cx)
-                    }
-                }))
-                .on_action(cx.listener(|this, _: &ShowNext, window, cx| {
-                    if this.film_slider_focused(window) {
-                        cx.propagate();
-                    } else {
-                        this.show_neighbor(1, window, cx)
-                    }
-                }))
-                // The space bar presses a button that has focus.
-                .on_action(cx.listener(|this, _: &TogglePlay, window, cx| {
-                    let on_stage = this
-                        .viewer
-                        .as_ref()
-                        .is_some_and(|v| v.focus.is_focused(window));
-                    if on_stage || this.film_slider_focused(window) {
-                        this.toggle_film(cx);
-                    } else {
-                        cx.propagate();
-                    }
-                }))
-                .on_action(cx.listener(|this, _: &ToggleMute, _, cx| this.toggle_film_sound(cx)))
-                .on_action(cx.listener(move |this, _: &ZoomIn, _, cx| {
-                    if let Some(zoom) = this.viewer.as_ref().map(|v| v.zoom) {
-                        this.zoom_viewer(zoom * KEY_STEP, Point::default(), layout, cx);
-                    }
-                }))
-                .on_action(cx.listener(move |this, _: &ZoomOut, _, cx| {
-                    if let Some(zoom) = this.viewer.as_ref().map(|v| v.zoom) {
-                        this.zoom_viewer(zoom / KEY_STEP, Point::default(), layout, cx);
-                    }
-                }))
-                .on_action(cx.listener(move |this, _: &ZoomToFit, _, cx| {
-                    this.zoom_viewer(1., Point::default(), layout, cx)
-                }))
-                .occlude()
-                .flex()
-                .flex_col()
-                .pt(px(insets.top))
-                .pb(px(insets.bottom))
-                .pl(px(insets.left))
-                .pr(px(insets.right))
-                .bg(backdrop)
-                .text_color(white)
-                .child(bar.opacity(shown))
-                .child(stage_element.opacity(shown))
-                .children(controls.map(|controls| controls.opacity(shown)))
-                .children(crate::motion::inert(closing))
-                .into_any_element(),
+            dialog(
+                "viewer",
+                format!("{name} from {}", message.sender_name),
+                layer,
+            )
+            .focus(&viewer.focus)
+            .closing(closing)
+            .into_any_element(),
         )
     }
 

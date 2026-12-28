@@ -1587,7 +1587,8 @@ impl Render for SecurityPanel {
             .flex()
             .items_center()
             .justify_center();
-        self.hooks
+        let layer = self
+            .hooks
             .pad_dialog(overlay, 16.)
             .bg(gpui::black().opacity(0.5 * shown))
             .when(!closing, |d| d.occlude())
@@ -1601,7 +1602,9 @@ impl Render for SecurityPanel {
                     .opacity(shown)
                     .child(dialog)
                     .children(crate::motion::inert(closing)),
-            )
+            );
+        crate::dialog::dialog("security-overlay", "Encryption and recovery", layer)
+            .closing(closing)
             .into_any_element()
     }
 }

@@ -285,6 +285,7 @@ impl CaelumApp {
             list_covered: false,
             search_debounce: None,
             focus: cx.focus_handle(),
+            beneath: Default::default(),
             reorder: Default::default(),
             _subscriptions: subscriptions,
             _tasks: tasks,

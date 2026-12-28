@@ -13,10 +13,11 @@ use gpui_base::input::InputState;
 
 use super::choice_chip;
 use super::{CaelumApp, rooms};
+use crate::dialog::dialog;
 use crate::icons::{Icon, icon};
 use crate::layout::chip_row;
 use crate::theme::{Palette, Type as _};
-use crate::widgets::{ButtonKind, button, text_field};
+use crate::widgets::{ButtonKind, announced, button, text_field};
 use crate::words::words;
 use crate::zoom::px;
 
@@ -350,7 +351,9 @@ impl CaelumApp {
                     .overflow_y_scroll(),
             )
             .children(failed.map(|why| {
-                div()
+                announced(div().id("add-box-failed"))
+                    .role(gpui::Role::Label)
+                    .aria_value(why.clone())
                     .debug_selector(|| "add-box-failed".into())
                     .flex_none()
                     .t_small()
@@ -358,18 +361,17 @@ impl CaelumApp {
                     .child(why)
             }))
             .child(buttons);
-        Some(
-            self.hooks
-                .pad_dialog(overlay, 16.)
-                .bg(gpui::black().opacity(0.5))
-                .occlude()
-                .on_mouse_down(
-                    gpui::MouseButton::Left,
-                    cx.listener(|this, _, _, cx| this.close_add_box(cx)),
-                )
-                .child(card)
-                .into_any_element(),
-        )
+        let layer = self
+            .hooks
+            .pad_dialog(overlay, 16.)
+            .bg(gpui::black().opacity(0.5))
+            .occlude()
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.close_add_box(cx)),
+            )
+            .child(card);
+        Some(dialog("add-box-overlay", kind.title(protocol), layer).into_any_element())
     }
 
     /// The address of a room to join, or the way to those the server lists.

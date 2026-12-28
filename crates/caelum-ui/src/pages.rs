@@ -168,6 +168,7 @@ impl<P: Copy + PartialEq + 'static> Pages<P> {
             Some(entry) if to_list => entry.label.into(),
             _ => self.title.clone(),
         };
+        let name = title.clone();
         let (pick, close) = (self.pick.clone(), self.close.clone());
         let head = header()
             .border_color(palette.border)
@@ -276,15 +277,16 @@ impl<P: Copy + PartialEq + 'static> Pages<P> {
                     .border_color(palette.border)
                     .shadow_lg(),
             });
+        let id = gpui::ElementId::Name(format!("{}-overlay", self.id).into());
         let overlay = div()
-            .id(gpui::ElementId::Name(format!("{}-overlay", self.id).into()))
+            .id(id.clone())
             .absolute()
             .inset_0()
             .flex()
             .items_center()
             .justify_center();
         let close = self.close;
-        hooks
+        let layer = hooks
             .pad_dialog(overlay, if narrow { 0. } else { 16. })
             .bg(match narrow {
                 // It fills the screen, the system's bars included.
@@ -295,8 +297,8 @@ impl<P: Copy + PartialEq + 'static> Pages<P> {
             .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
                 close(window, cx)
             })
-            .child(card)
-            .into_any_element()
+            .child(card);
+        crate::dialog::dialog(id, name, layer).into_any_element()
     }
 }
 

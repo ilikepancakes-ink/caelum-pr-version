@@ -11,6 +11,7 @@ use gpui::{
 };
 
 use super::CaelumApp;
+use crate::dialog::dialog;
 use crate::icons::{Icon, icon};
 use crate::theme::{Palette, Type as _};
 use crate::widgets::{ButtonKind, Face, avatar_or_image, button, selectable};
@@ -197,7 +198,11 @@ impl CaelumApp {
             .into_any_element()
         });
         let actions = read.into_iter().chain([go.into_any_element()]).collect();
-        Some(self.preview_dialog(body, actions, palette, cx))
+        let name = match &previewed.result {
+            Some(Ok(preview)) => preview.room.name.clone(),
+            _ => previewed.target.clone(),
+        };
+        Some(self.preview_dialog(name, body, actions, palette, cx))
     }
 
     /// The dialog about the person whom the user followed a link to.
@@ -281,13 +286,14 @@ impl CaelumApp {
             )
             .into_any_element()
         });
-        Some(self.preview_dialog(body, write.into_iter().collect(), palette, cx))
+        Some(self.preview_dialog(name, body, write.into_iter().collect(), palette, cx))
     }
 
     /// A dialog about someone or something, with what the user may do about
     /// it.
     fn preview_dialog(
         &self,
+        name: String,
         body: gpui::Div,
         actions: Vec<AnyElement>,
         palette: &Palette,
@@ -304,7 +310,8 @@ impl CaelumApp {
             false => "Cancel",
             true => "Close",
         };
-        self.hooks
+        let layer = self
+            .hooks
             .pad_dialog(overlay, 16.)
             .bg(gpui::black().opacity(0.5))
             .occlude()
@@ -336,8 +343,8 @@ impl CaelumApp {
                             ))
                             .children(actions),
                     ),
-            )
-            .into_any_element()
+            );
+        dialog("preview-overlay", name, layer).into_any_element()
     }
 
     /// Opens a conversation the user is in, or a space's rooms.

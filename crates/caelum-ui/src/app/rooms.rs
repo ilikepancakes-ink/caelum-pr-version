@@ -7,6 +7,7 @@
 //! and read it, encryption and upgrades. Also the banners a replaced room
 //! and pinned messages put over the timeline, and the report dialog.
 
+use crate::dialog::dialog;
 use crate::layout::{Edge as _, chip_row, reach, word_chip_row};
 use crate::zoom::px;
 use caelum_core::{
@@ -1428,63 +1429,67 @@ impl CaelumApp {
             .flex()
             .items_center()
             .justify_center();
+        let (name, about) = (title.clone(), text.clone());
+        let layer = self
+            .hooks
+            .pad_dialog(overlay, 16.)
+            .bg(gpui::black().opacity(0.5))
+            .occlude()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .w_full()
+                    .max_w(px(440.))
+                    .p_5()
+                    .rounded(px(12.))
+                    .bg(palette.surface)
+                    .border_1()
+                    .border_color(palette.border)
+                    .shadow_lg()
+                    .child(div().t_title().text_color(palette.foreground).child(title))
+                    .child(
+                        div()
+                            .t_small()
+                            .text_color(palette.muted_foreground)
+                            .child(text),
+                    )
+                    .child(text_field(
+                        "why-reason",
+                        "Reason",
+                        &self.rooms.why_reason,
+                        palette,
+                        window,
+                        cx,
+                    ))
+                    .child(
+                        div()
+                            .flex()
+                            .justify_end()
+                            .gap_2()
+                            .child(button(
+                                "why-cancel",
+                                "Cancel",
+                                ButtonKind::Ghost,
+                                palette,
+                                cx.listener(|this, _, _, cx| {
+                                    this.rooms.why = None;
+                                    cx.notify();
+                                }),
+                            ))
+                            .child(button(
+                                "why-submit",
+                                action,
+                                ButtonKind::Danger,
+                                palette,
+                                cx.listener(|this, _, window, cx| this.submit_why(window, cx)),
+                            )),
+                    ),
+            );
         Some(
-            self.hooks
-                .pad_dialog(overlay, 16.)
-                .bg(gpui::black().opacity(0.5))
-                .occlude()
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_4()
-                        .w_full()
-                        .max_w(px(440.))
-                        .p_5()
-                        .rounded(px(12.))
-                        .bg(palette.surface)
-                        .border_1()
-                        .border_color(palette.border)
-                        .shadow_lg()
-                        .child(div().t_title().text_color(palette.foreground).child(title))
-                        .child(
-                            div()
-                                .t_small()
-                                .text_color(palette.muted_foreground)
-                                .child(text),
-                        )
-                        .child(text_field(
-                            "why-reason",
-                            "Reason",
-                            &self.rooms.why_reason,
-                            palette,
-                            window,
-                            cx,
-                        ))
-                        .child(
-                            div()
-                                .flex()
-                                .justify_end()
-                                .gap_2()
-                                .child(button(
-                                    "why-cancel",
-                                    "Cancel",
-                                    ButtonKind::Ghost,
-                                    palette,
-                                    cx.listener(|this, _, _, cx| {
-                                        this.rooms.why = None;
-                                        cx.notify();
-                                    }),
-                                ))
-                                .child(button(
-                                    "why-submit",
-                                    action,
-                                    ButtonKind::Danger,
-                                    palette,
-                                    cx.listener(|this, _, window, cx| this.submit_why(window, cx)),
-                                )),
-                        ),
-                )
+            dialog("why-overlay", name, layer)
+                .about(about)
                 .into_any_element(),
         )
     }

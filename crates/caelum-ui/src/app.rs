@@ -30,7 +30,7 @@ use crate::security::SecurityPanel;
 use crate::settings::SettingsPanel;
 use crate::state::ChatState;
 use crate::theme::{Palette, Type as _};
-use crate::widgets::{Face, avatar_or_image, selectable, target_size};
+use crate::widgets::{Face, announced, avatar_or_image, selectable, target_size};
 
 gpui::actions!(
     caelum,
@@ -164,6 +164,7 @@ enum Detail {
 }
 
 mod add;
+mod aloud;
 mod call;
 mod camera;
 mod changes;
@@ -302,6 +303,8 @@ pub struct CaelumApp {
     search_debounce: Option<Task<()>>,
     /// Receives key bindings when nothing inside has focus.
     focus: FocusHandle,
+    /// Where focus was before a dialog or a menu opened, to go back to.
+    beneath: navigation::Beneath,
     /// The conversation list's last order, so rows can move to new places.
     reorder: std::cell::RefCell<crate::motion::Reorder<caelum_core::ConversationId>>,
     _subscriptions: Vec<Subscription>,
@@ -570,7 +573,9 @@ impl CaelumApp {
                         .text_color(foreground)
                         .t_body()
                         .shadow_md()
-                        .child(selectable("banner-text", text).flex_1().min_w_0())
+                        .child(announced(
+                            selectable("banner-text", text).flex_1().min_w_0(),
+                        ))
                         .child(
                             div()
                                 .id("error-dismiss")
@@ -682,7 +687,10 @@ impl CaelumApp {
                     cx.background_executor().now().saturating_duration_since(at)
                         < Duration::from_millis(220)
                 });
-                let list = div().flex().size_full().child(self.panes.side(true));
+                let list = div()
+                    .flex()
+                    .size_full()
+                    .child(self.panes.side(true, window));
                 use gpui::AnimationExt as _;
                 div()
                     .relative()
@@ -703,7 +711,7 @@ impl CaelumApp {
             div()
                 .flex()
                 .size_full()
-                .child(self.panes.side(false))
+                .child(self.panes.side(false, window))
                 .child(self.render_chat(&palette, false, window, cx))
                 .into_any_element()
         };
@@ -757,6 +765,7 @@ impl CaelumApp {
         );
         let room_settings =
             settings_shown.and_then(|shown| self.render_room_settings(shown, &palette, window, cx));
+        self.watch_focus(window, cx);
         let viewer = self.render_viewer(&palette, narrow, window, cx);
         let shortcuts = self.render_shortcuts(&palette, window, cx);
         div()

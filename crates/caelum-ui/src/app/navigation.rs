@@ -4,7 +4,7 @@
 //! Going between conversations and threads, and Back out of them.
 
 use caelum_core::ConversationKind;
-use gpui::{Context, Window};
+use gpui::{Context, FocusHandle, WeakFocusHandle, Window};
 
 use super::CaelumApp;
 
@@ -34,7 +34,60 @@ pub(super) enum BackTarget {
     SignOut,
 }
 
+/// Where focus goes back to when a dialog or menu closes.
+#[derive(Default)]
+pub(super) struct Beneath {
+    /// What had focus while nothing lay over the window.
+    before: Option<WeakFocusHandle>,
+    /// What last had it while something did, or nothing.
+    inside: Option<Option<FocusHandle>>,
+}
+
 impl CaelumApp {
+    /// Whether a dialog or a menu takes the keys.
+    fn covered(&self, cx: &gpui::App) -> bool {
+        use BackTarget::*;
+        self.camera.is_some()
+            || self.switcher.shown
+            || self.back_target(cx).is_some_and(|target| {
+                !matches!(target, Call | Page | SignIn | AddAccount | Chat | SignOut)
+            })
+    }
+
+    /// Notes what has focus, for each frame, and gives it back to what had it
+    /// before a dialog or menu that closed.
+    pub(super) fn watch_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // That would bring up the keyboard.
+        if crate::layout::touch_screen() {
+            return;
+        }
+        let focused = window.focused(cx);
+        if self.covered(cx) {
+            self.beneath.inside = Some(focused);
+            return;
+        }
+        let Some(inside) = self.beneath.inside.take() else {
+            if let Some(focused) = focused {
+                self.beneath.before = Some(focused.downgrade());
+            }
+            return;
+        };
+        // What closed it may have given focus to something else already.
+        if focused.is_some() && focused != inside && focused.as_ref() != Some(&self.focus) {
+            return;
+        }
+        let before = self.beneath.before.as_ref().and_then(|b| b.upgrade());
+        cx.defer_in(window, move |this, window, cx| {
+            let now = window.focused(cx);
+            // Nothing else took it since.
+            if (now == focused || now.is_none() || now.as_ref() == Some(&this.focus))
+                && let Some(before) = before.filter(|before| before.is_rendered(window))
+            {
+                window.focus(&before, cx);
+            }
+        });
+    }
+
     pub(super) fn open_conversation(
         &mut self,
         id: caelum_core::ConversationId,

@@ -396,6 +396,7 @@ fn chat_fixture(
     });
     let app = view.unwrap();
     let mut vcx = VisualTestContext::from_window(window.into(), cx);
+    // With a screen reader connected, two elements with the same name for it
     let (id, rx) = chat.update(&mut vcx, |chat, cx| {
         chat.add_offline_account(
             Protocol::Matrix,
@@ -5518,6 +5519,145 @@ fn the_list_shows_what_the_server_has_to_say(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("server-notice").is_some());
     say(&[], &mut cx);
     assert!(cx.debug_bounds("server-notice").is_none());
+}
+
+/// What a screen reader has of the window: the role, name and value of each
+/// element, and whether it can be pressed.
+fn heard(cx: &mut VisualTestContext) -> Vec<(String, String, bool)> {
+    cx.simulate_accessibility_activation();
+    draw(cx);
+    let tree = cx
+        .update(|window, _| window.debug_a11y_tree_json())
+        .unwrap();
+    let tree: serde_json::Value = serde_json::from_str(&tree).unwrap();
+    let nodes = tree["nodes"].as_object().unwrap().values();
+    nodes
+        .map(|node| {
+            let aria = &node["aria"];
+            let text = |key: &str| aria[key].as_str().unwrap_or_default().to_owned();
+            let said = match text("label") {
+                label if label.is_empty() => text("value"),
+                label => label,
+            };
+            let press = aria["on_action"]
+                .as_array()
+                .is_some_and(|all| all.iter().any(|a| a == "Click"));
+            (text("role"), said, press)
+        })
+        .collect()
+}
+
+#[gpui::test]
+fn a_screen_reader_says_who_wrote_what(cx: &mut TestAppContext) {
+    let (mut cx, app, chat, _rx, _dir, id) = chat_fixture(cx);
+    let mut first = Message::text("m1", "@bo:example.org", "see https://example.org/a", 1);
+    first.sender_name = "Bo".into();
+    let mut second = Message::text("m2", "@bo:example.org", "the butler", 2);
+    second.sender_name = "Bo".into();
+    second.formatted = Some({
+        use caelum_core::markup::{Rich, Span, Style};
+        let mut rich = Rich::plain("the butler");
+        rich.blocks[0].spans.push(Span {
+            range: 4..10,
+            style: Style::Spoiler,
+        });
+        rich
+    });
+    let mut third = photo();
+    (third.id, third.sender_name) = ("m3".into(), "Cy".into());
+    third.state = MessageState::Failed;
+    let reset = TimelineEvent::TimelineReset {
+        conversation: ConversationId("!a:example.org".into()),
+        messages: vec![first, second, third],
+    };
+    chat.update(&mut cx, |chat, cx| {
+        chat.apply_test_event(id, reset.into(), cx)
+    });
+    let nodes = heard(&mut cx);
+    let messages: Vec<&str> = nodes
+        .iter()
+        .filter(|(role, ..)| role == "ListItem")
+        .map(|(_, said, _)| said.as_str())
+        .collect();
+    let says = |who: &str, what: &str| {
+        messages
+            .iter()
+            .any(|said| said.starts_with(who) && said.ends_with(what))
+    };
+    assert!(says("Bo, ", ": see https://example.org/a"), "{messages:?}");
+    // What is hidden is not given away.
+    assert!(says("Bo, ", ": the ••••••"), "{messages:?}");
+    assert!(says("Cy, ", ". Not sent"), "{messages:?}");
+    let has = |role: &str, name: &str| {
+        nodes
+            .iter()
+            .any(|(r, said, press)| r == role && said == name && *press)
+    };
+    assert!(has("Link", "https://example.org/a"), "{nodes:?}");
+    assert!(has("Button", "Show the hidden text"), "{nodes:?}");
+
+    app.update(&mut cx, |app, cx| app.reveal("m2", cx));
+    let nodes = heard(&mut cx);
+    assert!(
+        nodes
+            .iter()
+            .any(|(_, said, _)| said.ends_with(": the butler"))
+    );
+}
+
+/// Tab goes round inside a dialog, and focus is back where it was after.
+#[gpui::test]
+fn a_dialog_keeps_the_keys_until_it_closes(cx: &mut TestAppContext) {
+    let (mut cx, app, _chat, _rx, _dir, _id) = chat_fixture(cx);
+    cx.update(|_, cx| bind_keys(cx));
+    app.update_in(&mut cx, |app, window, cx| {
+        app.composer.update(cx, |s, cx| s.focus(window, cx));
+    });
+    draw(&mut cx);
+    let writing = |cx: &mut VisualTestContext| {
+        app.update_in(cx, |app, window, cx| {
+            app.composer.read(cx).focus_handle(cx).is_focused(window)
+        })
+    };
+    assert!(writing(&mut cx));
+    type Open = fn(&mut CaelumApp, &mut Window, &mut Context<CaelumApp>);
+    let dialogs: [(&str, Open); 4] = [
+        ("Keyboard shortcuts", |app, _, cx| {
+            app.show_shortcuts(true, cx)
+        }),
+        ("Settings", |app, window, cx| app.open_settings(window, cx)),
+        ("Go to a conversation", |app, window, cx| {
+            app.open_switcher(window, cx)
+        }),
+        ("New room", |app, window, cx| {
+            app.open_add_box(AddBox::Create, window, cx)
+        }),
+    ];
+    for (name, open) in dialogs {
+        app.update_in(&mut cx, |app, window, cx| {
+            open(app, window, cx);
+            cx.notify();
+        });
+        let nodes = heard(&mut cx);
+        let named = nodes
+            .iter()
+            .any(|(role, said, _)| role == "Dialog" && said == name);
+        assert!(named, "{name}: {nodes:?}");
+        for keys in ["tab", "shift-tab"] {
+            for _ in 0..40 {
+                let inside =
+                    cx.update(|window, cx| gpui_base::active_focus_trap(window, cx).is_some());
+                assert!(inside, "{name}, {keys}");
+                cx.simulate_keystrokes(keys);
+                draw(&mut cx);
+            }
+        }
+        cx.simulate_keystrokes("escape");
+        draw(&mut cx);
+        cx.executor().advance_clock(Duration::from_millis(500));
+        draw(&mut cx);
+        assert!(writing(&mut cx), "after {name}");
+    }
 }
 
 /// The list of shortcuts opens over whatever there is, and Escape closes it

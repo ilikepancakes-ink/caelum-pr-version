@@ -4,6 +4,7 @@
 //! What floats over the panes: the menus, and the quick switcher that
 //! finds a conversation by name.
 
+use crate::dialog::dialog;
 use crate::widgets::Button;
 use crate::zoom::px;
 use caelum_core::{
@@ -950,34 +951,41 @@ impl CaelumApp {
                     })
                     .child("Esc to close"),
             );
-        Some(
-            div()
-                .id("switcher-layer")
-                .absolute()
-                .inset_0()
-                .flex()
-                .justify_center()
-                .items_start()
-                .pt(px(96.))
-                .px_4()
-                .bg(gpui::black().opacity(0.35 * shown))
-                .when(!closing, |d| {
-                    d.occlude().on_mouse_down(
-                        gpui::MouseButton::Left,
-                        cx.listener(|this, _, window, cx| this.close_switcher(window, cx)),
-                    )
-                })
-                .child(
-                    div()
-                        .w_full()
-                        .flex()
-                        .justify_center()
-                        .relative()
-                        .top(px(-8. * (1. - shown)))
-                        .opacity(shown)
-                        .child(card)
-                        .children(crate::motion::inert(closing)),
+        let layer = div()
+            .id("switcher-layer")
+            .absolute()
+            .inset_0()
+            .flex()
+            .justify_center()
+            .items_start()
+            .pt(px(96.))
+            .px_4()
+            .bg(gpui::black().opacity(0.35 * shown))
+            .when(!closing, |d| {
+                d.occlude().on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(|this, _, window, cx| this.close_switcher(window, cx)),
                 )
+            })
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .justify_center()
+                    .relative()
+                    .top(px(-8. * (1. - shown)))
+                    .opacity(shown)
+                    .child(card)
+                    .children(crate::motion::inert(closing)),
+            );
+        let name = if forwarding {
+            "Forward to a conversation"
+        } else {
+            "Go to a conversation"
+        };
+        Some(
+            dialog("switcher-layer", name, layer)
+                .closing(closing)
                 .into_any_element(),
         )
     }

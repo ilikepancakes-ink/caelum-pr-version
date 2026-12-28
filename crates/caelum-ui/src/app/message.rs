@@ -27,7 +27,7 @@ use crate::state::Preview;
 use crate::theme::space;
 use crate::theme::{Palette, Type as _};
 use crate::widgets::{
-    Button, ButtonKind, Face, MenuItem, avatar_or_image, button, on_long_press,
+    Button, ButtonKind, Face, MenuItem, announced, avatar_or_image, button, on_long_press,
     selectable_in_order, target_size, with_tooltip,
 };
 use crate::zoom::px;
@@ -262,6 +262,13 @@ impl CaelumApp {
         let message_id = message.id.clone();
         let row = div()
             .id(gpui::ElementId::Name(format!("msg-{}", message.id).into()))
+            .role(gpui::Role::ListItem)
+            .aria_label(self.aloud(message, cx))
+            // One that just came is said without going to it.
+            .when(
+                !message.own && self.messages.arrived.contains_key(&message.id),
+                announced,
+            )
             .group(group.clone())
             .flex()
             .items_start()
@@ -547,7 +554,7 @@ impl CaelumApp {
         // Focus lets Copy reach the selection even when the composer has
         // its own (see `selectable`).
         div()
-            .id("body")
+            .id(gpui::ElementId::Name(format!("text-{}", message.id).into()))
             .debug_selector(|| format!("msg-text-{}", message.id))
             .when(cfg!(not(target_os = "android")), |d| d.focusable())
             .min_w_0()
@@ -1876,6 +1883,9 @@ fn day_line(message: &Message, palette: &Palette) -> gpui::Div {
         .child(line())
         .child(
             div()
+                .id(gpui::ElementId::Name(format!("day-{}", message.id).into()))
+                .role(gpui::Role::Label)
+                .aria_value(format_day(message.timestamp_ms))
                 .flex_none()
                 .t_meta()
                 .font_weight(FontWeight::MEDIUM)
@@ -1909,6 +1919,9 @@ fn unread_line(sight: Rc<UnreadSight>, palette: &Palette) -> gpui::Div {
         .child(div().flex_1().h(px(1.)).bg(palette.brand))
         .child(
             div()
+                .id("unread-line")
+                .role(gpui::Role::Label)
+                .aria_value("New messages")
                 .flex_none()
                 .t_meta()
                 .font_weight(FontWeight::MEDIUM)

@@ -402,7 +402,7 @@ impl CaelumApp {
                 window,
                 cx,
             ),
-            SideTab::Members => self.panes.members(narrow),
+            SideTab::Members => self.panes.members(narrow, window),
         });
         if narrow {
             // On phones the conversation slides in over the list, and what is
@@ -522,7 +522,7 @@ impl CaelumApp {
             .children(self.render_live_share(palette, cx))
             .children(self.render_room_banners(room, palette, cx))
             .children(self.render_panels(conversation, own_verified, palette, cx))
-            .child(self.panes.timeline())
+            .child(self.panes.timeline(window))
             .children(typing.map(|typing| self.render_typing(typing, palette, cx)))
             .when(!pending, |d| match voice {
                 _ if let Some(account) = ended => {
@@ -730,13 +730,22 @@ impl CaelumApp {
             .flex_1()
             .min_h_0()
             .child(
-                list(
-                    self.messages.list.clone(),
-                    cx.processor(|this, ix: usize, _window, cx| this.render_message(ix, cx)),
-                )
-                .size_full()
-                // Space between the newest message and the composer.
-                .pb_4(),
+                div()
+                    .id("messages")
+                    .role(gpui::Role::List)
+                    .aria_label("Messages")
+                    .size_full()
+                    .child(
+                        list(
+                            self.messages.list.clone(),
+                            cx.processor(|this, ix: usize, _window, cx| {
+                                this.render_message(ix, cx)
+                            }),
+                        )
+                        .size_full()
+                        // Space between the newest message and the composer.
+                        .pb_4(),
+                    ),
             )
             .child(self.look_around(cx))
             .when(loading && !pending, |d| d.child(loading_history(palette)))

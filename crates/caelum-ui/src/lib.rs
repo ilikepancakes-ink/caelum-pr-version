@@ -11,6 +11,7 @@
 mod about;
 mod app;
 pub mod caret;
+mod dialog;
 mod drafts;
 mod emoji_fonts;
 mod errors;

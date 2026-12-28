@@ -24,8 +24,8 @@ use crate::motion::HoverFadeExt as _;
 use crate::state::{ChatEvent, ChatState};
 use crate::theme::{Palette, Type as _};
 use crate::widgets::{
-    ButtonKind, button, icon_button_in, icon_label_button, radio_list, radio_row, selectable,
-    target_size, text_field, text_field_with,
+    ButtonKind, announced, button, icon_button_in, icon_label_button, radio_list, radio_row,
+    selectable, target_size, text_field, text_field_with,
 };
 use crate::{PlatformHooks, app_name};
 
@@ -1041,12 +1041,15 @@ impl Render for LoginView {
                             })
                             .when_some(self.error.clone(), |d, error| {
                                 d.child(
-                                    selectable("login-error", crate::errors::told(&error))
-                                        .p_3()
-                                        .rounded(px(8.))
-                                        .bg(palette.destructive.opacity(0.12))
-                                        .text_color(palette.destructive)
-                                        .t_small(),
+                                    announced(selectable(
+                                        "login-error",
+                                        crate::errors::told(&error),
+                                    ))
+                                    .p_3()
+                                    .rounded(px(8.))
+                                    .bg(palette.destructive.opacity(0.12))
+                                    .text_color(palette.destructive)
+                                    .t_small(),
                                 )
                             })
                             .child(

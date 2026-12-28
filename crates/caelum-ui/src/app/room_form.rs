@@ -15,6 +15,7 @@ use gpui_base::input::{InputState, TextareaState};
 use super::CaelumApp;
 use super::choice_chip;
 use super::setup::new_field;
+use crate::dialog::dialog;
 use crate::icons::{Icon, icon};
 use crate::ime::Field;
 use crate::layout::{chip_row, form_row};
@@ -270,78 +271,78 @@ impl CaelumApp {
             .flex()
             .items_center()
             .justify_center();
-        Some(
-            self.hooks
-                .pad_dialog(overlay, 16.)
-                .bg(gpui::black().opacity(0.5))
-                .occlude()
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_4()
-                        .w_full()
-                        .max_w(px(520.))
-                        .max_h_full()
-                        .p_5()
-                        .rounded(px(12.))
-                        .bg(palette.surface)
-                        .border_1()
-                        .border_color(palette.border)
-                        .shadow_lg()
-                        .child(
-                            div()
-                                .flex_none()
-                                .t_title()
-                                .text_color(palette.foreground)
-                                .child(title),
-                        )
-                        .child(
-                            div()
-                                .id("room-form")
-                                .flex_1()
-                                .min_h_0()
-                                .overflow_y_scroll()
-                                .child(body),
-                        )
-                        .children(state.error.clone().map(|error| {
-                            line(
-                                format!("The changes were not saved: {error}"),
-                                palette.destructive,
-                            )
+        let name = title.clone();
+        let layer = self
+            .hooks
+            .pad_dialog(overlay, 16.)
+            .bg(gpui::black().opacity(0.5))
+            .occlude()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .w_full()
+                    .max_w(px(520.))
+                    .max_h_full()
+                    .p_5()
+                    .rounded(px(12.))
+                    .bg(palette.surface)
+                    .border_1()
+                    .border_color(palette.border)
+                    .shadow_lg()
+                    .child(
+                        div()
                             .flex_none()
-                        }))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_none()
-                                .justify_end()
-                                .gap_2()
-                                .child(button(
-                                    "room-form-cancel",
-                                    if ready { "Cancel" } else { "Close" },
-                                    ButtonKind::Ghost,
-                                    palette,
-                                    cx.listener(|this, _, _, cx| {
-                                        this.chat.update(cx, |chat, cx| chat.close_room_form(cx));
-                                    }),
-                                ))
-                                .when(ready, |d| {
-                                    d.child(
-                                        button(
-                                            "room-form-save",
-                                            if saving { "Saving…" } else { "Save" },
-                                            ButtonKind::Primary,
-                                            palette,
-                                            cx.listener(|this, _, _, cx| this.save_room_form(cx)),
-                                        )
-                                        .disabled(saving),
-                                    )
+                            .t_title()
+                            .text_color(palette.foreground)
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .id("room-form")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .child(body),
+                    )
+                    .children(state.error.clone().map(|error| {
+                        line(
+                            format!("The changes were not saved: {error}"),
+                            palette.destructive,
+                        )
+                        .flex_none()
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .justify_end()
+                            .gap_2()
+                            .child(button(
+                                "room-form-cancel",
+                                if ready { "Cancel" } else { "Close" },
+                                ButtonKind::Ghost,
+                                palette,
+                                cx.listener(|this, _, _, cx| {
+                                    this.chat.update(cx, |chat, cx| chat.close_room_form(cx));
                                 }),
-                        ),
-                )
-                .into_any_element(),
-        )
+                            ))
+                            .when(ready, |d| {
+                                d.child(
+                                    button(
+                                        "room-form-save",
+                                        if saving { "Saving…" } else { "Save" },
+                                        ButtonKind::Primary,
+                                        palette,
+                                        cx.listener(|this, _, _, cx| this.save_room_form(cx)),
+                                    )
+                                    .disabled(saving),
+                                )
+                            }),
+                    ),
+            );
+        Some(dialog("room-form-overlay", name, layer).into_any_element())
     }
 
     fn render_room_field(

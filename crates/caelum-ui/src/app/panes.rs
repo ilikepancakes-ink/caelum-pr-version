@@ -99,35 +99,41 @@ impl Panes {
         }
     }
 
-    pub(super) fn side(&self, narrow: bool) -> AnyElement {
+    pub(super) fn side(&self, narrow: bool, window: &Window) -> AnyElement {
         let style = StyleRefinement::default();
         if narrow {
-            self.narrow_side.clone().cached(style.size_full())
+            keep(&self.narrow_side, style.size_full(), window)
         } else {
-            self.wide_side
-                .clone()
-                .cached(style.flex_none().w(px(RAIL_WIDTH + SIDEBAR_WIDTH)).h_full())
+            let width = px(RAIL_WIDTH + SIDEBAR_WIDTH);
+            keep(&self.wide_side, style.flex_none().w(width).h_full(), window)
         }
-        .into_any_element()
     }
 
-    pub(super) fn timeline(&self) -> AnyElement {
-        self.timeline
-            .clone()
-            .cached(StyleRefinement::default().flex_1().min_h_0().w_full())
-            .into_any_element()
+    pub(super) fn timeline(&self, window: &Window) -> AnyElement {
+        let style = StyleRefinement::default();
+        keep(&self.timeline, style.flex_1().min_h_0().w_full(), window)
     }
 
     /// Fills a phone's screen, and beside a conversation is as wide as the
     /// details are.
-    pub(super) fn members(&self, narrow: bool) -> AnyElement {
+    pub(super) fn members(&self, narrow: bool, window: &Window) -> AnyElement {
         let style = StyleRefinement::default();
-        self.members
-            .clone()
-            .cached(match narrow {
-                true => style.size_full(),
-                false => style.flex_none().w(px(SIDE_WIDTH)).h_full(),
-            })
-            .into_any_element()
+        let style = match narrow {
+            true => style.size_full(),
+            false => style.flex_none().w(px(SIDE_WIDTH)).h_full(),
+        };
+        keep(&self.members, style, window)
     }
+}
+
+/// `pane` laid out as `style` says, and kept from frame to frame until it
+/// changes. With a screen reader connected it is drawn for each: GPUI leaves
+/// what is in a kept view out of what that is told, as if it were gone.
+fn keep(pane: &Entity<Pane>, style: StyleRefinement, window: &Window) -> AnyElement {
+    if !window.is_a11y_active() {
+        return pane.clone().cached(style).into_any_element();
+    }
+    let mut frame = div();
+    *frame.style() = style;
+    frame.child(pane.clone()).into_any_element()
 }
