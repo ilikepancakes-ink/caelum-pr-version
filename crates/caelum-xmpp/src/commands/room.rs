@@ -90,6 +90,7 @@ impl Session {
             | RoomCommand::AddAlias { .. }
             | RoomCommand::RemoveAlias { .. }
             | RoomCommand::SetMainAlias { .. }
+            | RoomCommand::SetMessageLifetime { .. }
             | RoomCommand::SetPolicyServer { .. }
             | RoomCommand::UpgradeRoom(_)
             | RoomCommand::OpenSuccessor(_)) => caelum_core::unsupported(Protocol::Xmpp, &command),

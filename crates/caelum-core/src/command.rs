@@ -650,6 +650,12 @@ pub enum RoomCommand {
         conversation: ConversationId,
         alias: String,
     },
+    /// Have servers delete a room's messages once they are this many
+    /// milliseconds old, or keep them for as long as they like (Matrix).
+    SetMessageLifetime {
+        conversation: ConversationId,
+        max_ms: Option<u64>,
+    },
     /// Have a server check what people send in a room before the others get
     /// it, or none.
     SetPolicyServer {

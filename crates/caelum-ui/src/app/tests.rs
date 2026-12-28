@@ -4850,6 +4850,79 @@ fn room_settings_are_left_page_by_page_on_a_phone(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_shorter_message_lifetime_is_asked_about_first(cx: &mut TestAppContext) {
+    const DAY: u64 = 24 * 3_600_000;
+    let (mut cx, app, chat, rx, _dir, id) = chat_fixture(cx);
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(800.)));
+    let has = |cx: &mut VisualTestContext, limits, days: Option<u64>| {
+        let mut details = changeable_room();
+        let room = details.room.as_mut().unwrap();
+        room.lifetime_limits = limits;
+        room.message_lifetime = days.map(|days| caelum_core::MessageLifetime {
+            max_ms: days * DAY,
+            enforced: true,
+        });
+        let event = BackendEvent::Room(RoomEvent::Details(Box::new(details)));
+        chat.update(cx, |chat, cx| chat.apply_test_event(id.clone(), event, cx));
+        draw(cx);
+        cx.debug_bounds("lifetime-0").is_some()
+    };
+    let limits = Some(caelum_core::LifetimeLimits {
+        unlimited: true,
+        enforced: true,
+        ..Default::default()
+    });
+    has(&mut cx, None, None);
+    app.update_in(&mut cx, |app, window, cx| {
+        app.open_room_settings(window, cx);
+        app.show_room_page(Some(RoomPage::Access), cx);
+    });
+    // Others only read it.
+    assert!(!has(&mut cx, None, Some(7)));
+    assert!(has(&mut cx, limits, Some(7)));
+    room_commands(&rx);
+    let sent = |cx: &mut VisualTestContext, press: &'static str| {
+        let handle = app.read_with(cx, |app, _| app.settings_keep.handle.clone());
+        let find = |cx: &mut VisualTestContext| cx.debug_bounds(press).expect(press).center();
+        let mut at = find(cx);
+        if press.starts_with("lifetime") {
+            // By hand, as the user would; the question comes by itself.
+            let offset = handle.offset();
+            let y = offset.y + handle.bounds().center().y - at.y;
+            handle.set_offset(gpui::point(offset.x, y));
+            app.update(cx, |_, cx| cx.notify());
+            draw(cx);
+            at = find(cx);
+        }
+        assert!(handle.bounds().contains(&at), "{press} is in sight");
+        cx.simulate_click(at, gpui::Modifiers::default());
+        draw(cx);
+        let commands = room_commands(&rx).into_iter();
+        let set = commands.filter_map(|command| match command {
+            RoomCommand::SetMessageLifetime { max_ms, .. } => Some(max_ms),
+            _ => None,
+        });
+        set.collect::<Vec<_>>()
+    };
+    // No limit, 1, 7, 30, 90 and 365 days. A shorter time deletes messages.
+    assert_eq!(sent(&mut cx, "lifetime-1"), []);
+    assert_eq!(sent(&mut cx, "Delete old messages-cancel"), []);
+    assert_eq!(sent(&mut cx, "lifetime-1"), []);
+    assert_eq!(sent(&mut cx, "Delete old messages-confirm"), [Some(DAY)]);
+    assert_eq!(sent(&mut cx, "lifetime-3"), [Some(30 * DAY)]);
+    assert_eq!(sent(&mut cx, "lifetime-0"), [None]);
+    // What it is already changes nothing.
+    assert_eq!(sent(&mut cx, "lifetime-2"), []);
+    // With no limit, any deletes some.
+    has(&mut cx, limits, None);
+    assert_eq!(sent(&mut cx, "lifetime-5"), []);
+    assert_eq!(
+        sent(&mut cx, "Delete old messages-confirm"),
+        [Some(365 * DAY)]
+    );
+}
+
+#[gpui::test]
 fn a_policy_server_is_chosen_and_given_up(cx: &mut TestAppContext) {
     let (mut cx, app, chat, rx, _dir, id) = chat_fixture(cx);
     cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(800.)));

@@ -216,7 +216,13 @@ impl Session {
             .ok()
             .and_then(|p| p.get(room.room_id()).copied());
         let default_version = self.default_room_version().await;
-        let lifetime = self.retention.borrow().lifetime(room);
+        let (lifetime, limits) = {
+            let retention = self.retention.borrow();
+            let may = levels.user_can_send_state(own, StateEventType::RoomRetention);
+            let limits = may.then(|| retention.limits(room)).flatten();
+            (retention.lifetime(room), limits)
+        };
+        self.note_lifetime(room, lifetime);
         let policy_server = policy_server::of(room).await;
         self.ctx
             .events
@@ -235,6 +241,7 @@ impl Session {
                 voice: Default::default(),
                 room: (room.state() == RoomState::Joined).then(|| RoomSettings {
                     message_lifetime: lifetime,
+                    lifetime_limits: limits,
                     policy_server,
                     ..settings(room, own, &levels, published, default_version)
                 }),
@@ -989,6 +996,7 @@ fn settings(
         can_give_voice: false,
         redact_power: Some(levels.redact.into()),
         message_lifetime: None,
+        lifetime_limits: None,
         policy_server: None,
         can_set_policy_server: can(StateEventType::RoomPolicy),
     }

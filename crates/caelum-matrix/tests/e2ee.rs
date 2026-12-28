@@ -9428,6 +9428,112 @@ async fn messages_past_the_rooms_lifetime_are_hidden() {
     anemo.stop().await;
 }
 
+/// How a room's message lifetime is set on the server, by the name Synapse
+/// goes by or that of the proposal. The SDK only knows the latter.
+fn retention_url(hs: &str, room: &str, name: &str) -> String {
+    format!("{hs}/_matrix/client/v3/rooms/{room}/state/{name}")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs CAELUM_TEST_HOMESERVER"]
+async fn a_rooms_message_lifetime_changes() {
+    const DAY_MS: u64 = 24 * 3_600_000;
+    let hs = homeserver();
+    let me = unique("me");
+    let friend = unique("friend");
+    register(&hs, &me).await;
+    register(&hs, &friend).await;
+    let other = OtherDevice::sign_in(&hs, &friend).await;
+    let my_id = format!("@{me}:{}", other.client.user_id().unwrap().server_name());
+    let token = other.client.access_token().unwrap();
+    let http = matrix_sdk::reqwest::Client::new();
+
+    // A limit set as Synapse knows it, long before the latest messages.
+    let mut create = create_room::v3::Request::new();
+    create.name = Some("Fleeting".into());
+    create.invite = vec![my_id.as_str().try_into().unwrap()];
+    let room = other.client.create_room(create).await.unwrap();
+    let id = ConversationId(room.room_id().to_string());
+    let stable = retention_url(&hs, &id.0, "m.room.retention");
+    let answer = http
+        .put(&stable)
+        .bearer_auth(&token)
+        .body(serde_json::json!({ "max_lifetime": DAY_MS }).to_string())
+        .send()
+        .await
+        .unwrap();
+    assert!(answer.status().is_success());
+    for n in 0..25 {
+        room.send(RoomMessageEventContent::text_plain(format!("message {n}")))
+            .await
+            .unwrap();
+    }
+    let anemo = Anemo::sign_in(&with_retention_policies(&hs).await, &me);
+    anemo.handle.send(RoomCommand::Join {
+        target: id.0.clone(),
+        via: Vec::new(),
+    });
+    assert_eq!(anemo.ready("joined").await, id);
+    anemo
+        .handle
+        .send(ConversationCommand::OpenConversation(id.clone()));
+    let lifetime = |days: u64| caelum_core::MessageLifetime {
+        max_ms: days * DAY_MS,
+        enforced: true,
+    };
+    let day = room_settings(|r| {
+        // Only those who look after the room change it.
+        r.message_lifetime == Some(lifetime(1)) && r.lifetime_limits.is_none()
+    });
+    expect_details(&anemo, "the limit of a day", &id, day).await;
+
+    // Set here, it is there by both names.
+    anemo.handle.send(RoomCommand::CreateRoom {
+        name: "Own".into(),
+        private: true,
+        invite: Vec::new(),
+        space: None,
+    });
+    let own = anemo.ready("a room").await;
+    anemo
+        .handle
+        .send(ConversationCommand::OpenConversation(own.clone()));
+    let free = room_settings(|r| {
+        r.message_lifetime.is_none() && r.lifetime_limits.is_some_and(|l| l.unlimited && l.enforced)
+    });
+    expect_details(&anemo, "no limit", &own, free).await;
+    let mine = OtherDevice::sign_in(&hs, &me).await;
+    let token = mine.client.access_token().unwrap();
+    for days in [Some(7), None] {
+        let max_ms = days.map(|days| days * DAY_MS);
+        anemo.handle.send(RoomCommand::SetMessageLifetime {
+            conversation: own.clone(),
+            max_ms,
+        });
+        let set = room_settings(|r| r.message_lifetime == days.map(lifetime));
+        expect_details(&anemo, "the new limit", &own, set).await;
+        let content = max_ms.map_or(
+            serde_json::json!({}),
+            |max| serde_json::json!({ "max_lifetime": max }),
+        );
+        for name in ["m.room.retention", "org.matrix.msc1763.retention"] {
+            // The second is sent after the first, which the room may show.
+            let mut found = serde_json::Value::Null;
+            for _ in 0..20 {
+                let answer = http.get(retention_url(&hs, &own.0, name));
+                let answer = answer.bearer_auth(&token).send().await.unwrap();
+                found = serde_json::from_slice(&answer.bytes().await.unwrap()).unwrap();
+                if found == content {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            assert_eq!(found, content, "{name}");
+        }
+    }
+    anemo.stop().await;
+}
+
 /// A large file's message goes out before the file, which uploads after,
 /// however long that takes and even if Anemo restarts.
 #[tokio::test(flavor = "multi_thread")]

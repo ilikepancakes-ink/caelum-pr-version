@@ -20,6 +20,7 @@ mod cache;
 mod client;
 mod error;
 mod list;
+mod retention;
 
 use std::{
     collections::{BTreeMap, btree_map::Entry},
@@ -609,6 +610,8 @@ impl SlidingSync {
 
         // Prepare the request.
         let requested_required_states = RequestedRequiredStates::from(&request);
+        // Caelum patch: ask for message retention by both of its names.
+        let request = retention::Request(request);
         let request = self.inner.client.send(request).with_request_config(request_config);
 
         // Send the request and get a response with end-to-end encryption

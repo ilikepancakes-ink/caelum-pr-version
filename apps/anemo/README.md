@@ -144,7 +144,8 @@ spec features and MSCs one by one.
   another one, and find people in the user directory as you type an address.
 - **Room settings**, from a room's menu or its info, where your power level
   allows: the name, topic and picture, addresses, the room directory, who can
-  join and read the history, turning on encryption and upgrading the room.
+  join and read the history, how long messages stay, turning on encryption and
+  upgrading the room.
   **Permissions** there shows and sets the level that each thing takes, and
   which servers may take part. The list of members changes their roles, and
   removes and bans them; and others' messages can be deleted, with a reason. Report messages,

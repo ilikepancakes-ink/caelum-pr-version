@@ -650,6 +650,8 @@ pub struct KeepInView {
     pub handle: gpui::ScrollHandle,
     /// The keyboard height the field was last brought into view for.
     shown_for: Rc<std::cell::Cell<Option<f32>>>,
+    /// What [`Self::reveal`] last brought into view.
+    revealed: Rc<std::cell::Cell<Option<u64>>>,
 }
 
 impl KeepInView {
@@ -676,26 +678,54 @@ impl KeepInView {
                 if shown_for.replace(Some(keyboard)) == Some(keyboard) {
                     return;
                 }
-                let margin = gpui::px(12.);
-                let view = handle.bounds();
-                let offset = handle.offset();
-                let shift = if field.bottom() + margin > view.bottom() {
-                    view.bottom() - field.bottom() - margin
-                } else if field.top() - margin < view.top() {
-                    view.top() - field.top() + margin
-                } else {
-                    return;
-                };
-                let y = (offset.y + shift).clamp(-handle.max_offset().y, gpui::px(0.));
-                if y != offset.y {
-                    handle.set_offset(gpui::point(offset.x, y));
-                    window.refresh();
-                }
+                scroll_to(&handle, field, window);
             },
             |_, _, _, _| {},
         )
         .w_full()
         .h(gpui::px(0.))
+    }
+
+    /// Scrolls the container to the element this is put in, which must be
+    /// `relative`, once for each `key`: a question that opens under what was
+    /// clicked may be out of sight. [`Self::hidden`] tells that it is gone.
+    pub fn reveal(&self, key: u64) -> impl IntoElement {
+        let (handle, revealed) = (self.handle.clone(), self.revealed.clone());
+        gpui::canvas(
+            move |bounds, window, _| {
+                if revealed.replace(Some(key)) != Some(key) {
+                    scroll_to(&handle, bounds, window);
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0()
+    }
+
+    pub fn hidden(&self) {
+        self.revealed.set(None);
+    }
+}
+
+/// Scrolls just as far as shows `part` of what `handle` scrolls.
+fn scroll_to(handle: &gpui::ScrollHandle, part: gpui::Bounds<Pixels>, window: &mut Window) {
+    let margin = gpui::px(12.);
+    let view = handle.bounds();
+    let offset = handle.offset();
+    let shift = if part.bottom() + margin > view.bottom() {
+        view.bottom() - part.bottom() - margin
+    } else if part.top() - margin < view.top() {
+        view.top() - part.top() + margin
+    } else {
+        return;
+    };
+    let y = (offset.y + shift).clamp(-handle.max_offset().y, gpui::px(0.));
+    if y != offset.y {
+        handle.set_offset(gpui::point(offset.x, y));
+        // This frame has the old offset, and a refresh asked for while it is
+        // drawn is lost.
+        window.request_animation_frame();
     }
 }
 

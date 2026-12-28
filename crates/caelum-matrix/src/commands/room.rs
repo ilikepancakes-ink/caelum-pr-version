@@ -142,6 +142,10 @@ impl Session {
                 conversation,
                 alias,
             } => self.set_main_alias(&conversation, &alias).await?,
+            RoomCommand::SetMessageLifetime {
+                conversation,
+                max_ms,
+            } => self.set_message_lifetime(&conversation, max_ms).await?,
             RoomCommand::SetPolicyServer {
                 conversation,
                 server,

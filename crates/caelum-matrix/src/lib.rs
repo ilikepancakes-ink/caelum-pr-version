@@ -82,8 +82,9 @@ use caelum_core::{
 };
 use caelum_core::{
     BackendCommand, BackendContext, BackendEvent, Conversation, ConversationId, EncryptionStatus,
-    EventSink, IdentityTrust, LoginRequest, NotifyLevel, Protocol, Reader, SessionEnd, Standing,
-    StartMode, Storage, StoredAccount, VerificationPeer, VerificationStage, secret_keys,
+    EventSink, IdentityTrust, LoginRequest, MessageLifetime, NotifyLevel, Protocol, Reader,
+    SessionEnd, Standing, StartMode, Storage, StoredAccount, VerificationPeer, VerificationStage,
+    secret_keys,
 };
 use eyeball_im::Vector;
 use futures_util::{FutureExt as _, StreamExt as _};
@@ -920,6 +921,8 @@ struct Session {
     calls: calls::Calls,
     /// Looks for expired messages again.
     retention_check: Arc<tokio::sync::Notify>,
+    /// How long the opened rooms last kept messages, where they limit it.
+    lifetimes: std::sync::Mutex<HashMap<OwnedRoomId, MessageLifetime>>,
     /// How far back a search goes, and what extends that.
     index_reach: tokio::sync::watch::Receiver<search::Reach>,
     index_filling: Option<JoinHandle<()>>,
@@ -1172,6 +1175,7 @@ impl Session {
             calls,
             retention: retention::follow(client_for_retention, retention_check.clone()),
             retention_check,
+            lifetimes: Default::default(),
             index_reach: tokio::sync::watch::channel(search::Reach::default()).1,
             index_filling: None,
             history: tokio::sync::watch::channel(Default::default()).1,

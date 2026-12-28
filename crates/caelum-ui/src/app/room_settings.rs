@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use caelum_core::{
     Conversation, ConversationDetails, ConversationId, ConversationKind, HistoryVisibility,
-    JoinRule, RoomSettings,
+    JoinRule, LifetimeLimits, RoomSettings,
 };
 use gpui::{
     AnyElement, Context, FontWeight, ParentElement as _, Styled as _, Window, div,
@@ -184,6 +184,7 @@ impl CaelumApp {
                     sections.push(self.render_join_rule(room, palette, cx));
                 }
                 sections.push(self.render_history(room, palette, cx));
+                sections.extend(self.render_lifetime(room, palette, cx));
                 if details.can_configure {
                     sections.push(self.render_permissions(palette, cx));
                 }
@@ -599,14 +600,13 @@ impl CaelumApp {
         join
     }
 
-    /// Who may read what was written, and how long it stays.
+    /// Who may read what was written.
     fn render_history(
         &self,
         settings: &RoomSettings,
         palette: &Palette,
         cx: &Context<Self>,
     ) -> gpui::Div {
-        let muted = palette.muted_foreground;
         let mut history = section("Who can read the history", palette);
         if settings.can_change_history {
             history = history.child(choices(
@@ -640,30 +640,136 @@ impl CaelumApp {
                     .child(settings.history.label()),
             );
         }
-        // How long messages stay, where the room limits it.
-        if let Some(lifetime) = settings.message_lifetime {
-            let span = lifetime_text(lifetime.max_ms);
-            history = history.child(
+        history
+    }
+
+    /// How long messages stay, where the room limits it or the user may have
+    /// it do so.
+    fn render_lifetime(
+        &self,
+        settings: &RoomSettings,
+        palette: &Palette,
+        cx: &Context<Self>,
+    ) -> Option<gpui::Div> {
+        let now = settings.message_lifetime;
+        let lifetime = section("How long messages stay", palette);
+        let Some(limits) = settings.lifetime_limits else {
+            let now = now?;
+            let span = lifetime_text(now.max_ms);
+            let text = match now.enforced {
+                true => format!("Messages are deleted after {span}."),
+                false => format!("The room asks servers to delete messages after {span}."),
+            };
+            return Some(
+                lifetime.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .child(icon(Icon::Clock, 18., palette.muted_foreground))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .t_small()
+                                .text_color(palette.foreground)
+                                .child(text),
+                        ),
+                ),
+            );
+        };
+        let now = now.map(|now| now.max_ms);
+        let asked = match self.open.confirm {
+            Some(Confirm::Expire(max_ms)) => Some(max_ms),
+            _ => None,
+        };
+        let options = lifetime_choices(&limits, now)
+            .into_iter()
+            .map(|max_ms| match max_ms {
+                Some(ms) => (max_ms, lifetime_text(ms), ""),
+                None => (
+                    max_ms,
+                    "No limit".to_owned(),
+                    "Servers keep them as they like",
+                ),
+            })
+            .collect();
+        let mut lifetime = lifetime.child(choices(
+            "lifetime",
+            options,
+            asked.or(now),
+            palette,
+            cx,
+            |this, max_ms, cx| this.pick_lifetime(max_ms, cx),
+        ));
+        if asked.is_none() {
+            self.settings_keep.hidden();
+        }
+        if let Some(max_ms) = asked {
+            let span = lifetime_text(max_ms);
+            let question = match limits.enforced {
+                true => format!(
+                    "Delete messages once they are older than {span}? Those that are older now \
+                     go too, for everyone, and cannot be brought back."
+                ),
+                false => format!(
+                    "Ask servers to delete messages older than {span}? Those that do also \
+                     delete the ones that are older now, which cannot be brought back."
+                ),
+            };
+            let asking = confirm_box(
+                question,
+                "Delete old messages",
+                true,
+                palette,
+                cx,
+                move |this, cx| this.set_lifetime(Some(max_ms), cx),
+            );
+            // The list above it is long.
+            lifetime = lifetime.child(asking.relative().child(self.settings_keep.reveal(max_ms)));
+        } else if !limits.enforced {
+            lifetime = lifetime.child(
                 div()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .child(icon(Icon::Clock, 18., muted))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .t_small()
-                            .text_color(palette.foreground)
-                            .child(if lifetime.enforced {
-                                format!("Messages are deleted after {span}.")
-                            } else {
-                                format!("The room asks servers to delete messages after {span}.")
-                            }),
-                    ),
+                    .t_small()
+                    .text_color(palette.muted_foreground)
+                    .child("The room asks this of servers. Yours does not say that it does so."),
             );
         }
-        history
+        Some(lifetime)
+    }
+
+    /// Has the room keep messages for as long as the user picked, at once
+    /// where none goes for that, and else once they confirm it.
+    pub(super) fn pick_lifetime(&mut self, max_ms: Option<u64>, cx: &mut Context<Self>) {
+        let now = self
+            .chat
+            .read(cx)
+            .open_details()
+            .and_then(|details| details.room.as_ref()?.message_lifetime)
+            .map(|now| now.max_ms);
+        match max_ms {
+            Some(max_ms) if now.is_none_or(|now| max_ms < now) => {
+                self.open.confirm = Some(Confirm::Expire(max_ms));
+                cx.notify();
+            }
+            // Back to what it is while asked about another.
+            _ if max_ms == now => {
+                self.open.confirm = None;
+                cx.notify();
+            }
+            _ => self.set_lifetime(max_ms, cx),
+        }
+    }
+
+    fn set_lifetime(&mut self, max_ms: Option<u64>, cx: &mut Context<Self>) {
+        self.open.confirm = None;
+        self.command(cx, |conversation| {
+            caelum_core::RoomCommand::SetMessageLifetime {
+                conversation,
+                max_ms,
+            }
+        });
+        cx.notify();
     }
 
     /// Turning on encryption, which is for good.
@@ -1010,9 +1116,9 @@ impl CaelumApp {
 
 /// A list to pick one of, each choice saying what it means, with a dot by
 /// the one chosen.
-fn choices<T: Copy + PartialEq + 'static>(
+fn choices<T: Copy + PartialEq + 'static, L: Into<gpui::SharedString>>(
     id: &'static str,
-    options: Vec<(T, &'static str, &'static str)>,
+    options: Vec<(T, L, &'static str)>,
     chosen: T,
     palette: &Palette,
     cx: &Context<CaelumApp>,
@@ -1083,6 +1189,29 @@ fn history_meaning(history: HistoryVisibility) -> &'static str {
     }
 }
 
+/// How long a room may be told to keep messages: some usual times within the
+/// limits, these limits themselves, and what it is now. `None` stands for no
+/// limit.
+fn lifetime_choices(limits: &LifetimeLimits, now: Option<u64>) -> Vec<Option<u64>> {
+    const DAY: u64 = 24 * 3_600_000;
+    let usual = [1, 7, 30, 90, 365].map(|days| days * DAY);
+    let mut spans: Vec<u64> = usual
+        .into_iter()
+        .filter(|ms| {
+            limits.min_ms.is_none_or(|min| *ms >= min) && limits.max_ms.is_none_or(|max| *ms <= max)
+        })
+        .chain(limits.min_ms)
+        .chain(limits.max_ms)
+        .chain(now)
+        .collect();
+    spans.sort_unstable();
+    spans.dedup();
+    let none = (limits.unlimited || now.is_none()).then_some(None);
+    none.into_iter()
+        .chain(spans.into_iter().map(Some))
+        .collect()
+}
+
 /// A message lifetime in words, in the largest unit it is a whole number
 /// of, such as "30 days" or "90 minutes". From a day on it is hours, and
 /// from a week on days, rounded down.
@@ -1133,6 +1262,29 @@ mod tests {
         );
         // A chat of two has no name or address of its own.
         assert_eq!(labels(&direct, &details, true), ["Access"]);
+    }
+
+    #[test]
+    fn a_lifetime_is_picked_within_the_servers_limits() {
+        let day = |n: u64| Some(n * 24 * 3_600_000);
+        let free = LifetimeLimits {
+            unlimited: true,
+            ..Default::default()
+        };
+        let usual = [None, day(1), day(7), day(30), day(90), day(365)];
+        assert_eq!(lifetime_choices(&free, None), usual);
+        assert_eq!(lifetime_choices(&free, day(30)), usual);
+        let bounded = LifetimeLimits {
+            min_ms: day(2),
+            max_ms: day(60),
+            ..Default::default()
+        };
+        assert_eq!(
+            lifetime_choices(&bounded, day(3)),
+            [day(2), day(3), day(7), day(30), day(60)]
+        );
+        // One that has none yet shows as such.
+        assert_eq!(lifetime_choices(&bounded, None)[0], None);
     }
 
     #[test]

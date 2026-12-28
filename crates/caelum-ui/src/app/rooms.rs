@@ -49,6 +49,8 @@ pub(super) enum Confirm {
         user: String,
     },
     Encrypt,
+    /// Deleting messages once they are this many milliseconds old.
+    Expire(u64),
     Upgrade,
     /// Closing the room for everyone.
     Destroy,
@@ -1548,7 +1550,7 @@ pub(super) fn field_row(
 
 /// A question with a button that does what it asks and one that does not.
 pub(super) fn confirm_box(
-    question: &'static str,
+    question: impl Into<gpui::SharedString>,
     action: &'static str,
     danger: bool,
     palette: &Palette,
@@ -1570,7 +1572,7 @@ pub(super) fn confirm_box(
             div()
                 .t_small()
                 .text_color(palette.foreground)
-                .child(question),
+                .child(question.into()),
         )
         .child(
             div()

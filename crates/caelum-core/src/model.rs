@@ -2059,6 +2059,8 @@ pub struct RoomSettings {
     pub redact_power: Option<i64>,
     /// How long the room keeps messages, where it limits that.
     pub message_lifetime: Option<MessageLifetime>,
+    /// What the user may change that to, where they may.
+    pub lifetime_limits: Option<LifetimeLimits>,
     /// The server that checks what people send here before the others get it
     /// (`m.room.policy`).
     pub policy_server: Option<String>,
@@ -2131,6 +2133,17 @@ pub struct MessageLifetime {
     pub max_ms: u64,
     /// The account's server applies it. Otherwise the room only asks
     /// servers to, and they may not.
+    pub enforced: bool,
+}
+
+/// How long a room may be told to keep its messages.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LifetimeLimits {
+    pub min_ms: Option<u64>,
+    pub max_ms: Option<u64>,
+    /// It need not limit it at all.
+    pub unlimited: bool,
+    /// As for [`MessageLifetime::enforced`].
     pub enforced: bool,
 }
 

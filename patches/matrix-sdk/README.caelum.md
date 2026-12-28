@@ -34,6 +34,9 @@ The changes to the code, marked "Caelum patch" in the source:
 - A timeline around an event (`TimelineFocus::Event`) can go on forwards after
   it reached the newest, and then finds what came meanwhile. Upstream gives up
   there for good.
+- Sliding sync asks for message retention (MSC1763) as `m.room.retention` too,
+  the only name Synapse has for it. Upstream only asks for
+  `org.matrix.msc1763.retention`, so it misses what a room set long ago.
 
 The integration tests are left out, and with them their entry in `Cargo.toml`.
 
