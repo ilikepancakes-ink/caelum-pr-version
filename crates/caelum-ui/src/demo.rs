@@ -521,6 +521,34 @@ pub fn permissions() -> BackendEvent {
     })
 }
 
+/// What an administrator of the server knows of Kofi, who is in the design
+/// review room.
+pub fn server_account() -> Vec<BackendEvent> {
+    let seen = |ip: &str, app: &str, ago_min: i64| caelum_core::SeenFrom {
+        ip: Some(ip.into()),
+        user_agent: Some(app.into()),
+        last_seen_ms: Some(now_ms() - ago_min * MIN),
+    };
+    let account = caelum_core::ServerAccount {
+        suspended: Some(true),
+        locked: Some(false),
+        seen: Some(vec![
+            seen("192.0.2.7", "Element X/26.12.1 (Phone; Android 16)", 1),
+            seen(
+                "2001:db8::7:2c1f",
+                "Mozilla/5.0 (X11; Linux x86_64; rv:147.0) Gecko/20100101 Firefox/147.0",
+                26 * 60,
+            ),
+        ]),
+    };
+    let mut events = design_details();
+    events.push(BackendEvent::Account(AccountEvent::ServerAccount {
+        user: "@kofi:example.org".into(),
+        account,
+    }));
+    events
+}
+
 /// The account's sessions, as the backend lists them for the settings.
 pub fn devices() -> BackendEvent {
     let device =

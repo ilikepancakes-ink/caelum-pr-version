@@ -14,7 +14,7 @@ use gpui::{
 };
 
 use super::{CaelumApp, Detail, Info, SideTab};
-use crate::app::WIDE_LAYOUT;
+use crate::app::{WIDE_LAYOUT, server_accounts};
 use crate::layout::Edge as _;
 use crate::theme::{Palette, Type as _};
 use crate::widgets::{Face, RowsInSight, avatar_or_image, rows_in_sight, tag};
@@ -105,17 +105,56 @@ impl CaelumApp {
                 }))
                 .child(self.render_info_members(run.members, actions, cx))
                 .children(run.chosen.map(|member| {
-                    div().pl(px(40.)).pb_2().child(self.render_member_actions(
-                        member,
-                        &own_id,
-                        info.room(),
-                        ignored.contains(&member.id),
-                        palette,
-                        window,
-                        cx,
-                    ))
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .pl(px(40.))
+                        .pb_2()
+                        .child(self.render_member_actions(
+                            member,
+                            &own_id,
+                            info.room(),
+                            ignored.contains(&member.id),
+                            palette,
+                            window,
+                            cx,
+                        ))
+                        .children(
+                            self.render_server_account(&member.id, &member.name, palette, cx)
+                                .map(|account| {
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .gap_2()
+                                        .pt_1()
+                                        .child(
+                                            div()
+                                                .t_meta()
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(muted)
+                                                .child(server_accounts::title(&member.id)),
+                                        )
+                                        .child(account)
+                                }),
+                        )
                 }))
         }))
+    }
+
+    /// Shows what can be done about a member, or no longer does.
+    pub(in crate::app) fn choose_member(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.open.confirm = None;
+        self.open.shows_seen = false;
+        self.open.member = match self.open.member.as_deref() == Some(id) {
+            true => None,
+            false => Some(id.to_owned()),
+        };
+        if let Some(user) = self.open.member.clone() {
+            self.chat
+                .update(cx, |chat, _| chat.look_up_server_account(user));
+        }
+        cx.notify();
     }
 
     /// Members one under the other, by their places among all.
@@ -158,7 +197,7 @@ impl CaelumApp {
         // What the heading over them does not say.
         let role = member
             .role()
-            .filter(|role| !matches!(*role, "Admin" | "Moderator"));
+            .filter(|role| member.serves || !matches!(*role, "Admin" | "Moderator"));
         let name = match account.is_some_and(|a| a.user_id == member.id) {
             true => format!("{} (you)", member.name),
             false => member.name.clone(),
@@ -179,15 +218,7 @@ impl CaelumApp {
                 .when(actions, |d| {
                     d.cursor_pointer()
                         .hover(|s| s.bg(palette.accent))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.open.member = if this.open.member.as_ref() == Some(&id) {
-                                None
-                            } else {
-                                Some(id.clone())
-                            };
-                            this.open.confirm = None;
-                            cx.notify();
-                        }))
+                        .on_click(cx.listener(move |this, _, _, cx| this.choose_member(&id, cx)))
                 })
                 .child(avatar_or_image(
                     account.and_then(|a| {
@@ -310,12 +341,13 @@ struct Run<'a> {
 
 /// The groups members are listed in, in their order: first those who wait
 /// for an answer.
-const GROUPS: [&str; 7] = [
+const GROUPS: [&str; 8] = [
     "Requests to join",
     "Requests to write",
     "Admins",
     "Moderators",
     "Members",
+    "Bots and bridges",
     "Invited",
     "Banned",
 ];
@@ -325,11 +357,13 @@ fn group_of(member: &Member) -> usize {
     match member.membership {
         Membership::Knocking => 0,
         Membership::AsksToWrite => 1,
+        // Whatever they may do, they are nobody to talk to.
+        Membership::Joined if member.serves => 5,
         Membership::Joined if member.power >= 100 => 2,
         Membership::Joined if member.power >= 50 => 3,
         Membership::Joined => 4,
-        Membership::Invited => 5,
-        Membership::Banned => 6,
+        Membership::Invited => 6,
+        Membership::Banned => 7,
     }
 }
 
@@ -472,6 +506,15 @@ mod tests {
             [
                 run(heading("Admins", 1, true), &[2], None),
                 run(heading("Members", 2, false), &[0, 1], None),
+            ]
+        );
+        // One there for the room's service is no admin to turn to.
+        all[2].serves = true;
+        assert_eq!(
+            runs(&all[..3], None),
+            [
+                run(heading("Members", 2, true), &[0, 1], None),
+                run(heading("Bots and bridges", 1, false), &[2], None),
             ]
         );
     }

@@ -436,6 +436,9 @@ pub enum MediaCommand {
     /// Load a custom emoji or sticker by its key, whole rather than cropped
     /// to a square; answered by `Avatar`.
     FetchImage(String),
+    /// Load a picture among a message's text by its key, larger than those;
+    /// answered by `Avatar`.
+    FetchPicture(String),
     /// What a link in a message of the conversation points at, answered
     /// by `LinkPreview`. Without `asked`, the backend answers `AskFirst`
     /// where fetching it would tell someone not trusted about the user.
@@ -794,6 +797,22 @@ pub enum AccountCommand {
     /// The rooms the user shares with a person (Matrix user ID); answered
     /// by `MutualRooms`.
     ListMutualRooms(String),
+    /// What the user is told as an administrator of the server about someone
+    /// else's account on it (Matrix); answered by `ServerAccount`, if there
+    /// is anything.
+    LookUpServerAccount(String),
+    /// Suspend someone's account on the user's server, or lift that
+    /// (Matrix); answered likewise.
+    SetSuspended {
+        user: String,
+        suspended: bool,
+    },
+    /// Lock someone's account on the user's server, or unlock it (Matrix);
+    /// answered likewise.
+    SetLocked {
+        user: String,
+        locked: bool,
+    },
     /// Stop or start seeing someone's messages and invitations.
     SetIgnored {
         user: String,

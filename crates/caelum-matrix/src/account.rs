@@ -285,15 +285,7 @@ impl Session {
     /// The password the server asks for to confirm who the user is, as
     /// user-interactive authentication (UIA) wants it.
     pub(crate) fn password_auth(&self, password: &str) -> AuthData {
-        let user = self
-            .client
-            .user_id()
-            .map(ToString::to_string)
-            .unwrap_or_default();
-        AuthData::Password(Password::new(
-            UserIdentifier::Matrix(MatrixUserIdentifier::new(user)),
-            password.to_owned(),
-        ))
+        password_auth(&self.client, password, None)
     }
 
     /// The account page of a server that manages the account through
@@ -439,6 +431,21 @@ impl Session {
             }
         }
     }
+}
+
+/// The password of `client`'s user, for what the server asks to have
+/// confirmed in `session`.
+pub(crate) fn password_auth(client: &Client, password: &str, session: Option<String>) -> AuthData {
+    let user = client
+        .user_id()
+        .map(ToString::to_string)
+        .unwrap_or_default();
+    let mut auth = Password::new(
+        UserIdentifier::Matrix(MatrixUserIdentifier::new(user)),
+        password.to_owned(),
+    );
+    auth.session = session;
+    AuthData::Password(auth)
 }
 
 /// The side of a profile picture, in pixels.

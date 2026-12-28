@@ -14,7 +14,7 @@ spec features and MSCs one by one.
 
 - Password login, with your user ID, email address or phone number, or signing in
   with the browser on servers that use OAuth 2.0 (the Matrix Authentication
-  Service, MSC3861).
+  Service, MSC3861) or have a legacy single sign-on page.
 - **Create an account** on servers that take new ones, with a registration token
   or a link sent to your email address where the server asks for it.
 - **Forgot your password?** sets a new one with the help of an email, on servers
@@ -31,6 +31,11 @@ spec features and MSCs one by one.
   needs to be verified, with recovery set up, and offers both in **Encryption
   and recovery** from the key button. Type the two digits one device shows on
   the other, and approve the sign-in in the browser.
+- On servers without OAuth 2.0 that give out sign-in tokens (MSC3882), a
+  device that is signed in and verified shows a QR code there too, for your
+  password. **Scan a QR code** in Anemo on the new device, which needs a camera
+  for it, then signs that in. No encryption keys go with it, so verify the new
+  device afterwards.
 - Signing in again when the server ends a session: as the same device, with its
   messages and keys, where the server kept it. Anemo says when the server's
   administrators suspended or locked your account, and whom to contact about it
@@ -61,8 +66,9 @@ spec features and MSCs one by one.
   ran, unless another app has them. **Copy link** makes one to a message, a
   room, a space or a person.
 - Create group rooms, private and encrypted or public, and invite people. The
-  panel beside a room says what it is about and who is in it, and invites
-  someone where your power level allows.
+  panel beside a room says what it is about and who is in it, with the bots
+  and bridges apart where the room names them (MSC4171), and invites someone
+  where your power level allows.
 - Markdown sending.
 - Mention people in a group chat by typing @ and picking them from its
   members; their clients notify them (`m.mentions`). `@room` mentions
@@ -104,6 +110,9 @@ spec features and MSCs one by one.
   and end your own polls, or change them until someone votes. The votes show
   once you have voted, or for some polls once they end.
 - Stickers, as small pictures.
+- Formulas (MSC2191) and pictures in the text of messages show as such. A
+  formula copies as its TeX. Write `$x^2$` for one among the words, and
+  `$$x^2$$` for one on a line of its own.
 - Custom emoji and stickers from image packs: the room's, its spaces', and
   those you enabled everywhere. The emoji picker lists them after the recently
   used emoji; a custom emoji goes in a message as its `:shortcode:`, which is
@@ -131,8 +140,6 @@ spec features and MSCs one by one.
   header.
 - Read receipts, shown as the pictures of who has read up to a message, or kept
   private (`m.read.private`), and typing notifications.
-- Create an account from the sign-in form, and sign in through a server's
-  legacy single sign-on page.
 - A status with an emoji, such as "🌴 On holiday", which stays in your profile
   until you change it (MSC4426), and your time zone if you choose to show it
   (MSC4175): your direct chats show what time it is for the other person.
@@ -157,6 +164,9 @@ spec features and MSCs one by one.
   which servers may take part. The list of members changes their roles, and
   removes and bans them; and others' messages can be deleted, with a reason. Report messages,
   rooms and people to your server.
+- If you administer your server: the details of the people on it show from
+  where their accounts were used, and suspend or lock an account on servers
+  that can do that for apps (MSC4323), which Synapse 1.167 can't yet.
 - End-to-end encrypted rooms through matrix-sdk, with an encrypted SQLite
   store.
 - Device verification with another of your devices by QR code, which either

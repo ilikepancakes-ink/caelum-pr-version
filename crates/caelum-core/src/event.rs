@@ -430,8 +430,8 @@ pub enum MediaEvent {
         path: std::path::PathBuf,
         error: String,
     },
-    /// The content of a picture `FetchAvatar` or `FetchImage` asked for,
-    /// by its key.
+    /// The content of a picture `FetchAvatar`, `FetchImage` or
+    /// `FetchPicture` asked for, by its key.
     Avatar {
         key: String,
         result: Result<std::sync::Arc<Vec<u8>>, String>,
@@ -480,8 +480,7 @@ pub enum EncryptionEvent {
     Verification(VerificationStage),
     /// The existing device’s side of a Matrix QR sign-in.
     LoginGrant(LoginGrant),
-    /// The session uses Matrix OAuth and can sign in another device in
-    /// these ways.
+    /// The session can sign in another device in these ways (Matrix).
     CanGrantLogin(GrantWays),
     /// Recovery was set up. Show this key once so the user can save it.
     RecoveryKey(String),
@@ -562,6 +561,12 @@ pub enum AccountEvent {
     MutualRooms {
         user: String,
         rooms: Option<Vec<ConversationId>>,
+    },
+    /// What the user, an administrator of the server, may know of someone's
+    /// account on it. Nothing comes for those who are none.
+    ServerAccount {
+        user: String,
+        account: ServerAccount,
     },
     /// People whose messages and invitations the user does not see.
     IgnoredUsers(Vec<String>),

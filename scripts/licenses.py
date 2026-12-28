@@ -39,6 +39,7 @@ NESTED = {
     "aws-lc-sys": ["aws-lc/LICENSE", "aws-lc/third_party/fiat/LICENSE"],
     "freetype-sys": ["freetype2/LICENSE.TXT", "freetype2/docs/FTL.TXT"],
     "opusic-sys": ["opus/COPYING"],
+    "ratex-katex-fonts": ["fonts/OFL.txt"],
     "ring": ["third_party/fiat/LICENSE"],
     "vk-mem": [TEXTS / "VulkanMemoryAllocator-MIT.txt"],
     "zstd-sys": ["zstd/LICENSE"],

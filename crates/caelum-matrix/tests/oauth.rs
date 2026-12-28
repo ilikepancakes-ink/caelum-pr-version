@@ -32,7 +32,7 @@ use caelum_core::{
     SessionEnd, SignInQr, StartMode, Storage, secret_keys,
 };
 
-use common::{Anemo, STEP, in_front_of, login, read_qr};
+use common::{Anemo, STEP, grant_step, in_front_of, login, read_qr};
 
 /// Held by the tests that reset the encryption of the one user they share.
 static IDENTITY: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -756,22 +756,6 @@ async fn sign_in_with_qr_codes(hs: &str, kind: &[u8]) {
     verified(&new).await;
     log_out(new).await;
     log_out(old).await;
-}
-
-async fn grant_step<T>(
-    anemo: &Anemo,
-    what: &str,
-    mut want: impl FnMut(&LoginGrant) -> Option<T>,
-) -> T {
-    anemo
-        .expect(what, |e| match e {
-            BackendEvent::Encryption(EncryptionEvent::LoginGrant(LoginGrant::Failed(reason))) => {
-                panic!("{what}: {reason}")
-            }
-            BackendEvent::Encryption(EncryptionEvent::LoginGrant(stage)) => want(stage),
-            _ => None,
-        })
-        .await
 }
 
 /// Allows the new device on the page `old` opens, and waits until it is

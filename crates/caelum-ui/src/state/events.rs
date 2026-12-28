@@ -231,17 +231,22 @@ impl ChatState {
                     return;
                 };
                 let own = shown.message.own;
-                let keys: Vec<String> = result
-                    .iter()
-                    .flatten()
-                    .filter_map(|said| said.formatted.as_ref())
+                let texts = || {
+                    let said = result.iter().flatten();
+                    said.filter_map(|said| said.formatted.as_ref())
+                };
+                let keys: Vec<String> = texts()
                     .flat_map(|rich| rich.emoticon_keys().cloned())
+                    .collect();
+                let pictures: Vec<String> = texts()
+                    .flat_map(|rich| rich.picture_keys().cloned())
                     .collect();
                 shown.listed = Some(result);
                 if let Some(account) = self.account_mut(&id)
                     && (own || !account.hides_pictures(&conversation))
                 {
                     account.request_images(&keys);
+                    account.request_text_pictures(&pictures);
                 }
             }
             TimelineEvent::HistoryPageFinished {
@@ -631,7 +636,9 @@ impl ChatState {
                     _ => Avatar::Failed,
                 };
                 account.asked_avatars.borrow_mut().remove(&key);
-                account.avatars.insert(key, avatar);
+                account.avatars.insert(key.clone(), avatar);
+                // A text without its picture is as tall as its words.
+                cx.emit(ChatEvent::TextPictureLoaded(key));
             }
             MediaEvent::LinkPreview {
                 conversation,
@@ -799,6 +806,12 @@ impl ChatState {
             AccountEvent::IgnoredUsers(users) => account.ignored = users,
             AccountEvent::MutualRooms { user, rooms } => {
                 account.mutual_rooms.insert(user, rooms);
+            }
+            AccountEvent::ServerAccount {
+                user,
+                account: found,
+            } => {
+                account.server_accounts.insert(user, found);
             }
             AccountEvent::OwnPresence(presence) => account.presence = Some(presence),
             AccountEvent::TimeZone(zone) => account.time_zone = Some(zone),

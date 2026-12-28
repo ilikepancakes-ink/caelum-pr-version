@@ -5,11 +5,14 @@
 //!
 //! Only what the Matrix spec suggests clients send is kept: paragraphs,
 //! headings, quotes, lists, code, bold, italic, strike-through, colours, links,
-//! custom emoji and foldable details. Anything else shows as its text. The reply fallback (`<mx-reply>`) is
-//! dropped, as replies show their original separately.
+//! custom emoji, pictures, formulas and foldable details. Anything else shows
+//! as its text. The reply fallback (`<mx-reply>`) is dropped, as replies show
+//! their original separately.
 
-use caelum_core::markup::{Block, BlockKind, Rich, Span, Style};
-use ruma_html::{Html, NodeData, NodeRef};
+use std::sync::Arc;
+
+use caelum_core::markup::{Block, BlockKind, Rich, Span, Style, TextPicture};
+use ruma_html::{Html, NodeData, NodeRef, SanitizerConfig};
 
 /// Escapes text for HTML, as the Markdown renderer does.
 pub fn escape(text: &str) -> String {
@@ -135,9 +138,16 @@ fn tag_name(tag: &str) -> (&str, bool) {
     (&inner[..end], closes)
 }
 
+/// Elements inside of more others than this are left out, as the Matrix spec
+/// suggests.
+const DEEPEST: u32 = 100;
+
 /// `html` as rich text, or `None` when it has no text at all.
 pub fn rich(html: &str) -> Option<Rich> {
     let html = Html::parse(html);
+    // The builder calls itself for each level, which a stranger could make
+    // too many of. The SDK did this to messages, but not to topics.
+    html.sanitize_with(&SanitizerConfig::new().max_depth(DEEPEST));
     let mut builder = Builder::default();
     for node in html.children() {
         builder.node(&node);
@@ -202,26 +212,29 @@ impl Builder {
             // Paragraphs in a row of the same kind read as one block with
             // a blank line between, so a quote of two paragraphs keeps one
             // bar beside it.
+            let block = Block {
+                kind,
+                text: std::mem::take(&mut self.text),
+                spans,
+                depth: self.depth,
+            };
             match self.blocks.last_mut() {
                 Some(last)
                     if last.kind == kind
                         && last.depth == self.depth
+                        && last.figure().is_none()
+                        && block.figure().is_none()
                         && !matches!(kind, BlockKind::Code | BlockKind::Summary { .. }) =>
                 {
                     let shift = last.text.len() + 2;
                     last.text.push_str("\n\n");
-                    last.text.push_str(&self.text);
-                    last.spans.extend(spans.into_iter().map(|mut s| {
+                    last.text.push_str(&block.text);
+                    last.spans.extend(block.spans.into_iter().map(|mut s| {
                         s.range = s.range.start + shift..s.range.end + shift;
                         s
                     }));
                 }
-                _ => self.blocks.push(Block {
-                    kind,
-                    text: std::mem::take(&mut self.text),
-                    spans,
-                    depth: self.depth,
-                }),
+                _ => self.blocks.push(block),
             }
         }
         self.text.clear();
@@ -279,6 +292,64 @@ impl Builder {
                 range: start..self.text.len(),
                 style,
             });
+        }
+    }
+
+    /// What takes a line of its own, `text` standing for it.
+    fn figure(&mut self, text: &str, style: Style) {
+        self.flush();
+        self.text.push_str(text);
+        self.spans.push(Span {
+            range: 0..text.len(),
+            style,
+        });
+        self.flush();
+    }
+
+    /// A formula (MSC2191), in `tex`: on a line of its own with `display`,
+    /// else among words. Where it cannot be drawn, what its sender wrote for
+    /// clients that show none.
+    fn formula(&mut self, tex: &str, display: bool, node: &NodeRef) {
+        let own_line = display && !self.summary;
+        let drawn = (self.pre == 0).then(|| crate::math::draw(tex, own_line));
+        match drawn.flatten() {
+            Some(formula) if !formula.own_line => {
+                let text = nameable(&formula.tex, ['{', '}']);
+                self.inline(Style::Math(formula), |b| b.push_text(&text));
+            }
+            Some(formula) if !self.summary => {
+                let text = formula.tex.clone();
+                self.figure(&text, Style::Math(formula));
+            }
+            _ if !has_text(node) => self.push_text(tex),
+            _ if display => self.block(None, |b| b.children(node)),
+            _ => self.children(node),
+        }
+    }
+
+    /// A picture in the text: on a line of its own if it is larger than
+    /// words are.
+    fn picture(&mut self, key: String, name: &str, size: [Option<u32>; 2]) {
+        let [width, height] = size;
+        let small = height.or(width).is_some_and(|side| side <= SMALL_PICTURE);
+        if self.pre > 0 || (self.summary && !small) {
+            return self.push_text(name);
+        }
+        let name = match name.split_whitespace().collect::<Vec<_>>().join(" ") {
+            name if name.is_empty() => "Picture".to_owned(),
+            name => name,
+        };
+        let style = Style::Picture(Arc::new(TextPicture {
+            key,
+            own_line: !small,
+            width,
+            height,
+        }));
+        if small {
+            let text = nameable(&name, ['[', ']']);
+            self.inline(style, |b| b.push_text(&text));
+        } else {
+            self.figure(&name, style);
         }
     }
 
@@ -354,6 +425,9 @@ impl Builder {
         match name.as_str() {
             "mx-reply" | "script" | "style" | "head" => {}
             "br" => self.line_break(),
+            "span" | "div" if let Some(tex) = attr("data-mx-maths") => {
+                self.formula(&tex, name == "div", node)
+            }
             "p" | "div" | "table" | "tr" | "hr" => self.block(None, |b| b.children(node)),
             "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
                 self.block(Some(BlockKind::Heading), |b| b.children(node))
@@ -420,20 +494,50 @@ impl Builder {
                 None => self.children(node),
             },
             "img" => {
-                let Some(alt) = attr("alt").or_else(|| attr("title")) else {
-                    return;
-                };
-                // A custom emoji shows as its picture where it can, else as
-                // its text.
+                let alt = attr("alt").or_else(|| attr("title")).unwrap_or_default();
+                // It shows as itself where it can, else as its text.
                 match attr("src").filter(|src| src.starts_with("mxc://")) {
                     Some(src) if attr("data-mx-emoticon").is_some() => {
                         self.inline(Style::Emoticon(src), |b| b.push_text(&alt))
                     }
-                    _ => self.push_text(&alt),
+                    Some(src) => {
+                        let side = |key| attr(key).and_then(|value| pixels(&value));
+                        self.picture(src, &alt, [side("width"), side("height")])
+                    }
+                    None => self.push_text(&alt),
                 }
             }
             _ => self.children(node),
         }
+    }
+}
+
+/// Pictures up to this tall, in pixels, are among the words. Custom emoji
+/// have this height where they are marked up as such.
+const SMALL_PICTURE: u32 = 32;
+
+/// A width or height as HTML writes it, in pixels: `32` or `32px`.
+fn pixels(value: &str) -> Option<u32> {
+    let value = value.trim();
+    let number: f32 = value.strip_suffix("px").unwrap_or(value).parse().ok()?;
+    (1. ..=10_000.).contains(&number).then_some(number as u32)
+}
+
+/// Whether there is any text in `node`.
+fn has_text(node: &NodeRef) -> bool {
+    node.children().any(|child| match child.data() {
+        NodeData::Text(text) => !text.borrow().trim().is_empty(),
+        _ => has_text(&child),
+    })
+}
+
+/// `text` for what shows as a picture among words, in `marks` if it has no
+/// ASCII: it takes some to make room for the picture.
+fn nameable(text: &str, [open, close]: [char; 2]) -> String {
+    if text.bytes().any(|b| b.is_ascii_graphic()) {
+        text.to_owned()
+    } else {
+        format!("{open}{text}{close}")
     }
 }
 
@@ -525,7 +629,7 @@ mod tests {
     fn custom_emoji_keep_their_picture_and_text() {
         let rich = rich(
             "Hi <img data-mx-emoticon src=\"mxc://example.org/blob\" alt=\":blob:\" height=\"32\"> \
-             <img src=\"mxc://example.org/photo\" alt=\"a photo\">",
+             <img src=\"https://example.org/photo\" alt=\"a photo\">",
         )
         .unwrap();
         assert_eq!(
@@ -545,6 +649,155 @@ mod tests {
         assert_eq!(
             alone.only_emoticons(),
             Some(vec![("mxc://example.org/blob", ":blob:")])
+        );
+    }
+
+    #[test]
+    fn nesting_has_an_end() {
+        let nested = |tag: &str, levels: usize| [&format!("<{tag}>").repeat(levels), "x"].concat();
+        let keeps = |html: &str| rich(html).is_some_and(|rich| rich.words().ends_with('x'));
+        for tag in ["div", "ul", "details", r#"span data-mx-maths="\nope""#] {
+            assert!(keeps(&nested(tag, 90)), "{tag}");
+            // An event has room for many more, but this many used to be more
+            // than the stack has room for.
+            assert!(!keeps(&nested(tag, 3000)), "{tag}");
+        }
+    }
+
+    /// The width and height a sender gives.
+    type Wanted = [Option<u32>; 2];
+
+    /// Each block's text, with the size its picture should have if it is one
+    /// on its own, and the pictures among its words.
+    fn pictures(html: &str) -> Vec<(String, Option<Wanted>, Vec<String>)> {
+        let blocks = rich(html).unwrap().blocks.into_iter();
+        let blocks = blocks.map(|block| {
+            let size = block.figure().map(|style| match style {
+                Style::Picture(picture) => [picture.width, picture.height],
+                other => panic!("{other:?}"),
+            });
+            let among = block.spans.iter().filter_map(|span| match &span.style {
+                Style::Picture(picture) if !picture.own_line => {
+                    Some(block.text[span.range.clone()].to_owned())
+                }
+                _ => None,
+            });
+            (block.text.clone(), size, among.collect())
+        });
+        blocks.collect()
+    }
+
+    #[test]
+    fn pictures_show_among_words_or_on_a_line_of_their_own() {
+        let found = pictures(
+            "New from <img src='mxc://e.org/face' alt='Ana' height='20px'>:\
+             <br><img src='mxc://e.org/photo' alt=' the\n garden ' width='640' height='480'> nice \
+             <img src='mxc://e.org/flag' alt='🎉' width='16'>",
+        );
+        let texts = |texts: &[&str]| texts.iter().map(|t| t.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            found,
+            [
+                ("New from Ana:".into(), None, texts(&["Ana"])),
+                ("the garden".into(), Some([Some(640), Some(480)]), vec![]),
+                // Some ASCII makes room for it.
+                ("nice [🎉]".into(), None, texts(&["[🎉]"])),
+            ]
+        );
+        // One without a size or a name, and odd sizes.
+        for html in [
+            "<img src='mxc://e.org/x'>",
+            "<img src='mxc://e.org/x' width='' height='-3'>",
+            "<img src='mxc://e.org/x' width='NaN' height='1e99'>",
+        ] {
+            assert_eq!(
+                pictures(html),
+                [("Picture".into(), Some([None, None]), vec![])],
+                "{html}"
+            );
+        }
+        // Only what is on the server: anything else would tell others that
+        // the message was read.
+        for html in [
+            "<img src='https://e.org/x.png' alt='x'>",
+            "<img alt='x'>",
+            "<pre><img src='mxc://e.org/x' alt='x'></pre>",
+        ] {
+            assert_eq!(pictures(html), [("x".into(), None, vec![])], "{html}");
+        }
+        // Hidden, as what is around it.
+        let hidden = rich("<span data-mx-spoiler><img src='mxc://e.org/x' alt='x'></span>");
+        let hidden = hidden.unwrap();
+        assert!(hidden.has_spoilers() && hidden.blocks[0].figure().is_some());
+        assert_eq!(hidden.with_hidden_spoilers().blocks[0].figure(), None);
+    }
+
+    /// Each block's text, whether it is a formula on its own, and the
+    /// formulas among its words.
+    fn formulas(html: &str) -> Vec<(String, bool, Vec<String>)> {
+        let blocks = rich(html).unwrap().blocks.into_iter();
+        let blocks = blocks.map(|block| {
+            let among = block.spans.iter().filter_map(|span| match &span.style {
+                Style::Math(formula) if !formula.own_line => {
+                    Some(block.text[span.range.clone()].to_owned())
+                }
+                _ => None,
+            });
+            let own_line = matches!(block.figure(), Some(Style::Math(_)));
+            (block.text.clone(), own_line, among.collect())
+        });
+        blocks.collect()
+    }
+
+    #[test]
+    fn formulas_show_among_words_or_on_a_line_of_their_own() {
+        let found = formulas(
+            "<p>So <span data-mx-maths='x^2'><code>x squared</code></span> is:</p>\
+             <div data-mx-maths='\\frac{a}{b}\n = c'><code>a over b</code></div><p>Clear?</p>",
+        );
+        assert_eq!(
+            found,
+            [
+                ("So x^2 is:".into(), false, vec!["x^2".to_owned()]),
+                ("\\frac{a}{b}\n = c".into(), true, vec![]),
+                ("Clear?".into(), false, vec![]),
+            ]
+        );
+        // Among words, but too wide for that.
+        let long = format!(
+            "a <span data-mx-maths='{}'>x</span> b",
+            "x+y+".repeat(20) + "z"
+        );
+        let found = formulas(&long);
+        assert_eq!(found.len(), 3);
+        assert!(found[1].1);
+        // With no ASCII to make room with.
+        assert_eq!(
+            formulas("<span data-mx-maths='π'>pi</span>"),
+            [("{π}".into(), false, vec!["{π}".to_owned()])]
+        );
+    }
+
+    #[test]
+    fn a_formula_that_cannot_be_drawn_shows_as_its_sender_wrote_it() {
+        let text = |html: &str| {
+            let found = formulas(html);
+            assert!(found.iter().all(|(_, own, among)| !own && among.is_empty()));
+            found.into_iter().map(|(text, ..)| text).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            text("is <span data-mx-maths='\\frac{'>a <b>half</b></span>?"),
+            ["is a half?"]
+        );
+        assert_eq!(
+            text("a<div data-mx-maths='\\nonsense{x}'>b</div>"),
+            ["a\n\nb"]
+        );
+        // Nothing else to show.
+        assert_eq!(text("<span data-mx-maths='\\frac{'></span>"), ["\\frac{"]);
+        assert_eq!(
+            text("<pre><span data-mx-maths='x^2'>x2</span></pre>"),
+            ["x2"]
         );
     }
 

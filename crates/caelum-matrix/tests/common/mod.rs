@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use async_channel::Receiver;
 use caelum_core::{
-    AccountHandle, AccountId, BackendCommand, BackendEvent, LoginRequest, Protocol, RoomEvent,
-    StartMode, Storage, account_channels,
+    AccountHandle, AccountId, BackendCommand, BackendEvent, EncryptionEvent, LoginGrant,
+    LoginRequest, Protocol, RoomEvent, StartMode, Storage, account_channels,
 };
 
 /// How long one step of a test may take.
@@ -106,6 +106,27 @@ impl Anemo {
             .expect("backend did not stop")
             .unwrap();
     }
+}
+
+/// Waits for the stage of signing in another device that `want` accepts. A
+/// failure fails the test unless it does.
+#[allow(dead_code)] // Not every test program signs in others.
+pub async fn grant_step<T>(
+    anemo: &Anemo,
+    what: &str,
+    mut want: impl FnMut(&LoginGrant) -> Option<T>,
+) -> T {
+    let step = |e: &BackendEvent| match e {
+        BackendEvent::Encryption(EncryptionEvent::LoginGrant(stage)) => {
+            let found = want(stage);
+            if let (None, LoginGrant::Failed(reason)) = (&found, stage) {
+                panic!("{what}: {reason}");
+            }
+            found
+        }
+        _ => None,
+    };
+    anemo.expect(what, step).await
 }
 
 /// Reads a QR code from its modules, as a camera would from the screen.

@@ -3,6 +3,7 @@
 yanked = "deny"
 ignore = [
     { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained, not unsafe; matrix-sdk and xmpp-parsers need it too" },
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser is unmaintained, not unsafe; gpui and cosmic-text need it too" },
 ]
 
 [sources]

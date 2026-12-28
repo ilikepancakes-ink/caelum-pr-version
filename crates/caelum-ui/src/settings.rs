@@ -3798,7 +3798,7 @@ fn field_with_button(
 
 /// "today 14:05", "yesterday", "on Mar 3" for when a session was last
 /// active.
-fn last_seen(ms: i64) -> String {
+pub(crate) fn last_seen(ms: i64) -> String {
     use chrono::{Datelike as _, Local};
     let Some(t) = crate::times::local(ms) else {
         return String::new();

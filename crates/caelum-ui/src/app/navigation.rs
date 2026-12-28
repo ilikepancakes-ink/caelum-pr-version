@@ -12,6 +12,8 @@ use super::CaelumApp;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum BackTarget {
     Shortcuts,
+    /// The dialog that picks a conversation.
+    Switcher,
     /// The picture shown over the window.
     Viewer,
     /// The call over the window.
@@ -50,7 +52,6 @@ impl CaelumApp {
     fn covered(&self, cx: &gpui::App) -> bool {
         use BackTarget::*;
         self.camera.is_some()
-            || self.switcher.shown
             || self.back_target(cx).is_some_and(|target| {
                 !matches!(target, Call | Page | SignIn | AddAccount | Chat | SignOut)
             })
@@ -176,6 +177,8 @@ impl CaelumApp {
         let signed_in = chat.signed_in().next().is_some();
         if signed_in && self.shortcuts {
             Some(BackTarget::Shortcuts)
+        } else if signed_in && self.switcher.shown {
+            Some(BackTarget::Switcher)
         } else if self.viewing() {
             Some(BackTarget::Viewer)
         } else if self.call_fills(cx) {
@@ -222,6 +225,7 @@ impl CaelumApp {
         window.blur(cx);
         match target {
             BackTarget::Shortcuts => self.show_shortcuts(false, cx),
+            BackTarget::Switcher => self.close_switcher(window, cx),
             BackTarget::Viewer => self.close_viewer(cx),
             BackTarget::Call => self.call.update(cx, |call, cx| call.set_full(false, cx)),
             BackTarget::Menu => {

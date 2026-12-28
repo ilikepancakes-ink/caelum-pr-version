@@ -19,9 +19,9 @@ use caelum_core::{
     LinkedAddress, LoginRequest, MediaCommand, MediaPreviews, Member, Message, MessageCommand,
     MessageKind, MessageState, Notification, NotifyLevel, OwnPresence, PackChange, PackPicture,
     PackUsage, PolicyList, PreviewSource, PreviewedLink, Protocol, PushEndpoint, ResetAuth,
-    Revision, RoomCommand, Runtime, ServerSupport, SessionEnd, SignInCode, SignInQr, Space,
-    SpaceChild, Standing, StartMode, Storage, ThreadCommand, Timeline, Timelines, VerificationPeer,
-    VerificationStage, account_channels,
+    Revision, RoomCommand, Runtime, ServerAccount, ServerSupport, SessionEnd, SignInCode, SignInQr,
+    Space, SpaceChild, Standing, StartMode, Storage, ThreadCommand, Timeline, Timelines,
+    VerificationPeer, VerificationStage, account_channels,
 };
 use gpui::{Context, EventEmitter, Task};
 
@@ -217,6 +217,9 @@ pub struct Account {
     /// The rooms the user shares with people, by their user ID, once
     /// listed; `None` where the server can't tell (Matrix).
     pub mutual_rooms: HashMap<String, Option<Vec<ConversationId>>>,
+    /// What the user, as an administrator of the server, knows of the
+    /// accounts on it, by their user ID, once looked up (Matrix).
+    pub server_accounts: HashMap<String, ServerAccount>,
     /// The custom emoji and stickers each conversation can use, once
     /// listed.
     pub image_packs: HashMap<ConversationId, Vec<ImagePack>>,
@@ -409,9 +412,19 @@ impl Account {
         }
     }
 
+    /// Asks for the pictures among text that were not asked for yet.
+    fn request_text_pictures<'a>(&mut self, keys: impl IntoIterator<Item = &'a String>) {
+        for key in keys {
+            if !self.avatars.contains_key(key) {
+                self.avatars.insert(key.clone(), Avatar::Loading);
+                self.handle.send(MediaCommand::FetchPicture(key.clone()));
+            }
+        }
+    }
+
     /// Asks for the pictures `messages` show: their senders' and readers',
-    /// and the custom emoji in their text and reactions. Where pictures
-    /// wait for the user, only for the user's own.
+    /// and the custom emoji and others in their text and reactions. Where
+    /// pictures wait for the user, only for the user's own.
     fn request_pictures(&mut self, conversation: &ConversationId, messages: &[Message]) {
         let (pictures, people) = (
             !self.hides_pictures(conversation),
@@ -429,6 +442,10 @@ impl Account {
                     .filter(move |r| pictures || r.own)
                     .map(|r| &r.key),
             )
+        }));
+        self.request_text_pictures(messages.iter().flat_map(|m| {
+            let text = m.formatted_texts().flat_map(|rich| rich.picture_keys());
+            text.filter(move |_| pictures || m.own)
         }));
     }
 
@@ -596,6 +613,8 @@ pub enum ChatEvent {
     ReadUpTo(Place, Option<String>),
     /// The preview of a message's image loaded or failed.
     PreviewChanged(AccountId, ConversationId, String),
+    /// A picture among the text of messages, by its key, loaded.
+    TextPictureLoaded(String),
     /// What a link in the conversation shows changed.
     LinkPreviewChanged(AccountId, ConversationId, ShownLink),
     LoginSucceeded(AccountId),
@@ -1243,6 +1262,7 @@ impl ChatState {
             support: None,
             ignored: Vec::new(),
             mutual_rooms: HashMap::new(),
+            server_accounts: HashMap::new(),
             image_packs: HashMap::new(),
             makes_packs: HashSet::new(),
             replaced_packs: HashMap::new(),
@@ -2635,9 +2655,9 @@ impl ChatState {
         self.person_picture(&message.sender_id, message.sender_avatar.as_deref())
     }
 
-    /// Whether the custom emoji in a message's text show as their pictures,
-    /// or as their names until the user asks for them. So does the picture
-    /// of the page it links to, or an offer to show that.
+    /// Whether the custom emoji and others in a message's text show as their
+    /// pictures, or as their names until the user asks for them. So does the
+    /// picture of the page it links to, or an offer to show that.
     pub fn shows_pictures_of(&self, message: &Message) -> bool {
         // One of its files goes with the message.
         let (id, _) = caelum_core::file_of(&message.id);
@@ -2648,21 +2668,23 @@ impl ChatState {
                 .is_none_or(|(_, _, hides)| !hides)
     }
 
-    /// Whether a message of the open conversation has custom emoji that wait
-    /// for the user.
+    /// Whether a message of the open conversation has custom emoji or
+    /// pictures in its text that wait for the user.
     pub fn hides_emoji_of(&self, message: &Message) -> bool {
         let hides = self
             .open_hides_pictures()
             .is_some_and(|(_, _, hides)| hides)
             && !self.asked_pictures.contains(&message.id);
-        let mut text = message.formatted_texts().flat_map(|r| r.emoticon_keys());
+        let mut text = message
+            .formatted_texts()
+            .flat_map(|r| r.emoticon_keys().chain(r.picture_keys()));
         hides
             && (!message.own && text.next().is_some()
                 || message.custom_reactions().any(|reaction| !reaction.own))
     }
 
-    /// Shows the custom emoji of a message and the picture of the page it
-    /// links to, which waited for that.
+    /// Shows the custom emoji of a message, the pictures in its text and that
+    /// of the page it links to, which waited for that.
     pub fn show_pictures_of(&mut self, message: &Message) {
         self.asked_pictures.insert(message.id.clone());
         let Some(account) = self
@@ -2675,6 +2697,7 @@ impl ChatState {
         let text = message.formatted_texts().flat_map(|r| r.emoticon_keys());
         let reactions = message.custom_reactions().map(|reaction| &reaction.key);
         account.request_images(text.chain(reactions));
+        account.request_text_pictures(message.formatted_texts().flat_map(|r| r.picture_keys()));
     }
 
     /// Whether the file of a message of the open conversation is hidden by
@@ -3070,6 +3093,14 @@ impl ChatState {
             && account.protocol.capabilities().mutual_rooms
         {
             account.send(AccountCommand::ListMutualRooms(user));
+        }
+    }
+
+    /// Asks what the user may know of someone's account as an administrator
+    /// of its server, to show with their details.
+    pub fn look_up_server_account(&mut self, user: String) {
+        if self.capabilities().server_accounts {
+            self.send_active(AccountCommand::LookUpServerAccount(user));
         }
     }
 
@@ -4001,6 +4032,7 @@ impl ChatState {
             support: None,
             ignored: Vec::new(),
             mutual_rooms: HashMap::new(),
+            server_accounts: HashMap::new(),
             image_packs: HashMap::new(),
             makes_packs: HashSet::new(),
             replaced_packs: HashMap::new(),

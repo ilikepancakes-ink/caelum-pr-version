@@ -110,6 +110,9 @@ What both apps do is below. Their READMEs say what each does besides:
   the account menu. **Settings → Notifications → While the app is closed** makes
   closing the window quit instead, and starts the app, without its window,
   when you sign in to the computer.
+- On Android, share text, links, pictures and other files into the app from
+  other apps: pick a conversation, and they wait in its composer until you
+  send them.
 - On Android, the app stays connected in the background while an account is
   signed in, through a foreground service with a silent "Connected"
   notification. It can stay connected after it is closed too, and after the
@@ -512,6 +515,7 @@ scripts/check-split.sh          # neither app has the other's protocol in it
 scripts/check-android-java.py   # Java and Rust agree on the native methods
 scripts/check-layout.py         # the interface uses the shared sizes and edges
 scripts/licenses.py check       # the licenses screen lists what the apps are built from
+scripts/check-signoff.py        # the branch's commits are signed off (see CONTRIBUTING.md)
 cargo deny check advisories sources  # no crate has a known vulnerability
 # The tests against real servers, which it starts in Podman or Docker:
 scripts/test-live.sh            # or some of: matrix oauth xmpp omemo livekit
@@ -520,7 +524,8 @@ scripts/test-live.sh            # or some of: matrix oauth xmpp omemo livekit
 # push test's gateway on this machine, ip_range_whitelist: ["127.0.0.0/8"],
 # for following threads and for messages from while signed out
 # experimental_features: {msc4306_enabled: true, msc3814_enabled: true}, and
-# for a status from another app include_profile_updates_in_sync: true).
+# for a status from another app include_profile_updates_in_sync: true, and for
+# signing in another device login_via_existing_session: {enabled: true}).
 # Some need its administrator's name in CAELUM_TEST_ADMIN, with the password
 # anemo-test-password, and mail sent to 127.0.0.1:8025:
 CAELUM_TEST_HOMESERVER=http://localhost:8008 cargo test -p caelum-matrix --test e2ee -- --ignored

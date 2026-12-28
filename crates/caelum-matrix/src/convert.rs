@@ -1197,10 +1197,19 @@ pub fn avatar_request(key: &str) -> Option<MediaRequestParameters> {
 /// How to download a custom emoji or sticker by its `mxc://` URI: a
 /// thumbnail scaled to fit, uncropped.
 pub fn image_request(key: &str) -> Option<MediaRequestParameters> {
+    scaled(key, PACK_IMAGE_SIZE)
+}
+
+/// How to download a picture among a message's text.
+pub fn text_picture(key: &str) -> Option<MediaRequestParameters> {
+    scaled(key, THUMBNAIL_SIZE)
+}
+
+fn scaled(key: &str, side: u32) -> Option<MediaRequestParameters> {
     let uri: OwnedMxcUri = key.into();
     uri.is_valid().then(|| MediaRequestParameters {
         source: MediaSource::Plain(uri),
-        format: thumbnail_format(Method::Scale, PACK_IMAGE_SIZE),
+        format: thumbnail_format(Method::Scale, side),
     })
 }
 

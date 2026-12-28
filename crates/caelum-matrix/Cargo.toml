@@ -26,6 +26,17 @@ matrix-sdk-crypto = { version = "0.21", default-features = false }
 matrix-sdk-base = { version = "0.21", default-features = false }
 # Reads the HTML of formatted messages; matrix-sdk already depends on it.
 ruma-html = "0.10"
+# Lays out the formulas of messages as KaTeX does, with KaTeX's fonts. The
+# default features are for chemistry.
+ratex-parser = { version = "0.1.16", default-features = false }
+ratex-layout = { version = "0.1.16", default-features = false }
+ratex-types = "0.1.16"
+ratex-font = "0.1.16"
+ratex-katex-fonts = "0.1.16"
+# Reads the outlines in those fonts.
+ttf-parser = "0.25"
+# Finds the formulas in what the user writes; it reads the Markdown for ruma.
+pulldown-cmark = { version = "0.13", default-features = false }
 eyeball-im = "0.9.1"
 # Tells the emoji of a status from other text.
 emojis = "0.9"

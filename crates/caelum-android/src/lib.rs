@@ -38,7 +38,7 @@ mod android {
     use caelum_core::{Notification, PushEndpoint, PushKeys, Storage};
     use caelum_ui::{
         BackHooks, BackgroundHooks, BackgroundState, Insets, NotificationAction,
-        NotificationResponse, Notifier, PlatformHooks, PushHooks,
+        NotificationResponse, Notifier, PlatformHooks, PushHooks, Shared,
     };
     use gpui::{App, Application, TaskExt as _};
     use gpui_mobile::android::jni;
@@ -330,6 +330,39 @@ mod android {
         link: ::jni::objects::JString<'local>,
     ) {
         Opened::push(&LINKS, argument(&mut env, &link));
+    }
+
+    type JavaStrings<'a> = ::jni::objects::JObjectArray<'a, ::jni::objects::JString<'a>>;
+
+    /// What the user shared from other apps.
+    static SHARED: Mutex<Opened<Shared>> = Mutex::new(Opened::Waiting(Vec::new()));
+
+    /// Called by `im.caelum.app.Shares` on any thread with what the user
+    /// shared, perhaps before the library's window exists. `unread` files
+    /// could not be read.
+    #[unsafe(no_mangle)]
+    extern "system" fn Java_im_caelum_app_Shares_nativeShared<'local>(
+        mut env: ::jni::EnvUnowned<'local>,
+        _class: ::jni::objects::JClass<'local>,
+        text: ::jni::objects::JString<'local>,
+        files: JavaStrings<'local>,
+        unread: ::jni::sys::jint,
+    ) {
+        let shared = env
+            .with_env(|env| -> ::jni::errors::Result<_> {
+                let mut shared = Shared {
+                    text: text.try_to_string(env)?,
+                    files: Vec::new(),
+                    unread: usize::try_from(unread).unwrap_or_default(),
+                };
+                for i in 0..files.len(env)? {
+                    let file = files.get_element(env, i)?;
+                    shared.files.push(file.try_to_string(env)?.into());
+                }
+                Ok(shared)
+            })
+            .resolve::<::jni::errors::LogErrorAndDefault>();
+        Opened::push(&SHARED, shared);
     }
 
     /// Called by `im.caelum.app.MainActivity` on the UI thread when a
@@ -680,6 +713,7 @@ mod android {
             notifier: Some(Rc::new(AndroidNotifier)),
             notification_actions: Some(Opened::receive(&OPENED)),
             links: Some(Opened::receive(&LINKS)),
+            shared: Some(Opened::receive(&SHARED)),
             keep_alive: Some(Arc::new(keep_alive)),
             background: Some(BackgroundHooks {
                 state: Arc::new(background_state),

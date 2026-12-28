@@ -8,7 +8,8 @@ use crate::dialog::dialog;
 use crate::widgets::Button;
 use crate::zoom::px;
 use caelum_core::{
-    AccountCommand, AccountId, ConversationId, ConversationKind, OwnPresence, Protocol,
+    AccountCommand, AccountId, Conversation, ConversationId, ConversationKind, OwnPresence,
+    Protocol,
 };
 use gpui::{
     AnyElement, Context, Entity, Focusable as _, FontWeight, InteractiveElement as _, IntoElement,
@@ -25,7 +26,7 @@ use crate::icons::{Icon, icon};
 use crate::ime::Field;
 use crate::motion::HoverFadeExt as _;
 use crate::settings::{presence_chip, presence_choices};
-use crate::state::Account;
+use crate::state::{Account, Listing};
 use crate::theme::{Palette, Type as _};
 use crate::widgets::{Face, MenuItem, avatar_or_image, menu};
 use crate::words::words;
@@ -40,6 +41,62 @@ pub(super) struct Forwarding {
     account: AccountId,
     conversation: ConversationId,
     message_id: String,
+}
+
+/// What the quick switcher picks a conversation for.
+#[derive(Clone, Default)]
+pub(super) enum Purpose {
+    /// To open it.
+    #[default]
+    Open,
+    /// To send this message there.
+    Forward(Forwarding),
+    /// To put what another app shared into its composer.
+    Share(crate::Shared),
+}
+
+impl Purpose {
+    /// Over the field; opening one needs no word.
+    fn title(&self) -> Option<&'static str> {
+        match self {
+            Self::Open => None,
+            Self::Forward(_) => Some("Forward to"),
+            Self::Share(_) => Some("Share with"),
+        }
+    }
+
+    /// What the dialog and its field are called.
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Open => "Go to a conversation",
+            Self::Forward(_) => "Forward to a conversation",
+            Self::Share(_) => "Share with a conversation",
+        }
+    }
+
+    /// What Enter does.
+    fn enter(&self) -> &'static str {
+        match self {
+            Self::Open => "Enter to open",
+            Self::Forward(_) => "Enter to forward there",
+            Self::Share(_) => "Enter to share there",
+        }
+    }
+
+    /// Whether `conversation` of `account` can be picked.
+    fn suits(&self, account: &AccountId, conversation: &Conversation) -> bool {
+        match self {
+            Self::Open => true,
+            // A message goes to a conversation the user is in, other than its
+            // own.
+            Self::Forward(from) => {
+                from.account == *account
+                    && from.conversation != conversation.id
+                    && conversation.joined()
+            }
+            Self::Share(_) => conversation.joined(),
+        }
+    }
 }
 
 /// A conversation the quick switcher offers.
@@ -70,9 +127,7 @@ pub(super) struct Switcher {
     pub input: Entity<InputState>,
     /// Which of its matches is chosen.
     pub chosen: usize,
-    /// It picks where to forward this message to, instead of a conversation
-    /// to open.
-    pub forwarding: Option<Forwarding>,
+    pub purpose: Purpose,
 }
 
 impl Switcher {
@@ -81,7 +136,7 @@ impl Switcher {
             shown: false,
             input: new_field("Go to a conversation", Field::Prose, hooks, window, cx),
             chosen: 0,
-            forwarding: None,
+            purpose: Purpose::Open,
         }
     }
 
@@ -639,7 +694,7 @@ impl CaelumApp {
     pub(super) fn open_switcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open.menu = None;
         self.open.emoji = None;
-        self.switcher.forwarding = None;
+        self.switcher.purpose = Purpose::Open;
         self.switcher.shown = true;
         self.switcher.chosen = 0;
         self.switcher.input.update(cx, |input, cx| {
@@ -665,20 +720,31 @@ impl CaelumApp {
         ) else {
             return;
         };
+        let forwarding = Forwarding {
+            account,
+            conversation,
+            message_id,
+        };
+        self.pick_conversation(Purpose::Forward(forwarding), window, cx);
+    }
+
+    /// Opens the switcher to pick a conversation for something other than to
+    /// open it.
+    pub(super) fn pick_conversation(
+        &mut self,
+        purpose: Purpose,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.open_switcher(window, cx);
         self.switcher.input.update(cx, |input, cx| {
             input.set_placeholder("Choose a conversation", window, cx);
         });
-        self.switcher.forwarding = Some(Forwarding {
-            account,
-            conversation,
-            message_id,
-        });
+        self.switcher.purpose = purpose;
     }
 
     pub(super) fn close_switcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.switcher.shown = false;
-        self.switcher.forwarding = None;
         window.focus(&self.focus, cx);
         cx.notify();
     }
@@ -689,15 +755,9 @@ impl CaelumApp {
         let query = self.switcher.input.read(cx).value().trim().to_lowercase();
         let chat = self.chat.read(cx);
         let mut found: Vec<(u8, i64, Match)> = Vec::new();
-        let forwarding = self.switcher.forwarding.as_ref();
         for account in chat.signed_in() {
-            if forwarding.is_some_and(|f| f.account != account.id) {
-                continue;
-            }
             for c in account.conversations.items() {
-                // A message goes to a conversation the user is in, other
-                // than its own.
-                if forwarding.is_some_and(|f| f.conversation == c.id || !c.joined()) {
+                if !self.switcher.purpose.suits(&account.id, c) {
                     continue;
                 }
                 let name = c.name.to_lowercase();
@@ -739,13 +799,15 @@ impl CaelumApp {
     }
 
     fn switcher_open(&mut self, m: &Match, window: &mut Window, cx: &mut Context<Self>) {
+        // It fades away with the words it had.
+        let purpose = self.switcher.purpose.clone();
         self.switcher.shown = false;
-        if let Some(forwarding) = self.switcher.forwarding.take()
+        if let Purpose::Forward(forwarding) = &purpose
             && let Some(account) = self.chat.read(cx).account(&forwarding.account)
         {
             account.send(caelum_core::MessageCommand::Forward {
-                conversation: forwarding.conversation,
-                message_id: forwarding.message_id,
+                conversation: forwarding.conversation.clone(),
+                message_id: forwarding.message_id.clone(),
                 to: m.conversation.clone(),
             });
         }
@@ -756,6 +818,9 @@ impl CaelumApp {
                 .update(cx, |chat, cx| chat.select_account(account, cx));
         }
         self.open_conversation(m.conversation.clone(), cx);
+        if let Purpose::Share(shared) = purpose {
+            self.take_shared(shared, window, cx);
+        }
         self.composer
             .update(cx, |composer, cx| composer.focus(window, cx));
         cx.notify();
@@ -789,10 +854,11 @@ impl CaelumApp {
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         let closing = !self.switcher.shown;
-        let forwarding = self.switcher.forwarding.is_some();
+        let purpose = &self.switcher.purpose;
         let matches = self.switcher_matches(cx);
         let chosen = self.switcher.chosen.min(matches.len().saturating_sub(1));
-        let several_accounts = !forwarding && self.chat.read(cx).signed_in().nth(1).is_some();
+        let several_accounts = !matches!(purpose, Purpose::Forward(_))
+            && self.chat.read(cx).signed_in().nth(1).is_some();
         let focused = self
             .switcher
             .input
@@ -881,24 +947,18 @@ impl CaelumApp {
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 this.switcher_key(event, window, cx)
             }))
-            .when(forwarding, |d| {
-                d.child(
-                    div()
-                        .px_3()
-                        .pt_1()
-                        .t_small()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(palette.foreground)
-                        .child("Forward to"),
-                )
-            })
+            .children(purpose.title().map(|title| {
+                div()
+                    .px_3()
+                    .pt_1()
+                    .t_small()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(palette.foreground)
+                    .child(title)
+            }))
             .child(
                 gpui_base::InputBase::new("switcher-field")
-                    .accessibility_label(if forwarding {
-                        "Forward to a conversation"
-                    } else {
-                        "Go to a conversation"
-                    })
+                    .accessibility_label(purpose.name())
                     .focused(focused)
                     .flex()
                     .items_center()
@@ -913,10 +973,9 @@ impl CaelumApp {
                     .text_color(palette.foreground)
                     .styles(move |s| s.focused(move |f| f.border_color(ring)))
                     .child(icon(
-                        if forwarding {
-                            Icon::Forward
-                        } else {
-                            Icon::Search
+                        match purpose {
+                            Purpose::Open => Icon::Search,
+                            Purpose::Forward(_) | Purpose::Share(_) => Icon::Forward,
                         },
                         16.,
                         palette.muted_foreground,
@@ -931,34 +990,41 @@ impl CaelumApp {
             )
             .child(div().flex().flex_col().children(rows))
             .when(self.switcher_matches(cx).is_empty(), |d| {
+                // What another app shares can start this one.
+                let waits = self.chat.read(cx).active().is_some_and(|account| {
+                    account.conversations.items().is_empty()
+                        && account.listing() == Listing::Loading
+                });
                 d.child(
                     div()
                         .px_3()
                         .py_4()
                         .t_small()
                         .text_color(palette.muted_foreground)
-                        .child("No conversation has that name."),
+                        .child(if waits {
+                            "Loading conversations…"
+                        } else {
+                            "No conversation has that name."
+                        }),
                 )
             })
-            .child(
-                div()
-                    .flex()
-                    .gap_3()
-                    .px_3()
-                    // As far from the rule as from the card's edge.
-                    .pt_2()
-                    .border_t_1()
-                    .border_color(palette.border)
-                    .t_meta()
-                    .text_color(palette.muted_foreground)
-                    .child("↑↓ to choose")
-                    .child(if forwarding {
-                        "Enter to forward there"
-                    } else {
-                        "Enter to open"
-                    })
-                    .child("Esc to close"),
-            );
+            .when(!crate::layout::touch_screen(), |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .gap_3()
+                        .px_3()
+                        // As far from the rule as from the card's edge.
+                        .pt_2()
+                        .border_t_1()
+                        .border_color(palette.border)
+                        .t_meta()
+                        .text_color(palette.muted_foreground)
+                        .child("↑↓ to choose")
+                        .child(purpose.enter())
+                        .child("Esc to close"),
+                )
+            });
         let layer = div()
             .id("switcher-layer")
             .absolute()
@@ -986,13 +1052,8 @@ impl CaelumApp {
                     .child(card)
                     .children(crate::motion::inert(closing)),
             );
-        let name = if forwarding {
-            "Forward to a conversation"
-        } else {
-            "Go to a conversation"
-        };
         Some(
-            dialog("switcher-layer", name, layer)
+            dialog("switcher-layer", purpose.name(), layer)
                 .closing(closing)
                 .into_any_element(),
         )

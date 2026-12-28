@@ -26,7 +26,7 @@ import dev.gpui.mobile.GpuiInputActivity;
  * height reporting and opening web pages. Reports the bottom safe area
  * and the keyboard height above it separately, in density-independent pixels.
  * Notifications open it with their tag, and links with their address,
- * which go to Rust.
+ * which go to Rust, as does what the user shares from other apps (Shares).
  */
 public class MainActivity extends GpuiInputActivity {
     private static WeakReference<MainActivity> current = new WeakReference<>(null);
@@ -180,8 +180,10 @@ public class MainActivity extends GpuiInputActivity {
         notificationOpened(intent);
         // A recreated activity, or one opened from the recent apps, gets the
         // intent it had again.
-        if (intent == null || !Intent.ACTION_VIEW.equals(intent.getAction())
-                || (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) {
+        if (intent == null
+                || (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
+                || Shares.take(this, intent)
+                || !Intent.ACTION_VIEW.equals(intent.getAction())) {
             return;
         }
         String link = intent.getDataString();

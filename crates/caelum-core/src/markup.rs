@@ -11,6 +11,7 @@
 //! [XEP-0393]: https://xmpp.org/extensions/xep-0393.html
 
 use std::ops::Range;
+use std::sync::Arc;
 
 /// A message's text as blocks to show one under another.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -67,6 +68,43 @@ pub enum Style {
     Color(u32),
     /// On such a color.
     Background(u32),
+    /// A formula, which the text is the TeX of.
+    Math(Arc<Formula>),
+    /// A picture among the text, which stands for it.
+    Picture(Arc<TextPicture>),
+}
+
+/// A formula and its drawing.
+#[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Formula {
+    pub tex: String,
+    /// It takes a line of its own, rather than being among words.
+    pub own_line: bool,
+    /// The drawing, in black: an SVG as wide and as tall as the formula.
+    pub svg: String,
+    /// In thousandths of the text's size, as are the others.
+    pub width: u32,
+    /// How far it reaches above the line that text stands on.
+    pub height: i32,
+    /// How far it reaches below that line.
+    pub depth: i32,
+}
+
+impl Formula {
+    /// How wide a formula among words can be, in thousandths of the text's
+    /// size. Wider ones take a line of their own.
+    pub const WIDEST_AMONG_WORDS: u32 = 10_000;
+}
+
+/// A picture among formatted text.
+#[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct TextPicture {
+    pub key: String,
+    /// It takes a line of its own, rather than being among words.
+    pub own_line: bool,
+    /// How large its sender would have it, in pixels.
+    pub width: Option<u32>,
+    pub height: Option<u32>,
 }
 
 /// What stands for hidden text where it cannot be revealed: room lists,
@@ -86,6 +124,18 @@ impl Block {
         }
     }
 
+    /// The formula or picture that is all of this block, on a line of its
+    /// own.
+    pub fn figure(&self) -> Option<&Style> {
+        let whole = 0..self.text.len();
+        let mut all = self.spans.iter().filter(|span| span.range == whole);
+        all.find_map(|span| match &span.style {
+            Style::Math(formula) if formula.own_line => Some(&span.style),
+            Style::Picture(picture) if picture.own_line => Some(&span.style),
+            _ => None,
+        })
+    }
+
     /// Marks the links written in the text that no span links yet.
     pub fn find_links(&mut self) {
         if self.kind == BlockKind::Code {
@@ -93,8 +143,10 @@ impl Block {
         }
         for range in crate::links::all_links(&self.text) {
             let linked = self.spans.iter().any(|s| {
-                matches!(s.style, Style::Link(_) | Style::Code | Style::Emoticon(_))
-                    && s.range.start < range.end
+                matches!(
+                    s.style,
+                    Style::Link(_) | Style::Code | Style::Emoticon(_) | Style::Math(_)
+                ) && s.range.start < range.end
                     && range.start < s.range.end
             });
             if !linked {
@@ -301,6 +353,17 @@ impl Rich {
             .flat_map(|block| &block.spans)
             .filter_map(|span| match &span.style {
                 Style::Emoticon(key) => Some(key),
+                _ => None,
+            })
+    }
+
+    /// The keys of the other pictures in the text.
+    pub fn picture_keys(&self) -> impl Iterator<Item = &String> {
+        self.blocks
+            .iter()
+            .flat_map(|block| &block.spans)
+            .filter_map(|span| match &span.style {
+                Style::Picture(picture) => Some(&picture.key),
                 _ => None,
             })
     }

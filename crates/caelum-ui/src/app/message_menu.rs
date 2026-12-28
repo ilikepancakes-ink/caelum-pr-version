@@ -66,8 +66,8 @@ impl CaelumApp {
             && self.selected.as_deref() == Some(id)
     }
 
-    /// Shows the custom emoji of a message, and the picture of the page it
-    /// links to.
+    /// Shows the custom emoji of a message, the pictures in its text and that
+    /// of the page it links to.
     pub(super) fn show_pictures_of(
         &mut self,
         message: &caelum_core::Message,
@@ -327,11 +327,18 @@ impl CaelumApp {
             ));
         }
         if self.chat.read(cx).hides_emoji_of(&message) {
+            let pictures = message
+                .formatted_texts()
+                .any(|rich| rich.picture_keys().next().is_some());
             let message = message.clone();
             items.push(MenuItem::action(
                 format!("show-emoji-{}", message.id),
                 Icon::Image,
-                "Show custom emoji",
+                if pictures {
+                    "Show pictures"
+                } else {
+                    "Show custom emoji"
+                },
                 self.menu_action(cx, move |this, _, cx| this.show_pictures_of(&message, cx)),
             ));
         }

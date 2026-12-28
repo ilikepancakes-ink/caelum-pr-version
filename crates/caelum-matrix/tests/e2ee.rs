@@ -23,14 +23,14 @@ use std::time::Duration;
 use caelum_core::{
     AccountCommand, AccountEvent, AccountId, Alert, AttachmentKind, BackendCommand, BackendEvent,
     ConversationCommand, ConversationId, DeviceTrust, Doubt, EncryptionCommand, EncryptionEvent,
-    IdentityChange, IdentityTrust, ImagePack, InviteFilter, InviteRules, KeysWhileAway,
-    LoginRequest, MediaCommand, MediaEvent, MediaPreviews, Message, MessageCommand, MessageKind,
-    MessageState, Notification, NotifyAbout, NotifyDefaults, NotifyLevel, PackChange, PackUsage,
-    PasswordReset, Protocol, PushEndpoint, Reaction, RecoveryStatus, ResetAuth, RoomCommand,
-    RoomEvent, SessionEnd, ShowPictures, Standing, StartMode, ThreadCommand, TimelineEvent,
-    VerificationPeer, VerificationStage,
+    GrantAction, IdentityChange, IdentityTrust, ImagePack, InviteFilter, InviteRules,
+    KeysWhileAway, LoginGrant, LoginRequest, MediaCommand, MediaEvent, MediaPreviews, Message,
+    MessageCommand, MessageKind, MessageState, Notification, NotifyAbout, NotifyDefaults,
+    NotifyLevel, PackChange, PackUsage, PasswordReset, Protocol, PushEndpoint, Reaction,
+    RecoveryStatus, ResetAuth, RoomCommand, RoomEvent, SessionEnd, ShowPictures, Standing,
+    StartMode, ThreadCommand, TimelineEvent, VerificationPeer, VerificationStage,
 };
-use common::{STEP, in_front_of, login, read_qr};
+use common::{STEP, grant_step, in_front_of, login, read_qr};
 use futures_util::StreamExt as _;
 use matrix_sdk::Client;
 use matrix_sdk::config::SyncSettings;
@@ -2108,6 +2108,43 @@ async fn custom_emoji_and_stickers_from_the_rooms_pack() {
     })
     .await;
     assert_eq!(alone.1, [(blob.clone(), ":blob:".to_owned())]);
+
+    // A picture in the text, and a formula.
+    room.send(RoomMessageEventContent::text_html(
+        "a photo of x^2",
+        format!("<img src=\"{blob}\" alt=\"a photo\"> of <span data-mx-maths=\"x^2\">x^2</span>"),
+    ))
+    .await
+    .unwrap();
+    expect_timeline(
+        &anemo,
+        "the friend's picture and formula",
+        &id,
+        |messages| {
+            use caelum_core::markup::Style;
+            let m = messages.iter().find(|m| m.body == "a photo of x^2")?;
+            let blocks = &m.formatted.as_ref()?.blocks;
+            assert!(
+                matches!(blocks[0].figure(), Some(Style::Picture(picture)) if picture.key == blob),
+                "{blocks:?}"
+            );
+            let math =
+                |style: &Style| matches!(style, Style::Math(formula) if formula.tex == "x^2");
+            assert!(blocks[1].spans.iter().any(|span| math(&span.style)));
+            Some(())
+        },
+    )
+    .await;
+    anemo.handle.send(MediaCommand::FetchPicture(blob.clone()));
+    anemo
+        .expect("the picture in the text", |e| match e {
+            BackendEvent::Media(MediaEvent::Avatar { key, result }) if *key == blob => {
+                assert!(result.is_ok(), "{result:?}");
+                Some(())
+            }
+            _ => None,
+        })
+        .await;
 
     // Reacting with it.
     anemo.handle.send(MessageCommand::ToggleReaction {
@@ -5340,6 +5377,229 @@ async fn an_account_hears_that_it_was_suspended_or_locked() {
     assert_eq!(over, Some(Standing::Good));
     say("back");
     sent(&anemo, &room, "back").await;
+    anemo.stop().await;
+}
+
+/// Where there is no OAuth 2.0, a code with a token of the server's signs in
+/// another device, for the password: once, and only until it expires.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs CAELUM_TEST_HOMESERVER"]
+async fn a_code_with_a_token_signs_in_another_device() {
+    let hs = homeserver();
+    let alice = unique("alice");
+    register(&hs, &alice).await;
+    let old = Anemo::sign_in(&hs, &alice);
+    let mut user_id = String::new();
+    old.expect("the offer to sign in others", |e| match e {
+        BackendEvent::LoggedIn { user_id: id } => {
+            user_id = id.clone();
+            None
+        }
+        BackendEvent::Encryption(EncryptionEvent::CanGrantLogin(ways)) => {
+            assert!(ways.token && !ways.show && !ways.scan, "{ways:?}");
+            Some(())
+        }
+        _ => None,
+    })
+    .await;
+    let grant = |action| old.handle.send(EncryptionCommand::GrantLogin(action));
+    grant(GrantAction::Start);
+    for (retry, password) in [(false, "not the password"), (true, PASSWORD)] {
+        grant_step(&old, "the password asked for", |stage| {
+            (*stage == LoginGrant::Password { retry }).then_some(())
+        })
+        .await;
+        grant(GrantAction::Password(password.into()));
+    }
+    let code = grant_step(&old, "the code", |stage| match stage {
+        LoginGrant::ShowToken { width, modules } => Some(read_qr(*width, modules)),
+        _ => None,
+    })
+    .await;
+
+    let scan = |code: &[u8]| {
+        let dir = tempfile::tempdir().unwrap();
+        let account = AccountId::generate(Protocol::Matrix);
+        let mode = StartMode::QrLogin(code.to_vec());
+        let backend = common::Anemo::start(dir.path(), account, mode, true);
+        Anemo { backend, dir }
+    };
+    let new = scan(&code);
+    let signed_in = new
+        .expect("the new device signed in", |e| match e {
+            BackendEvent::LoggedIn { user_id } => Some(user_id.clone()),
+            _ => None,
+        })
+        .await;
+    assert_eq!(signed_in, user_id);
+    grant_step(&old, "word of the new device", |stage| {
+        (*stage == LoginGrant::SignedIn).then_some(())
+    })
+    .await;
+
+    // The code is used up.
+    let reason = scan(&code)
+        .expect("the used code refused", |e| match e {
+            BackendEvent::LoginFailed(reason) => Some(reason.clone()),
+            _ => None,
+        })
+        .await;
+    assert!(reason.contains("used before"), "{reason}");
+    new.stop().await;
+    old.stop().await;
+
+    // Nobody scanned this one in time.
+    let hs = in_front_of(&hs, |_, path| {
+        path.ends_with("/login/get_token")
+            .then_some((200, r#"{"login_token":"token","expires_in_ms":500}"#))
+    })
+    .await;
+    let old = Anemo::sign_in(&hs, &alice);
+    old.expect("the offer to sign in others", |e| {
+        matches!(
+            e,
+            BackendEvent::Encryption(EncryptionEvent::CanGrantLogin(_))
+        )
+        .then_some(())
+    })
+    .await;
+    old.handle
+        .send(EncryptionCommand::GrantLogin(GrantAction::Start));
+    let mut shown = false;
+    let reason = grant_step(&old, "the code expired", |stage| {
+        shown |= matches!(stage, LoginGrant::ShowToken { .. });
+        match stage {
+            LoginGrant::Failed(reason) => Some(reason.clone()),
+            _ => None,
+        }
+    })
+    .await;
+    assert!(shown && reason.contains("expired"), "{reason}");
+    old.stop().await;
+}
+
+/// An administrator of the server sees from where someone uses their account
+/// on it, and suspends and locks it where the server can do that through the
+/// client API (MSC4323). Synapse can't, so what is in front of it does.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs CAELUM_TEST_HOMESERVER and CAELUM_TEST_ADMIN"]
+async fn an_administrator_looks_after_the_accounts_of_the_server() {
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+    let hs = homeserver();
+    let admin = std::env::var("CAELUM_TEST_ADMIN").expect("set CAELUM_TEST_ADMIN");
+    let bob = unique("bob");
+    register(&hs, &bob).await;
+    let other = OtherDevice::sign_in(&hs, &bob).await;
+    let bob_id = other.client.user_id().unwrap().to_string();
+    let look_up = |anemo: &Anemo, user: &str| {
+        let user = user.to_owned();
+        anemo.handle.send(AccountCommand::LookUpServerAccount(user));
+    };
+    let told = async |anemo: &Anemo, what: &str| {
+        anemo
+            .expect(what, |e| match e {
+                BackendEvent::Account(AccountEvent::ServerAccount { user, account }) => {
+                    assert_eq!(*user, bob_id);
+                    Some(account.clone())
+                }
+                _ => None,
+            })
+            .await
+    };
+
+    // Nothing comes about people elsewhere or the administrator. Synapse
+    // writes down addresses only every few seconds.
+    let anemo = Anemo::sign_in(&hs, &admin);
+    look_up(&anemo, "@someone:example.org");
+    look_up(&anemo, &bob_id.replace(&bob, &admin));
+    let seen = async {
+        loop {
+            look_up(&anemo, &bob_id);
+            let account = told(&anemo, "Bob's account").await;
+            assert_eq!((account.suspended, account.locked), (None, None));
+            let seen = account.seen.expect("from where Bob was seen");
+            if !seen.is_empty() {
+                return seen;
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    };
+    let seen = tokio::time::timeout(STEP, seen).await.expect("an address");
+    assert!(seen[0].ip.is_some() && seen[0].last_seen_ms.is_some());
+    anemo.stop().await;
+
+    // Everybody else is told nothing.
+    let anemo = Anemo::sign_in(&hs, &bob);
+    look_up(&anemo, &bob_id.replace(&bob, &admin));
+    look_up(&anemo, &bob_id.replace(&bob, &admin));
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    anemo.handle.send(AccountCommand::ListDevices);
+    anemo
+        .expect("Bob's sessions, and nothing before", |e| match e {
+            BackendEvent::Account(AccountEvent::ServerAccount { user, account }) => {
+                panic!("Bob was told of {user}: {account:?}")
+            }
+            BackendEvent::Account(AccountEvent::Devices(_)) => Some(()),
+            _ => None,
+        })
+        .await;
+    anemo.stop().await;
+
+    let set: [Arc<AtomicBool>; 2] = Default::default();
+    let state = set.clone();
+    let hs = in_front_of(&hs, move |method, path| {
+        let answer = |of: &AtomicBool, on, off| {
+            // Each change is to what it was not.
+            let is = match method {
+                "PUT" => !of.fetch_xor(true, Relaxed),
+                _ => of.load(Relaxed),
+            };
+            Some((200, if is { on } else { off }))
+        };
+        if path.ends_with("/capabilities") {
+            let may = r#"{"capabilities":{"m.account_moderation":{"suspend":true,"lock":true}}}"#;
+            Some((200, may))
+        } else if path.contains("/admin/suspend/") {
+            answer(&state[0], r#"{"suspended":true}"#, r#"{"suspended":false}"#)
+        } else if path.contains("/admin/lock/") {
+            answer(&state[1], r#"{"locked":true}"#, r#"{"locked":false}"#)
+        } else {
+            None
+        }
+    })
+    .await;
+    let anemo = Anemo::sign_in(&hs, &admin);
+    look_up(&anemo, &bob_id);
+    let account = told(&anemo, "Bob's account").await;
+    assert_eq!(
+        (account.suspended, account.locked),
+        (Some(false), Some(false))
+    );
+    let suspend = |suspended| AccountCommand::SetSuspended {
+        user: bob_id.clone(),
+        suspended,
+    };
+    let lock = |locked| AccountCommand::SetLocked {
+        user: bob_id.clone(),
+        locked,
+    };
+    for (command, suspended, locked) in [
+        (suspend(true), true, false),
+        (lock(true), true, true),
+        (suspend(false), false, true),
+        (lock(false), false, false),
+    ] {
+        let what = format!("{command:?}");
+        anemo.handle.send(command);
+        let account = told(&anemo, &what).await;
+        assert_eq!(
+            (account.suspended, account.locked),
+            (Some(suspended), Some(locked)),
+            "{what}"
+        );
+        assert_eq!(set[0].load(Relaxed), suspended);
+        assert_eq!(set[1].load(Relaxed), locked);
+    }
     anemo.stop().await;
 }
 
@@ -8683,6 +8943,32 @@ async fn moderators_manage_members_addresses_and_access() {
             m.iter().any(|m| m.id == bob_id && m.power == 0)
         })
         .await;
+
+    // One the room has for its service, as a bridge says of its bot, is set
+    // apart in the open list, until it no longer is.
+    let other = OtherDevice::sign_in(&hs, &alice).await.client;
+    other.sync_once(Default::default()).await.unwrap();
+    let theirs = other.get_room(room.0.as_str().try_into().unwrap()).unwrap();
+    for (serving, what) in [
+        (serde_json::json!([bob_id]), "Bob there to serve"),
+        (serde_json::json!([]), "Bob there to talk"),
+    ] {
+        let serves = serving != serde_json::json!([]);
+        theirs
+            .send_state_event_raw(
+                "io.element.functional_members",
+                "",
+                serde_json::json!({ "service_members": serving }),
+            )
+            .await
+            .unwrap();
+        alice_anemo
+            .members(what, &room, |m| {
+                m.iter().any(|m| m.id == bob_id && m.serves == serves)
+                    && m.iter().all(|m| m.id == bob_id || !m.serves)
+            })
+            .await;
+    }
 
     // A new name shows in the open member list without asking again.
     bob_anemo

@@ -30,30 +30,34 @@ use matrix_sdk::{
 };
 use tokio::sync::mpsc;
 
+use crate::token_login::{self, Ticket};
 use crate::{Cancelled, DEVICE_NAME, build_client, code_login};
 
 /// Offers to sign in another device with a QR code where the account's
 /// servers can: the account uses OAuth 2.0, its authorization server
 /// lets a device sign in with a code, and the homeserver keeps the secure
 /// channel this device's code opens. If the servers can't be asked now,
-/// it is offered anyway, and an attempt tells what failed.
+/// it is offered anyway, and an attempt tells what failed. Without OAuth 2.0
+/// the homeserver may give out a token for it.
 pub(crate) fn check_grant_support(client: &Client, events: &EventSink) {
-    if client.oauth().full_session().is_none() {
-        return;
-    }
     let client = client.clone();
     let events = events.clone();
     caelum_core::rt::spawn(async move {
+        if client.oauth().full_session().is_none() {
+            return token_login::check_support(&client, &events).await;
+        }
         let ways = match client.oauth().check_qr_grant_login_support().await {
             Ok(support) => GrantWays {
                 show: support.can_generate(),
                 scan: support.can_scan(),
+                token: false,
             },
             Err(e) => {
                 log::info!("QR sign-in support: {e}");
                 GrantWays {
                     show: true,
                     scan: true,
+                    token: false,
                 }
             }
         };
@@ -65,14 +69,14 @@ pub(crate) fn check_grant_support(client: &Client, events: &EventSink) {
 
 /// Whether what goes to `url` is safe from others on the way: over HTTPS, or
 /// within this machine.
-fn is_secure(url: &Url) -> bool {
+pub(crate) fn is_secure(url: &Url) -> bool {
     url.scheme() == "https"
         || url.scheme() == "http" && matches!(url.host_str(), Some("localhost" | "127.0.0.1"))
 }
 
 /// The dark modules of a QR code with `data`, row by row, after its width.
-fn modules(data: &QrCodeData) -> Result<(usize, Vec<bool>)> {
-    let code = qrcode::QrCode::new(data.to_bytes())?;
+pub(crate) fn modules(data: &[u8]) -> Result<(usize, Vec<bool>)> {
+    let code = qrcode::QrCode::new(data)?;
     let dark = |c: qrcode::Color| c.select(true, false);
     Ok((
         code.width(),
@@ -197,7 +201,7 @@ pub async fn sign_in_showing(client: &Client, ctx: &BackendContext) -> Result<()
                 match state {
                     LoginProgress::Starting | LoginProgress::Done => {}
                     LoginProgress::EstablishingSecureChannel(GeneratedQrProgress::QrReady(data)) => {
-                        let (width, modules) = modules(&data)?;
+                        let (width, modules) = modules(&data.to_bytes())?;
                         ctx.events.send(BackendEvent::SignInQr(SignInQr::Show { width, modules }));
                     }
                     LoginProgress::EstablishingSecureChannel(GeneratedQrProgress::QrScanned(sender)) => {
@@ -241,6 +245,9 @@ pub async fn sign_in(
     passphrase: &str,
     events: &EventSink,
 ) -> Result<Client> {
+    if let Some(ticket) = Ticket::read(bytes) {
+        return token_login::sign_in(ticket?, dir, passphrase).await;
+    }
     let (server, code) = decode(bytes)?;
     let client = build_client(&server, dir, passphrase).await?;
     let oauth = client.oauth();
@@ -288,11 +295,14 @@ impl Grant {
     pub fn start(client: Client, events: EventSink, scanned: Option<Vec<u8>>) -> Self {
         let (replies, mut responses) = mpsc::channel(1);
         let task = caelum_core::rt::spawn(async move {
+            let with_token = client.oauth().full_session().is_none();
             let result = match scanned {
                 Some(code) => grant_scanned(&client, &events, &mut responses, &code).await,
+                None if with_token => token_login::grant(&client, &events, &mut responses).await,
                 None => grant_login(&client, &events, &mut responses).await,
             };
             let stage = match result {
+                Ok(()) if with_token => LoginGrant::SignedIn,
                 Ok(()) => LoginGrant::Done,
                 Err(e) => LoginGrant::Failed(crate::error::plain(&e)),
             };
@@ -373,7 +383,7 @@ async fn grant_login(
                 let stage = match state {
                     GrantLoginProgress::Starting | GrantLoginProgress::Done => continue,
                     GrantLoginProgress::EstablishingSecureChannel(GeneratedQrProgress::QrReady(data)) => {
-                        let (width, modules) = modules(&data)?;
+                        let (width, modules) = modules(&data.to_bytes())?;
                         LoginGrant::Show { width, modules }
                     }
                     GrantLoginProgress::EstablishingSecureChannel(GeneratedQrProgress::QrScanned(sender)) => {

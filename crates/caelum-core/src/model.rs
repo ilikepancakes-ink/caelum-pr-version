@@ -41,6 +41,7 @@ impl Protocol {
             Protocol::Matrix => Capabilities {
                 user_directory: true,
                 mutual_rooms: true,
+                server_accounts: true,
                 image_packs: true,
                 own_stickers: false,
                 forwards_stickers: true,
@@ -92,6 +93,7 @@ impl Protocol {
             Protocol::Xmpp => Capabilities {
                 user_directory: true,
                 mutual_rooms: false,
+                server_accounts: false,
                 image_packs: true,
                 own_stickers: true,
                 forwards_stickers: false,
@@ -150,6 +152,8 @@ pub struct Capabilities {
     pub user_directory: bool,
     /// The server can tell which rooms the user shares with a person.
     pub mutual_rooms: bool,
+    /// The server's administrators can look after the accounts on it.
+    pub server_accounts: bool,
     /// Conversations have custom emoji or stickers.
     pub image_packs: bool,
     /// The sticker packs are the account's own: it can add those of others
@@ -262,6 +266,7 @@ impl Capabilities {
     pub const NONE: Capabilities = Capabilities {
         user_directory: false,
         mutual_rooms: false,
+        server_accounts: false,
         image_packs: false,
         own_stickers: false,
         forwards_stickers: false,
@@ -871,6 +876,9 @@ pub struct Member {
     /// They may only read, in a room where writing takes leave (XMPP
     /// visitors).
     pub only_reads: bool,
+    /// The room says that they are there to serve it, as bots and bridges
+    /// are, rather than to talk (Matrix, MSC4171).
+    pub serves: bool,
 }
 
 impl Member {
@@ -1770,7 +1778,17 @@ impl Message {
 #[derive(Debug, Clone, PartialEq)]
 pub enum LoginGrant {
     Waiting,
+    /// The server wants the account's password first; `retry` when the last
+    /// one was wrong.
+    Password {
+        retry: bool,
+    },
     Show {
+        width: usize,
+        modules: Vec<bool>,
+    },
+    /// A code that signs in whoever scans it, once and for a few minutes.
+    ShowToken {
         width: usize,
         modules: Vec<bool>,
     },
@@ -1781,6 +1799,9 @@ pub enum LoginGrant {
     Approve(String),
     Transferring,
     Done,
+    /// The new device is signed in, but has no encryption keys and is yet to
+    /// be verified.
+    SignedIn,
     Failed(String),
 }
 
@@ -1791,6 +1812,8 @@ pub enum GrantAction {
     /// Go by the code the new device shows, as this device's camera read
     /// it.
     Scanned(Vec<u8>),
+    /// The password the server wants.
+    Password(String),
     Check(u8),
     Approved,
     Cancel,
@@ -1803,6 +1826,9 @@ pub struct GrantWays {
     pub show: bool,
     /// By scanning a code the new device shows.
     pub scan: bool,
+    /// By showing a code with a token that signs the new device in, without
+    /// its encryption keys.
+    pub token: bool,
 }
 
 /// Custom emoji and stickers that can be used in a conversation (Matrix
@@ -2393,6 +2419,30 @@ pub struct Device {
     pub current: bool,
     /// The account's identity vouches for it: `None` when unknown.
     pub verified: Option<bool>,
+}
+
+/// What an administrator of the homeserver is told of an account on it
+/// (Matrix).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ServerAccount {
+    /// It can read, but not write or join; `None` where the user can't
+    /// change that.
+    pub suspended: Option<bool>,
+    /// It can't be used at all; `None` where the user can't change that.
+    pub locked: Option<bool>,
+    /// From where it was used, the latest first; `None` where the server
+    /// does not say.
+    pub seen: Option<Vec<SeenFrom>>,
+}
+
+/// An address and an app that an account was used from.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SeenFrom {
+    pub ip: Option<String>,
+    /// What the app said it is.
+    pub user_agent: Option<String>,
+    /// When it last was, in milliseconds since the Unix epoch.
+    pub last_seen_ms: Option<i64>,
 }
 
 /// What to report to the homeserver's administrators.

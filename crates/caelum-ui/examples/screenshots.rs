@@ -103,6 +103,8 @@ enum Security {
     Leave,
     /// Approving the sign-in of another device.
     Grant,
+    /// A code that signs in another device.
+    GrantToken,
     Camera,
     /// Not a prompt: a voice call in a direct chat.
     Call,
@@ -132,6 +134,8 @@ enum Security {
     RoomSettingsPage(&'static str),
     /// Not a prompt: who is in the room.
     Members,
+    /// Not a prompt: one of them, to an administrator of the server.
+    ServerAccount,
     /// Not a prompt: the menu of a conversation in the list.
     RowMenu,
     /// Not a prompt: the ways to start a conversation.
@@ -649,6 +653,15 @@ const SHOTS: &[Shot] = &[
         demo: true,
         open: true,
         security: Security::Grant,
+    },
+    Shot {
+        name: "phone-grant-token",
+        width: 390.,
+        height: 800.,
+        dark: false,
+        demo: true,
+        open: true,
+        security: Security::GrantToken,
     },
     Shot {
         name: "camera",
@@ -1191,6 +1204,24 @@ const SHOTS: &[Shot] = &[
         security: Security::Members,
     },
     Shot {
+        name: "server-account",
+        width: 1100.,
+        height: 700.,
+        dark: false,
+        demo: true,
+        open: true,
+        security: Security::ServerAccount,
+    },
+    Shot {
+        name: "touch-server-account",
+        width: 390.,
+        height: 800.,
+        dark: true,
+        demo: true,
+        open: true,
+        security: Security::ServerAccount,
+    },
+    Shot {
         name: "row-menu",
         width: 1100.,
         height: 700.,
@@ -1344,6 +1375,7 @@ fn security_events(security: Security) -> Vec<BackendEvent> {
         | Security::Threads
         | Security::Reply
         | Security::Grant
+        | Security::GrantToken
         | Security::Camera
         | Security::Call
         | Security::VideoCall
@@ -1434,6 +1466,7 @@ fn security_events(security: Security) -> Vec<BackendEvent> {
                 )),
             ]
         }
+        Security::ServerAccount => caelum_ui::demo::server_account(),
         Security::NewKey => vec![
             status(DeviceTrust::Verified, RecoveryStatus::Enabled),
             BackendEvent::Encryption(EncryptionEvent::RecoveryKey(
@@ -1477,6 +1510,10 @@ fn open_late(
             }
         }
         Security::Members => view.update(cx, |view, cx| view.demo_members(window, cx)),
+        Security::ServerAccount => {
+            let user = "@kofi:example.org";
+            view.update(cx, |view, cx| view.demo_account(user, window, cx))
+        }
         Security::SpaceSettings => view.update(cx, |view, cx| view.demo_space_settings(window, cx)),
         Security::Poll => view.update(cx, |view, cx| view.demo_poll(window, cx)),
         Security::Location => view.update(cx, |view, cx| view.demo_location(window, cx)),
@@ -1807,9 +1844,18 @@ fn main() -> anyhow::Result<()> {
                     view.demo_leave(cx)
                 });
             }
-            if shot.security == Security::Grant {
+            if matches!(shot.security, Security::Grant | Security::GrantToken) {
                 view.update(cx, |view, cx| view.demo_verify(cx));
-                let stage = LoginGrant::Approve("https://account.example.org/link".into());
+                let stage = match shot.security {
+                    Security::Grant => {
+                        LoginGrant::Approve("https://account.example.org/link".into())
+                    }
+                    // Not a code that any camera reads.
+                    _ => LoginGrant::ShowToken {
+                        width: 41,
+                        modules: (0..41 * 41).map(|i| i * i % 7 < 3).collect(),
+                    },
+                };
                 chat.update(cx, |chat, cx| {
                     if let Some(id) = chat.active_account.clone() {
                         chat.login_grant(&id, GrantAction::Start, cx);
