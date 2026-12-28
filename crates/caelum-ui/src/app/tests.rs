@@ -5327,3 +5327,67 @@ fn the_list_says_what_the_server_lets_an_account_do(cx: &mut TestAppContext) {
         assert_eq!(cx.debug_bounds("standing").is_some(), says, "{standing:?}");
     }
 }
+
+/// A notice that the server keeps pinned shows over the list, whatever room
+/// is open, until the user hides it or the server takes it back.
+#[gpui::test]
+fn the_list_shows_what_the_server_has_to_say(cx: &mut TestAppContext) {
+    let (mut cx, _app, chat, rx, _dir, id) = chat_fixture(cx);
+    let room = ConversationId("!b:example.org".into());
+    let say = |notices: &[&str], cx: &mut VisualTestContext| {
+        let messages = notices.iter().enumerate().map(|(ix, body)| {
+            let mut message = Message::text(format!("pinned-{ix}"), "@server:x", *body, ix as i64);
+            message.event_id = Some(format!("${body}"));
+            message
+        });
+        let event = BackendEvent::Room(RoomEvent::ServerNotices {
+            conversation: room.clone(),
+            messages: messages.collect(),
+        });
+        chat.update(cx, |chat, cx| chat.apply_test_event(id.clone(), event, cx));
+        draw(cx);
+    };
+    let says = |cx: &mut VisualTestContext| {
+        chat.read_with(cx, |chat, _| {
+            let (_, message) = chat.active()?.server_notice()?;
+            Some(message.body.clone())
+        })
+    };
+    let press = |button: &'static str, cx: &mut VisualTestContext| {
+        let at = cx.debug_bounds(button).expect("button").center();
+        cx.simulate_click(at, gpui::Modifiers::default());
+        cx.run_until_parked();
+        draw(cx);
+    };
+    draw(&mut cx);
+    assert!(cx.debug_bounds("server-notice").is_none());
+
+    // One at a time, the latest first.
+    say(&["full", "closing"], &mut cx);
+    assert!(cx.debug_bounds("server-notice").is_some());
+    assert_eq!(says(&mut cx).as_deref(), Some("closing"));
+    press("server-notice-hide", &mut cx);
+    assert_eq!(says(&mut cx).as_deref(), Some("full"));
+
+    // It is shown in its room.
+    while rx.try_recv().is_ok() {}
+    press("server-notice-show", &mut cx);
+    let open = chat.read_with(&cx, |chat, _| chat.active_conversation.clone());
+    assert_eq!(open.as_ref(), Some(&room));
+    let asked = std::iter::from_fn(|| rx.try_recv().ok()).any(|command| {
+        matches!(
+            command,
+            BackendCommand::Conversation(ConversationCommand::FindMessage { conversation, message })
+                if conversation == room && message == "$full"
+        )
+    });
+    assert!(asked);
+
+    // What the user hid stays so while the server goes on saying it.
+    say(&["closing"], &mut cx);
+    assert!(cx.debug_bounds("server-notice").is_none());
+    say(&["full"], &mut cx);
+    assert!(cx.debug_bounds("server-notice").is_some());
+    say(&[], &mut cx);
+    assert!(cx.debug_bounds("server-notice").is_none());
+}

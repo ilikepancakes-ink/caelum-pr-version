@@ -560,10 +560,11 @@ impl CaelumApp {
         }
         let entity = cx.entity();
         // One question at a time. Nothing else works until the user signs in
-        // again; the other can be waved away.
+        // again; the others can be waved away.
         let question = self
             .render_session_ended(account, palette, cx)
             .or_else(|| render_standing(account, palette))
+            .or_else(|| self.render_server_notice(account, palette, cx))
             .or_else(|| self.render_background_question(palette, cx))
             .or_else(|| {
                 crate::security::SecurityPanel::banner(&self.security, account, palette, cx)
@@ -904,6 +905,47 @@ impl CaelumApp {
         let action = self.sign_in_again_button("ended-sign-in", account.id.clone(), palette, cx);
         let actions = vec![action.h(target_size(32.)).px_3().into_any_element()];
         Some(sidebar_question(Icon::UserRound, text, actions, palette).into_any_element())
+    }
+
+    /// What the account's server has to say for now, say that it is full.
+    fn render_server_notice(
+        &self,
+        account: &Account,
+        palette: &Palette,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        use crate::widgets::ButtonKind;
+        let (room, message) = account.server_notice()?;
+        let (room, id) = (room.clone(), message.event_id.clone()?);
+        let hidden = id.clone();
+        let show = crate::widgets::button(
+            "server-notice-show",
+            "Show",
+            ButtonKind::Primary,
+            palette,
+            cx.listener(move |this, _, window, cx| {
+                this.open_linked(room.clone(), Some(id.clone()), window, cx)
+            }),
+        );
+        let hide = crate::widgets::button(
+            "server-notice-hide",
+            "Hide",
+            ButtonKind::Outline,
+            palette,
+            cx.listener(move |this, _, _, cx| {
+                this.chat
+                    .update(cx, |chat, cx| chat.hide_server_notice(hidden.clone(), cx))
+            }),
+        );
+        let actions = [show, hide]
+            .map(|button| button.h(target_size(32.)).px_3().into_any_element())
+            .into();
+        let text = format!("Your server says: {}", message.body.trim());
+        Some(
+            sidebar_question(Icon::Info, text, actions, palette)
+                .debug_selector(|| "server-notice".into())
+                .into_any_element(),
+        )
     }
 
     pub(super) fn sign_in_again_button(

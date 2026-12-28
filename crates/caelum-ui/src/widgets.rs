@@ -521,6 +521,9 @@ pub fn sidebar_question(
                         .w_full()
                         .t_small()
                         .text_color(palette.foreground)
+                        // A server may have more to say than the list has
+                        // room for.
+                        .line_clamp(8)
                         .child(text.into()),
                 )
                 .when(!actions.is_empty(), |d| {

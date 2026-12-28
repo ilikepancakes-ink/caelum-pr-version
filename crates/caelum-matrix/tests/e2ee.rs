@@ -8341,6 +8341,104 @@ async fn rooms_are_filed_marked_unread_and_pinned() {
     anemo.stop().await;
 }
 
+/// What the server keeps pinned in the room it writes to the user in shows
+/// while that room is closed. Here a friend plays the server, and another
+/// device of the user tags the room as the server would.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs CAELUM_TEST_HOMESERVER"]
+async fn pinned_server_notices_show_outside_their_room() {
+    use matrix_sdk::ruma::events::room::message::{
+        RoomMessageEventContent, ServerNoticeMessageEventContent, ServerNoticeType,
+    };
+    use matrix_sdk::ruma::events::room::pinned_events::RoomPinnedEventsEventContent;
+    use matrix_sdk::ruma::events::tag::{TagInfo, TagName};
+
+    let hs = homeserver();
+    let me = unique("me");
+    let server = unique("server");
+    register(&hs, &me).await;
+    register(&hs, &server).await;
+    let mine = OtherDevice::sign_in(&hs, &me).await;
+    let server = OtherDevice::sign_in(&hs, &server).await;
+    let mut create = create_room::v3::Request::new();
+    create.name = Some("Server Notices".into());
+    create.invite = vec![mine.client.user_id().unwrap().to_owned()];
+    let room = server.client.create_room(create).await.unwrap();
+    let id = ConversationId(room.room_id().to_string());
+    let there = mine.client.join_room_by_id(room.room_id()).await.unwrap();
+
+    let anemo = Anemo::sign_in(&hs, &me);
+    expect_listed(&anemo, "a room like others", &id, Some(&|c| !c.from_server)).await;
+    let mut full = ServerNoticeMessageEventContent::new(
+        "The server is full".into(),
+        ServerNoticeType::UsageLimitReached,
+    );
+    full.admin_contact = Some("mailto:admin@example.org".into());
+    let full = RoomMessageEventContent::new(MessageType::ServerNotice(full));
+    let full = room.send(full).await.unwrap().response.event_id;
+    let rules = RoomMessageEventContent::text_plain("The rules");
+    let rules = room.send(rules).await.unwrap().response.event_id;
+    let pin = async |pinned: Vec<matrix_sdk::ruma::OwnedEventId>| {
+        room.send_state_event(RoomPinnedEventsEventContent::new(pinned))
+            .await
+            .unwrap();
+    };
+    pin(vec![full.clone(), rules.clone()]).await;
+    let expect_notices = async |what: &str, want: &[&str]| {
+        anemo
+            .expect(what, |e| match e {
+                BackendEvent::Room(RoomEvent::ServerNotices {
+                    conversation,
+                    messages,
+                }) if *conversation == id
+                    && messages
+                        .iter()
+                        .map(|m| m.body.as_str())
+                        .eq(want.iter().copied()) =>
+                {
+                    Some(messages.first().and_then(|m| m.event_id.clone()))
+                }
+                _ => None,
+            })
+            .await
+    };
+
+    there
+        .set_tag(TagName::ServerNotice, TagInfo::new())
+        .await
+        .unwrap();
+    expect_listed(&anemo, "the server's room", &id, Some(&|c| c.from_server)).await;
+    // Not the rules: they are pinned as in any room.
+    let shown = expect_notices("the pinned notice", &["The server is full"]).await;
+    assert_eq!(shown, Some(full.to_string()));
+    pin(vec![rules]).await;
+    expect_notices("nothing once it is unpinned", &[]).await;
+    pin(vec![full]).await;
+    expect_notices("the notice again", &["The server is full"]).await;
+    anemo.stop().await;
+
+    // With the next start it is there again, without the room being opened.
+    let anemo = Anemo::sign_in(&hs, &me);
+    anemo
+        .expect("the notice from the start", |e| match e {
+            BackendEvent::Room(RoomEvent::ServerNotices { messages, .. }) => {
+                (messages.len() == 1).then_some(())
+            }
+            _ => None,
+        })
+        .await;
+    there.remove_tag(TagName::ServerNotice).await.unwrap();
+    anemo
+        .expect("no notice of a room like others", |e| match e {
+            BackendEvent::Room(RoomEvent::ServerNotices { messages, .. }) => {
+                messages.is_empty().then_some(())
+            }
+            _ => None,
+        })
+        .await;
+    anemo.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs CAELUM_TEST_HOMESERVER"]
 async fn moderators_manage_members_addresses_and_access() {

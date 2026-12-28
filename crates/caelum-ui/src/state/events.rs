@@ -501,6 +501,12 @@ impl ChatState {
             } => {
                 account.pinned.insert(conversation, messages);
             }
+            RoomEvent::ServerNotices {
+                conversation,
+                messages,
+            } => {
+                account.server_notices.insert(conversation, messages);
+            }
             RoomEvent::PublicRooms {
                 server,
                 query,

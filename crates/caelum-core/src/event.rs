@@ -327,6 +327,13 @@ pub enum RoomEvent {
         conversation: ConversationId,
         messages: Vec<Message>,
     },
+    /// What the user's server has to say for now: the notices it keeps pinned
+    /// in the room it writes to them in, in the order pinned. None once it
+    /// took them back (Matrix).
+    ServerNotices {
+        conversation: ConversationId,
+        messages: Vec<Message>,
+    },
     /// The spaces the user joined, replacing the earlier list (Matrix).
     Spaces(Vec<Space>),
     /// The rooms of a space, as `ListSpaceRooms` asked: all pages loaded so

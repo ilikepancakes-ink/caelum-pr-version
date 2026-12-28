@@ -248,6 +248,12 @@ pub struct Account {
     pub live_shares: Vec<caelum_core::LiveShare>,
     /// The pinned messages of open rooms (Matrix).
     pub pinned: HashMap<ConversationId, Vec<Message>>,
+    /// What the server has to say for now, by the room it is pinned in
+    /// (Matrix).
+    pub server_notices: HashMap<ConversationId, Vec<Message>>,
+    /// Those the user hid. They come back with the next start, as they hold
+    /// until the server takes them back.
+    pub hidden_notices: HashSet<String>,
     /// The last people found in the user directory: for what, who, and any
     /// error.
     pub user_matches: Option<(String, Vec<Member>, Option<String>)>,
@@ -267,6 +273,21 @@ pub struct Account {
 }
 
 impl Account {
+    /// The latest notice of the server that the user did not hide, and the
+    /// room it is in.
+    pub fn server_notice(&self) -> Option<(&ConversationId, &Message)> {
+        self.server_notices
+            .iter()
+            .flat_map(|(room, messages)| messages.iter().map(move |message| (room, message)))
+            .filter(|(_, message)| {
+                message
+                    .event_id
+                    .as_ref()
+                    .is_some_and(|id| !self.hidden_notices.contains(id))
+            })
+            .max_by_key(|(_, message)| message.timestamp_ms)
+    }
+
     /// The server the account is on: what follows the `:` of an MXID or
     /// the `@` of a JID.
     pub fn server(&self) -> &str {
@@ -1122,6 +1143,8 @@ impl ChatState {
             unread_threads: HashSet::new(),
             live_shares: Vec::new(),
             pinned: HashMap::new(),
+            server_notices: HashMap::new(),
+            hidden_notices: HashSet::new(),
             user_matches: None,
             handle,
             task: Some(task),
@@ -2669,6 +2692,14 @@ impl ChatState {
             .map_or(&[], Vec::as_slice)
     }
 
+    /// Hides a notice of the active account's server from the list.
+    pub fn hide_server_notice(&mut self, id: String, cx: &mut Context<Self>) {
+        if let Some(account) = self.active_mut() {
+            account.hidden_notices.insert(id);
+            cx.notify();
+        }
+    }
+
     /// Sends a command to the active account.
     pub fn send_active(&self, command: impl Into<BackendCommand>) {
         if let Some(account) = self.active() {
@@ -3729,6 +3760,8 @@ impl ChatState {
             unread_threads: HashSet::new(),
             live_shares: Vec::new(),
             pinned: HashMap::new(),
+            server_notices: HashMap::new(),
+            hidden_notices: HashSet::new(),
             user_matches: None,
             handle,
             task: None,

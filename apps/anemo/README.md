@@ -140,6 +140,8 @@ spec features and MSCs one by one.
   and your own groups, with chips over the list to show only some, and **Mark
   as unread**. The server forgets the rooms you leave.
 - Pinned messages, over the timeline and in a room's info.
+- What your server has to say for now, say that it is full, over the list of
+  conversations.
 - **Browse public rooms**, under the pencil over the list, on your server or
   another one, and find people in the user directory as you type an address.
 - **Room settings**, from a room's menu or its info, where your power level

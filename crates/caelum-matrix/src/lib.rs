@@ -39,6 +39,7 @@ mod packs;
 mod past;
 mod people;
 mod permissions;
+mod pins;
 mod policies;
 mod policy_server;
 mod poll;
@@ -148,8 +149,6 @@ const AVATAR_FETCHES: usize = 6;
 const SEND_AGAIN: (Duration, Duration) = (Duration::from_secs(2), Duration::from_secs(60));
 /// Distinguishes thread items from room items in commands about a message.
 const THREAD_IDS: &str = "thread-";
-/// Distinguishes the items of the pinned messages' timeline.
-const PINNED_IDS: &str = "pinned-";
 /// Events fetched for a notification's action when nothing of its
 /// conversation or thread is cached: enough to find a message among them.
 const NOTIFIED_PAGE: u16 = 10;
@@ -912,6 +911,8 @@ struct Session {
     /// whether pictures show there.
     kept_changed: mpsc::UnboundedReceiver<OwnedRoomId>,
     kept_handlers: [EventHandlerHandle; 2],
+    /// What the server keeps pinned where it writes to the user.
+    server_notices: pins::ServerNotices,
     /// How long rooms keep messages, and which have expired.
     retention: tokio::sync::watch::Receiver<retention::Retention>,
     /// Files whose messages went out before them.
@@ -1170,6 +1171,7 @@ impl Session {
             own: Default::default(),
             kept_changed,
             kept_handlers,
+            server_notices: Default::default(),
             uploads,
             live_locations,
             calls,
@@ -1435,6 +1437,7 @@ impl Session {
                             kept.insert(room.room_id().to_owned(), convert::kept(room).await);
                         }
                     }
+                    self.follow_server_notices(&rooms, &kept).await;
                     // New direct chat peers are asked at once; the others at
                     // the next poll.
                     let new_peers: Vec<OwnedUserId> = rooms
@@ -1549,6 +1552,7 @@ impl Session {
                 Some(room_id) = self.kept_changed.recv() => {
                     if let Some(room) = self.client.get_room(&room_id) {
                         kept.insert(room_id, convert::kept(&room).await);
+                        self.follow_server_notices(&rooms, &kept).await;
                         events.send(RoomEvent::ConversationsReset(conversations(&rooms, &invites, &peers, &levels, &unread, &previews, &kept, &people, &self.allowed.borrow())));
                     }
                 }
@@ -1692,11 +1696,35 @@ impl Session {
             rooms.push(room.to_owned());
         }
         rooms.extend(self.calls.rooms.borrow().iter().cloned());
+        // What is pinned comes only with these.
+        rooms.extend(self.server_notices.rooms().cloned());
         let rooms: Vec<&RoomId> = rooms.iter().map(|r| r.as_ref()).collect();
         self.sync
             .room_list_service()
             .set_room_subscriptions(&rooms)
             .await;
+    }
+
+    /// Follows the notices pinned in the rooms that the server writes in,
+    /// open or not.
+    async fn follow_server_notices(
+        &mut self,
+        rooms: &Vector<matrix_sdk_ui::room_list_service::RoomListItem>,
+        kept: &HashMap<OwnedRoomId, convert::Kept>,
+    ) {
+        let from_server = rooms
+            .iter()
+            .filter(|room| {
+                room.state() == RoomState::Joined
+                    && kept
+                        .get(room.room_id())
+                        .is_some_and(|kept| kept.server_notices)
+            })
+            .map(|room| (**room).clone())
+            .collect();
+        if self.server_notices.follow(from_server, &self.ctx.events) {
+            self.update_subscriptions().await;
+        }
     }
 
     /// A user's display name in the direct chat with them, or their ID.
@@ -1988,7 +2016,7 @@ impl Session {
                 }
             }
         });
-        let pinned = self.follow_pinned(&id).await;
+        let pinned = pins::follow_open(self.room(&id)?, self.ctx.events.clone());
         // Its stored messages may have expired since they were last
         // looked at.
         self.retention_check.notify_one();
@@ -2029,52 +2057,6 @@ impl Session {
             );
         }
         Ok(())
-    }
-
-    /// Streams a room's pinned messages to the UI while it is open.
-    async fn follow_pinned(&self, id: &ConversationId) -> JoinHandle<()> {
-        let events = self.ctx.events.clone();
-        let conversation = id.clone();
-        let room = self.room(id).ok();
-        caelum_core::rt::spawn(async move {
-            let Some(room) = room else {
-                return;
-            };
-            let own = convert::Own::of(&room);
-            let timeline = room
-                .timeline_builder()
-                .with_focus(TimelineFocus::PinnedEvents)
-                .with_internal_id_prefix(format!(
-                    "{PINNED_IDS}{}:",
-                    matrix_sdk::ruma::TransactionId::new()
-                ));
-            let timeline = match build(timeline).await {
-                Ok(timeline) => timeline,
-                Err(e) => {
-                    log::debug!("pinned messages of {conversation}: {e:#}");
-                    return;
-                }
-            };
-            let (items, mut stream) = timeline.subscribe().await;
-            let mut items: Vector<Arc<TimelineItem>> = items;
-            let mut converted = convert::Converted::default();
-            let mut send = |items: &Vector<Arc<TimelineItem>>| {
-                let items: Vec<Arc<TimelineItem>> = items.iter().cloned().collect();
-                events.send(RoomEvent::Pinned {
-                    conversation: conversation.clone(),
-                    messages: convert::messages(&items, &own, &HashMap::new(), &mut converted),
-                })
-            };
-            send(&items);
-            while let Some(diffs) = stream.next().await {
-                for diff in diffs {
-                    diff.apply(&mut items);
-                }
-                if !send(&items) {
-                    break;
-                }
-            }
-        })
     }
 
     async fn logout(mut self) {
@@ -2149,6 +2131,7 @@ impl Session {
         for (_, open) in self.timelines.drain() {
             open.abort();
         }
+        self.server_notices = Default::default();
         self.pasts.clear();
         self.visit = None;
         for (_, thread) in self.threads.drain() {
