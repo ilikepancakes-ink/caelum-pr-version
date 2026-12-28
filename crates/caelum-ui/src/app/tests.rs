@@ -1149,6 +1149,67 @@ fn clip(id: &str) -> Message {
 }
 
 #[gpui::test]
+fn a_video_shows_its_colours_until_its_picture_is_there(cx: &mut TestAppContext) {
+    let (mut cx, app, chat, _rx, _dir, id) = chat_fixture(cx);
+    let conversation = ConversationId("!a:example.org".into());
+    let mut film = clip("v1");
+    let file = film.attachment.as_mut().unwrap();
+    file.dimensions = Some((240, 160));
+    let shows = |film: &Message, cx: &mut VisualTestContext| {
+        let event = TimelineEvent::TimelineReset {
+            conversation: conversation.clone(),
+            messages: vec![film.clone()],
+        };
+        chat.update(cx, |chat, cx| {
+            chat.apply_test_event(id.clone(), BackendEvent::Timeline(event), cx);
+        });
+        draw(cx);
+        cx.debug_bounds("blurred-video")
+    };
+    let arrives = |result, cx: &mut VisualTestContext| {
+        let event = MediaEvent::Media {
+            conversation: conversation.clone(),
+            message_id: "v1".into(),
+            thumbnail: true,
+            whole: false,
+            result,
+        };
+        chat.update(cx, |chat, cx| {
+            chat.apply_test_event(id.clone(), BackendEvent::Media(event), cx);
+        });
+        draw(cx);
+        cx.debug_bounds("blurred-video")
+    };
+    // One without them, or with none that can be read, is a file.
+    assert!(shows(&film, &mut cx).is_none());
+    film.attachment.as_mut().unwrap().blurhash = Some("no hash".into());
+    assert!(shows(&film, &mut cx).is_none());
+
+    film.attachment.as_mut().unwrap().blurhash = Some("LEHV6nWB2yk8pyo0adR*.7kCMdnj".into());
+    let video = Rc::new(DummyVideo::default());
+    let device = Rc::new(DummyDevice { video, early: true });
+    app.update(&mut cx, |app, _| app.hooks.video = Some(device));
+    // It has its shape at once, and stays that way without a picture.
+    let at = shows(&film, &mut cx).expect("the colours of the video");
+    assert_eq!(at.size, gpui::size(gpui::px(240.), gpui::px(160.)));
+    assert!(arrives(Err("no thumbnail".into()), &mut cx).is_some());
+    cx.simulate_click(at.center(), gpui::Modifiers::default());
+    draw(&mut cx);
+    assert!(app.read_with(&cx, |app, _| app.viewing()));
+    app.update(&mut cx, |app, cx| app.close_viewer(cx));
+    // Its picture takes their place.
+    assert!(arrives(Ok(std::sync::Arc::new(png(240, 160))), &mut cx).is_none());
+
+    // One on its way does not play.
+    film.id = "v2".into();
+    film.state = MessageState::Sending;
+    let at = shows(&film, &mut cx).expect("the colours of the video");
+    cx.simulate_click(at.center(), gpui::Modifiers::default());
+    draw(&mut cx);
+    assert!(!app.read_with(&cx, |app, _| app.viewing()));
+}
+
+#[gpui::test]
 fn a_video_plays_while_it_downloads(cx: &mut TestAppContext) {
     let (mut cx, app, chat, rx, _dir, id) = chat_fixture(cx);
     let video = Rc::new(DummyVideo::default());

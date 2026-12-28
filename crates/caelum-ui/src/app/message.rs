@@ -1072,13 +1072,8 @@ impl CaelumApp {
             .chain(&further)
             .filter_map(|file| Some((file, file.attachment.as_ref()?)))
             .collect();
-        let pictured = |(file, a): &(&Message, &Attachment)| match a.kind {
-            AttachmentKind::Image => !a.sticker,
-            AttachmentKind::Video => matches!(
-                self.chat.read(cx).preview(&file.id),
-                Some(Preview::Ready { .. })
-            ),
-            _ => false,
+        let pictured = |(file, a): &(&Message, &Attachment)| {
+            !a.sticker && shows_as_picture(a, self.chat.read(cx).preview(&file.id))
         };
         let runs: Vec<(bool, &[(&Message, &Attachment)])> = files
             .chunk_by(|a, b| pictured(a) && pictured(b))
@@ -1139,10 +1134,7 @@ impl CaelumApp {
         }
         let preview = self.chat.read(cx).preview(&message.id).cloned();
         let video = attachment.kind == AttachmentKind::Video;
-        // Videos show as files unless they came with a picture.
-        if attachment.kind == AttachmentKind::Image
-            || (video && matches!(preview, Some(Preview::Ready { .. })))
-        {
+        if shows_as_picture(attachment, preview.as_ref()) {
             let (w, h) = image_box(match &preview {
                 Some(Preview::Ready { size, whole, .. }) => {
                     Some(full_size(*size, *whole, attachment.dimensions))
@@ -1163,16 +1155,7 @@ impl CaelumApp {
             };
             let frame = picture_frame(w, h, palette).when(tile.is_some(), |d| d.my_0());
             return match preview {
-                Some(Preview::Ready { image, .. }) => frame
-                    .id(gpui::ElementId::Name(format!("open-{}", message.id).into()))
-                    .cursor_pointer()
-                    .on_click({
-                        let message = message.clone();
-                        cx.listener(move |this, _, window, cx| {
-                            this.open_attachment(&message, window, cx);
-                            cx.stop_propagation();
-                        })
-                    })
+                Some(Preview::Ready { image, .. }) => opens(frame, message, cx)
                     .child(
                         image
                             .cover_after(attachment.blurhash.clone(), w, h)
@@ -1184,6 +1167,35 @@ impl CaelumApp {
                     )
                     .when(video, |d| d.children(play_overlay(attachment.duration_ms)))
                     .into_any_element(),
+                // It plays without its picture as well, whether that is on
+                // its way, is not to show or was never sent.
+                _ if video => {
+                    let frame = frame
+                        .debug_selector(|| "blurred-video".to_owned())
+                        .children(blurred(attachment, w, h));
+                    let sending = message.state == MessageState::Sending;
+                    let progress = match self.chat.read(cx).download(&message.id) {
+                        _ if sending => Some("Uploading…".to_owned()),
+                        Some((received, total)) => {
+                            Some(format!("Downloading… {}", media::progress(received, total)))
+                        }
+                        None => None,
+                    };
+                    let frame = match progress.filter(|_| has_room_for_words(w, h)) {
+                        Some(progress) => frame.child(over_picture(
+                            div()
+                                .t_meta()
+                                .text_color(palette.muted_foreground)
+                                .child(progress),
+                            palette,
+                        )),
+                        None => frame.children(play_overlay(attachment.duration_ms)),
+                    };
+                    match sending {
+                        true => frame.into_any_element(),
+                        false => opens(frame, message, cx).into_any_element(),
+                    }
+                }
                 Some(Preview::Failed(reason)) => {
                     let id = message.id.clone();
                     let (w, h) = at_least((160., 66. + space::CHIP));
@@ -1270,14 +1282,17 @@ impl CaelumApp {
                             d.child(icon(Icon::Image, 22., palette.muted_foreground))
                         })
                         .children(blurred)
-                        // A small picture's box has room for the icon alone.
-                        .children(progress.filter(|_| w >= 140. && h >= 56.).map(|progress| {
-                            div()
-                                .t_meta()
-                                .text_color(palette.muted_foreground)
-                                .when(over, |d| over_picture(d, palette))
-                                .child(progress)
-                        }))
+                        .children(
+                            progress
+                                .filter(|_| has_room_for_words(w, h))
+                                .map(|progress| {
+                                    div()
+                                        .t_meta()
+                                        .text_color(palette.muted_foreground)
+                                        .when(over, |d| over_picture(d, palette))
+                                        .child(progress)
+                                }),
+                        )
                         .into_any_element()
                 }
             };
@@ -1562,6 +1577,42 @@ pub(super) fn image_box(size: Option<(u32, u32)>) -> (f32, f32) {
     let (w, h) = (w as f32, h as f32);
     let scale = (IMAGE_MAX.0 / w).min(IMAGE_MAX.1 / h).min(1.);
     ((w * scale).max(48.), (h * scale).max(48.))
+}
+
+/// Whether a file shows as a picture rather than as a file: a picture, and a
+/// video whose picture is there, or that says what its colours are.
+fn shows_as_picture(attachment: &Attachment, preview: Option<&Preview>) -> bool {
+    match attachment.kind {
+        AttachmentKind::Image => true,
+        AttachmentKind::Video => {
+            matches!(preview, Some(Preview::Ready { .. }))
+                || blurred(attachment, IMAGE_MAX.0, IMAGE_MAX.1).is_some()
+        }
+        AttachmentKind::Audio | AttachmentKind::File => false,
+    }
+}
+
+/// Whether a picture's box fits a few words. A small one has room for an icon
+/// alone.
+fn has_room_for_words(w: f32, h: f32) -> bool {
+    w >= 140. && h >= 56.
+}
+
+/// The box of a picture or video that opens it when tapped.
+fn opens(
+    frame: gpui::Div,
+    message: &Message,
+    cx: &Context<CaelumApp>,
+) -> gpui::Stateful<gpui::Div> {
+    let id = gpui::ElementId::Name(format!("open-{}", message.id).into());
+    let message = message.clone();
+    frame
+        .id(id)
+        .cursor_pointer()
+        .on_click(cx.listener(move |this, _, window, cx| {
+            this.open_attachment(&message, window, cx);
+            cx.stop_propagation();
+        }))
 }
 
 /// The box a picture shows in, or what stands for it.
