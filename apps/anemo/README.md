@@ -14,7 +14,7 @@ spec features and MSCs one by one.
 
 - Password login, with your user ID, email address or phone number, or signing in
   with the browser on servers that use OAuth 2.0 (the Matrix Authentication
-  Service, MSC3861).
+  Service, MSC3861) or have a legacy single sign-on page.
 - **Create an account** on servers that take new ones, with a registration token
   or a link sent to your email address where the server asks for it.
 - **Forgot your password?** sets a new one with the help of an email, on servers
@@ -133,8 +133,6 @@ spec features and MSCs one by one.
   header.
 - Read receipts, shown as the pictures of who has read up to a message, or kept
   private (`m.read.private`), and typing notifications.
-- Create an account from the sign-in form, and sign in through a server's
-  legacy single sign-on page.
 - A status with an emoji, such as "🌴 On holiday", which stays in your profile
   until you change it (MSC4426), and your time zone if you choose to show it
   (MSC4175): your direct chats show what time it is for the other person.
