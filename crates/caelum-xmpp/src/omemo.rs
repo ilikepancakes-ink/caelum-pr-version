@@ -387,16 +387,23 @@ fn open_envelope(
         .get_child("content", NS_SCE)
         .ok_or("its encrypted content has no content")?;
     message.bodies.clear();
+    // What the envelope says wins over the same thing in the clear, once
+    // for each kind of element: a message may share more than one file,
+    // an attachment and a custom emoji's picture among them.
+    let mut replaced: Vec<(String, String)> = Vec::new();
     for child in content.children() {
         if child.is("body", "jabber:client") {
             message.bodies.insert(Lang(String::new()), child.text());
         } else if child.is("thread", "jabber:client") {
             message.thread = Thread::try_from(child.clone()).ok();
         } else if !SERVER_NAMESPACES.contains(&child.ns().as_str()) {
-            // What the envelope says wins over the same thing in the clear.
-            message
-                .payloads
-                .retain(|p| !(p.name() == child.name() && p.ns() == child.ns()));
+            let kind = (child.name().to_owned(), child.ns().to_owned());
+            if !replaced.contains(&kind) {
+                message
+                    .payloads
+                    .retain(|p| !(p.name() == child.name() && p.ns() == child.ns()));
+                replaced.push(kind);
+            }
             message.payloads.push(child.clone());
         }
     }

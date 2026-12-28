@@ -31,6 +31,7 @@ mod rich;
 mod security;
 pub mod select_handles;
 mod settings;
+mod shortcode;
 mod state;
 mod theme;
 mod times;

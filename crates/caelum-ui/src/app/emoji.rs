@@ -134,7 +134,11 @@ fn group_glyph(group: emojis::Group) -> &'static str {
 
 /// `emoji` in the skin tone chosen, 1 the lightest to 5 the darkest, when
 /// it comes in tones that the device draws.
-fn toned(emoji: &'static emojis::Emoji, tone: Option<u8>, missing: &Missing) -> &'static str {
+pub(super) fn toned(
+    emoji: &'static emojis::Emoji,
+    tone: Option<u8>,
+    missing: &Missing,
+) -> &'static str {
     let tone = match tone {
         Some(1) => emojis::SkinTone::Light,
         Some(2) => emojis::SkinTone::MediumLight,
@@ -153,6 +157,8 @@ fn toned(emoji: &'static emojis::Emoji, tone: Option<u8>, missing: &Missing) -> 
 /// The rows for what the user typed: those used lately, the custom emoji
 /// of each pack and every group, or what matches. Of the emojis, those that
 /// the device draws. With `stickers`, the stickers of each pack instead.
+/// Without `custom_emoji`, no custom emoji: an XMPP reaction cannot be one.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn emoji_rows(
     query: &str,
     recent: &[String],
@@ -161,6 +167,7 @@ pub(super) fn emoji_rows(
     columns: usize,
     packs: &[ImagePack],
     stickers: bool,
+    custom_emoji: bool,
 ) -> Vec<EmojiRow> {
     let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
     let mut rows = Vec::new();
@@ -175,7 +182,7 @@ pub(super) fn emoji_rows(
                 (if stickers {
                     image.sticker
                 } else {
-                    image.emoticon
+                    image.emoticon && custom_emoji
                 }) && matches(image, &words)
             })
             .map(|(image, _)| Custom { pack, image })
@@ -345,6 +352,9 @@ impl CaelumApp {
             self.picker.columns,
             &self.picker.packs,
             self.picker.stickers,
+            // An XMPP reaction is an emoji of Unicode's, never a picture.
+            !(matches!(self.open.emoji, Some(EmojiTarget::Reaction(_)))
+                && chat.capabilities().own_stickers),
         ));
     }
 
@@ -993,7 +1003,9 @@ mod tests {
         stickers: bool,
     ) -> Vec<EmojiRow> {
         let missing = Missing::all_newer_but(&[]);
-        emoji_rows(query, recent, tone, &missing, columns, packs, stickers)
+        emoji_rows(
+            query, recent, tone, &missing, columns, packs, stickers, true,
+        )
     }
 
     /// The custom emoji, or with `stickers` the stickers, in `rows`, by
@@ -1149,7 +1161,7 @@ mod tests {
     fn newer_emojis_show_where_the_device_draws_them() {
         let recent = ["🫨".to_owned(), "🫩".to_owned(), "🎉".to_owned()];
         let rows = |missing: &Missing, query, tone| {
-            emoji_rows(query, &recent, tone, missing, MAX_COLUMNS, &[], false)
+            emoji_rows(query, &recent, tone, missing, MAX_COLUMNS, &[], false, true)
         };
         let lately = |missing| match rows(missing, "", None).into_iter().nth(1) {
             Some(EmojiRow::Emojis(emojis)) => emojis,

@@ -1,15 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Additional permission under AGPLv3 section 7: see LICENSE-EXCEPTION.md.
 
-//! Stickers (XEP-0449): pictures shown on their own, sent from the packs
-//! the account publishes, which others may add to theirs.
+//! Stickers (XEP-0449) and custom emoji (XEP-0514): pictures shown on
+//! their own, or in text where their `:shortcode:` stands, sent from the
+//! packs the account publishes, which others may add to theirs. As
+//! XEP-0514 allows, the sticker packs are the emoji packs too: every
+//! picture in one can be both.
 //!
 //! A sticker is a shared file (XEP-0447) marked as one, with a description
-//! as the body for clients that do not show it. A pack is a PEP item that
-//! describes its files and where they are; its id comes from its content,
-//! so a changed pack is a new one, which replaces the one before. The
-//! pictures a user adds are uploaded like any other file. PEP keeps no order
-//! that a client can choose, so that of the packs is kept on this device.
+//! as the body for clients that do not show it. A custom emoji is a span
+//! of the body, its `:shortcode:` for clients that do not show it, naming
+//! its picture by hash, with the picture shared beside it. A pack is a PEP
+//! item that describes its files and where they are; its id comes from its
+//! content, so a changed pack is a new one, which replaces the one before.
+//! The pictures a user adds are uploaded like any other file. PEP keeps no
+//! order that a client can choose, so that of the packs is kept on this
+//! device, as is where the custom emoji others sent can be loaded from.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
@@ -37,6 +43,8 @@ use crate::sharing::{self, Received, Remote, Share};
 use crate::{Internal, Session, now_ms};
 
 pub const NS_STICKERS: &str = "urn:xmpp:stickers:0";
+/// Emoji Markup (XEP-0514): a custom emoji in a markup span.
+pub const NS_EMOJI: &str = "urn:xmpp:markup:emoji:0";
 /// The largest picture to load or add as a sticker.
 const MAX_SIZE: u64 = 4 * 1024 * 1024;
 
@@ -128,6 +136,9 @@ pub struct StickerSession {
     /// Pictures waiting for their upload slot.
     pub slots: HashMap<String, LocalFile>,
     adding: Option<Adding>,
+    /// Where the pictures of custom emoji others sent can be loaded from,
+    /// by key, for messages that show them again after a restart.
+    pictures: HashMap<String, Remote>,
 }
 
 impl StickerSession {
@@ -212,6 +223,120 @@ pub fn received(payloads: &[Element], file: &mut Received) -> Option<PackRef> {
     Some(pack)
 }
 
+/// A custom emoji in a message's text: where its `:shortcode:` stands, as
+/// a byte range of the body, and the picture that shows there.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EmojiUse {
+    pub range: std::ops::Range<usize>,
+    pub key: String,
+    pub remote: Remote,
+}
+
+/// The custom emoji a received message shows in `body` (XEP-0514), and
+/// the places of the payloads that share their pictures, which are not
+/// attachments. A span that does not stand in the body, or names no
+/// picture shared with the message, is left as text.
+pub fn emoji_received(payloads: &[Element], body: &str) -> (Vec<EmojiUse>, HashSet<usize>) {
+    // The pictures shared with the message, by the hashes that name them.
+    let mut pictures: Vec<(usize, Vec<Hash>, Remote)> = Vec::new();
+    for (at, payload) in payloads.iter().enumerate() {
+        if !payload.is("file-sharing", sharing::NS_SHARING) {
+            continue;
+        }
+        let Some(file) = payload.get_child("file", sharing::NS_METADATA) else {
+            continue;
+        };
+        let hashes: Vec<Hash> = file
+            .children()
+            .filter_map(|c| Hash::try_from(c.clone()).ok())
+            .collect();
+        if hashes.is_empty() {
+            continue;
+        }
+        let Some(shared) = sharing::received(std::slice::from_ref(payload), "") else {
+            continue;
+        };
+        if shared.attachment.kind != AttachmentKind::Image {
+            continue;
+        }
+        if let Some(remote) = shared.remote {
+            pictures.push((at, hashes, remote));
+        }
+    }
+    let chars: Vec<(usize, char)> = body.char_indices().collect();
+    let byte_at = |at: usize| -> Option<usize> {
+        match chars.get(at) {
+            Some((byte, _)) => Some(*byte),
+            None if at == chars.len() => Some(body.len()),
+            None => None,
+        }
+    };
+    let mut uses: Vec<EmojiUse> = Vec::new();
+    let mut files = HashSet::new();
+    for payload in payloads
+        .iter()
+        .filter(|p| p.is("markup", crate::mention::NS_MARKUP))
+    {
+        for span in payload.children().filter(|c| c.name() == "span") {
+            if uses.len() >= 32 {
+                break;
+            }
+            let Some(emoji) = span.children().find(|c| c.is("emoji", NS_EMOJI)) else {
+                continue;
+            };
+            let at = |name: &str| span.attr(name).and_then(|n| n.parse::<usize>().ok());
+            let (Some(start), Some(end)) = (at("start"), at("end")) else {
+                continue;
+            };
+            if start > end || end - start > 64 {
+                continue;
+            }
+            let (Some(from), Some(to)) = (byte_at(start), byte_at(end)) else {
+                continue;
+            };
+            if uses
+                .iter()
+                .any(|u| u.range.start < to && from < u.range.end)
+            {
+                continue;
+            }
+            let wanted: Vec<Hash> = emoji
+                .children()
+                .filter_map(|c| Hash::try_from(c.clone()).ok())
+                .collect();
+            let Some((place, hashes, remote)) = pictures
+                .iter()
+                .find(|(_, hashes, _)| hashes.iter().any(|hash| wanted.contains(hash)))
+            else {
+                continue;
+            };
+            let hash = hashes
+                .iter()
+                .find(|hash| wanted.contains(hash))
+                .expect("found by it");
+            files.insert(*place);
+            uses.push(EmojiUse {
+                range: from..to,
+                key: key_for(hash),
+                remote: remote.clone(),
+            });
+        }
+    }
+    uses.sort_by_key(|u| u.range.start);
+    (uses, files)
+}
+
+/// The key of a picture, by the hash that names it.
+fn key_for(hash: &Hash) -> String {
+    let hex: String = hash
+        .hash
+        .iter()
+        .take(32)
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    format!("sticker-{hex}")
+}
+
 /// What a file's metadata says it shows, in no language in particular if
 /// there is one such.
 fn description(file: &Element) -> Option<String> {
@@ -288,7 +413,9 @@ impl Pack {
                     shortcode: s.shortcode.clone(),
                     body: s.text.clone(),
                     key: s.key(),
-                    emoticon: false,
+                    // A pack's pictures are custom emoji as well as
+                    // stickers (XEP-0514 over XEP-0449 packs).
+                    emoticon: true,
                     sticker: true,
                 })
                 .collect(),
@@ -310,7 +437,7 @@ impl Sticker {
         shared.remote.as_ref()?.hash.as_ref()?;
         let text = description(file).unwrap_or_else(|| shared.attachment.name.clone());
         Some(Self {
-            shortcode: text.trim_matches(':').to_owned(),
+            shortcode: shortcode_for(&text),
             remote: shared.remote?,
             attachment: Attachment {
                 name: text.clone(),
@@ -325,13 +452,10 @@ impl Sticker {
 
     /// Names its picture, by its hash.
     fn key(&self) -> String {
-        let hash = self.remote.hash.as_ref();
-        let hex: String = hash
-            .iter()
-            .flat_map(|h| h.hash.iter().take(32))
-            .map(|b| format!("{b:02x}"))
-            .collect();
-        format!("sticker-{hex}")
+        match &self.remote.hash {
+            Some(hash) => key_for(hash),
+            None => "sticker-".to_owned(),
+        }
     }
 }
 
@@ -478,13 +602,29 @@ fn pack_name(name: &str) -> Result<String> {
     }
 }
 
-/// What a sticker made from a file shows, going by the file's name.
+/// What a sticker made from a file shows, going by the file's name: its
+/// shortcode, as it will be typed between colons.
 fn text_for(name: &str) -> String {
     let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
-    let text = stem.replace(['_', ':'], " ");
-    match text.trim() {
+    shortcode_for(stem)
+}
+
+/// The shortcode a picture's description is typed by: lower-case, with
+/// what cannot be in a shortcode as "_", as "cat wave" is `:cat_wave:`.
+fn shortcode_for(text: &str) -> String {
+    let mut code = String::new();
+    for c in text.trim().trim_matches(':').chars() {
+        let c = c.to_ascii_lowercase();
+        if c.is_ascii_alphanumeric() || matches!(c, '-' | '+') {
+            code.push(c);
+        } else if !code.is_empty() && !code.ends_with('_') {
+            code.push('_');
+        }
+    }
+    let code = code.trim_matches('_');
+    match code {
         "" => "sticker".to_owned(),
-        text => text.to_owned(),
+        code => code.chars().take(48).collect(),
     }
 }
 
@@ -1033,25 +1173,57 @@ impl Session {
         self.publish_pack(pack, id, true, replaces).await
     }
 
-    /// Answers `FetchImage`: a sticker's picture, from the disk or from
-    /// where its pack says it is.
+    /// Keeps where the pictures of custom emoji in a message can be
+    /// loaded from, so they show again after a restart.
+    pub(crate) fn remember_emoji_pictures(&mut self, pictures: &[(String, Remote)]) {
+        let mut changed = false;
+        for (key, remote) in pictures {
+            if self.stickers.pictures.get(key) != Some(remote) {
+                self.stickers.pictures.insert(key.clone(), remote.clone());
+                changed = true;
+            }
+        }
+        if changed {
+            self.save_emoji_pictures();
+        }
+    }
+
+    fn pictures_path(&self) -> Option<PathBuf> {
+        let dir = self.ctx.storage.account_dir(&self.ctx.account).ok()?;
+        Some(dir.join("xmpp-emoji-pictures.json"))
+    }
+
+    pub(crate) fn load_emoji_pictures(&mut self) {
+        self.stickers.pictures = self
+            .pictures_path()
+            .and_then(|p| caelum_core::fs::read(p).ok())
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+    }
+
+    fn save_emoji_pictures(&self) {
+        if let Some(path) = self.pictures_path()
+            && let Err(e) = serde_json::to_vec(&self.stickers.pictures)
+                .map_err(anyhow::Error::from)
+                .and_then(|b| caelum_core::fs::write(path, b).map_err(Into::into))
+        {
+            log::error!("saving where custom emoji pictures are: {e:#}");
+        }
+    }
+
+    /// Answers `FetchImage`: a sticker's or custom emoji's picture, from
+    /// the disk or from where its pack or message says it is.
     pub(crate) fn fetch_sticker(&self, key: String) {
         let events = self.ctx.events.clone();
-        let sticker = self
+        let remote = self
             .stickers
             .packs
             .iter()
             .flatten()
             .flat_map(|pack| &pack.stickers)
-            .find(|sticker| sticker.key() == key);
-        let Some(sticker) = sticker else {
-            events.send(MediaEvent::Avatar {
-                key,
-                result: Err("not a sticker of this account".to_owned()),
-            });
-            return;
-        };
-        let remote = sticker.remote.clone();
+            .find(|sticker| sticker.key() == key)
+            .map(|sticker| sticker.remote.clone())
+            .or_else(|| self.stickers.pictures.get(&key).cloned());
         // The key is made of hexadecimal digits only.
         let cached = self
             .ctx
@@ -1068,6 +1240,13 @@ impl Session {
                 });
                 return;
             }
+            let Some(remote) = remote else {
+                events.send(MediaEvent::Avatar {
+                    key,
+                    result: Err("not a sticker or custom emoji of this account".to_owned()),
+                });
+                return;
+            };
             let result = crate::media::download(&http, &remote, Some(MAX_SIZE)).await;
             if let (Ok(bytes), Some(path)) = (&result, &cached) {
                 let saved = path
@@ -1084,6 +1263,97 @@ impl Session {
                 result: result.map(Arc::new).map_err(|e| format!("{e:#}")),
             });
         });
+    }
+
+    /// The custom emoji of the account's packs that `body` names by
+    /// `:shortcode:`, with the markup spans that show them (their ranges
+    /// in characters, from `from` characters into the message's body) and
+    /// the elements that share their pictures (XEP-0514). What is in
+    /// code, between backticks, is left as it is.
+    pub(crate) fn emoji_elements(
+        &self,
+        body: &str,
+        from: usize,
+    ) -> (Vec<EmojiUse>, Vec<Element>, Vec<Element>) {
+        let mut uses = Vec::new();
+        let mut spans = Vec::new();
+        let mut files: Vec<Element> = Vec::new();
+        let mut shared: HashSet<String> = HashSet::new();
+        let mut code = false;
+        let mut at = 0;
+        while at < body.len() && uses.len() < 32 {
+            let rest = &body[at..];
+            let Some(found) = rest.find([':', '`']) else {
+                break;
+            };
+            let colon = at + found;
+            if rest[found..].starts_with('`') {
+                code = !code;
+                at = colon + 1;
+                continue;
+            }
+            at = colon + 1;
+            if code
+                || body[..colon]
+                    .chars()
+                    .next_back()
+                    .is_some_and(|c| c.is_alphanumeric())
+            {
+                continue;
+            }
+            let inner = &body[colon + 1..];
+            let Some(end) = inner.find(':') else {
+                break;
+            };
+            let name = &inner[..end];
+            let after = inner[end + 1..].chars().next();
+            if name.is_empty()
+                || name.chars().count() > 48
+                || !name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '+'))
+                || after.is_some_and(|c| !c.is_whitespace() && !c.is_ascii_punctuation())
+            {
+                continue;
+            }
+            let Some(sticker) = self
+                .stickers
+                .packs
+                .iter()
+                .flatten()
+                .flat_map(|pack| &pack.stickers)
+                .find(|s| s.shortcode.eq_ignore_ascii_case(name))
+            else {
+                continue;
+            };
+            let Some(hash) = &sticker.remote.hash else {
+                continue;
+            };
+            let range = colon..colon + end + 2;
+            let start = from + body[..range.start].chars().count();
+            let finish = start + body[range.clone()].chars().count();
+            let emoji = Element::builder("emoji", NS_EMOJI)
+                .attr(xml_ncname!("name").into(), sticker.shortcode.as_str())
+                .append(Element::from(hash.clone()))
+                .build();
+            spans.push(
+                Element::builder("span", crate::mention::NS_MARKUP)
+                    .attr(xml_ncname!("start").into(), start.to_string())
+                    .attr(xml_ncname!("end").into(), finish.to_string())
+                    .append(emoji)
+                    .build(),
+            );
+            if shared.insert(sticker.key()) {
+                files.push(sharing_element(&sticker.file, &sticker.sources));
+            }
+            uses.push(EmojiUse {
+                range: range.clone(),
+                key: sticker.key(),
+                remote: sticker.remote.clone(),
+            });
+            at = range.end;
+        }
+        (uses, spans, files)
     }
 
     /// Sends the sticker `shortcode` of the account's pack `pack`.
@@ -1203,7 +1473,8 @@ mod tests {
         let shown = pack.image_pack();
         assert_eq!(shown.name, "My stickers");
         let codes: Vec<&str> = shown.images.iter().map(|i| i.shortcode.as_str()).collect();
-        assert_eq!(codes, ["cat wave", "cat wave-2"]);
+        assert_eq!(codes, ["cat_wave", "cat_wave-2"]);
+        assert!(shown.images.iter().all(|i| i.emoticon && i.sticker));
         assert_ne!(shown.images[0].key, shown.images[1].key);
         assert_eq!(pack.stickers[0].attachment.dimensions, Some((64, 48)));
     }
@@ -1295,5 +1566,41 @@ mod tests {
         let mut plain = sharing::received(&own[1..], "👋").unwrap();
         assert!(received(&own[1..], &mut plain).is_none());
         assert_eq!(plain.caption, "👋");
+    }
+
+    #[test]
+    fn a_custom_emoji_is_read_from_its_span_and_picture() {
+        assert_eq!(shortcode_for("Cat Wave"), "cat_wave");
+        assert_eq!(shortcode_for(":blob-wave:"), "blob-wave");
+        assert_eq!(shortcode_for("👋"), "sticker");
+        let cat = share("cat.png", b"1");
+        let (file, sources) = cat.described("cat_wave");
+        let hash = cat.hash.clone().unwrap();
+        let markup = Element::builder("markup", crate::mention::NS_MARKUP)
+            .append(
+                Element::builder("span", crate::mention::NS_MARKUP)
+                    .attr(xml_ncname!("start").into(), "3")
+                    .attr(xml_ncname!("end").into(), "13")
+                    .append(
+                        Element::builder("emoji", NS_EMOJI)
+                            .attr(xml_ncname!("name").into(), "cat_wave")
+                            .append(Element::from(hash.clone()))
+                            .build(),
+                    )
+                    .build(),
+            )
+            .build();
+        let payloads = [markup, sharing_element(&file, &sources)];
+        let (uses, files) = emoji_received(&payloads, "hi :cat_wave: !");
+        assert_eq!(uses.len(), 1);
+        assert_eq!(uses[0].range, 3..13);
+        assert_eq!(uses[0].key, key_for(&hash));
+        assert_eq!(uses[0].remote.url, cat.url);
+        assert_eq!(files, HashSet::from([1]));
+        // A span outside the body, or naming no shared picture, is text.
+        let (uses, _) = emoji_received(&payloads, "hi");
+        assert!(uses.is_empty());
+        let (uses, files) = emoji_received(&payloads[..1], "hi :cat_wave: !");
+        assert!(uses.is_empty() && files.is_empty());
     }
 }

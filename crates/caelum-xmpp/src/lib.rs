@@ -570,6 +570,7 @@ impl Session {
         self.load_vcard_photo();
         self.load_nicknames();
         self.load_pack_order();
+        self.load_emoji_pictures();
         self.load_follows();
         if matches!(self.ctx.mode, StartMode::Restore) {
             self.open_omemo_early();
@@ -1190,6 +1191,9 @@ impl Session {
 
     /// Records a message or an action on one, and shows what changed.
     fn apply(&mut self, mut parsed: Parsed) {
+        if !parsed.emoji_pictures.is_empty() {
+            self.remember_emoji_pictures(&parsed.emoji_pictures);
+        }
         if parsed.message.sender_avatar.is_none() {
             parsed.message.sender_avatar = self.sender_avatar(&parsed);
         }
@@ -1365,12 +1369,21 @@ impl Session {
             }
             .into(),
         );
+        let mut written = Written::new(body);
+        let (emoji, spans, files) = self.emoji_elements(&written.wire, 0);
+        let shown_emoji: Vec<_> = emoji
+            .iter()
+            .map(|u| (u.range.clone(), u.key.clone()))
+            .collect();
+        written.showing_emoji(&shown_emoji);
         let Written {
             wire,
             spoiler,
             shown,
-        } = Written::new(body);
+        } = written;
         stanza.payloads.extend(spoiler);
+        stanza.payloads.extend(mention::markup(spans));
+        stanza.payloads.extend(files);
         if self.encryption_enabled(&to) {
             self.apply_own(&to, Action::Correction { target }, Some(shown));
             return self
@@ -2913,12 +2926,8 @@ impl Session {
         mentions: &[Member],
     ) -> Result<(Draft, Text, Option<ReplyRef>)> {
         let mut stanza = self.stanza_with_id(to, id);
-        let Written {
-            wire,
-            spoiler,
-            shown,
-        } = Written::new(text);
-        let mut body = wire;
+        let mut written = Written::new(text);
+        let mut body = written.wire.clone();
         let in_thread = thread.map(|root| self.in_thread(to, &root)).transpose()?;
         let answers = in_thread.as_ref().and_then(|t| t.answers.clone());
         stanza.thread = in_thread.map(|t| t.thread);
@@ -2955,13 +2964,26 @@ impl Session {
             }
             None => None,
         };
-        stanza.payloads.extend(spoiler);
+        stanza.payloads.extend(written.spoiler.take());
+        // Whom it mentions and the custom emoji in it share one markup
+        // element; the emoji's pictures go beside it (XEP-0514).
+        let (emoji, mut spans, files) = self.emoji_elements(&written.wire, quote_length);
+        let shown_emoji: Vec<_> = emoji
+            .iter()
+            .map(|u| (u.range.clone(), u.key.clone()))
+            .collect();
+        written.showing_emoji(&shown_emoji);
+        let mut references = Vec::new();
         if let Some(room) = self.rooms.get(to) {
-            stanza
-                .payloads
-                .extend(mention::elements(&body, quote_length, mentions, &room.ids));
+            let (mention_spans, mention_references) =
+                mention::spans(&body, quote_length, mentions, &room.ids);
+            spans.extend(mention_spans);
+            references = mention_references;
         }
-        Ok((Draft { stanza, body }, shown, reply))
+        stanza.payloads.extend(mention::markup(spans));
+        stanza.payloads.extend(references);
+        stanza.payloads.extend(files);
+        Ok((Draft { stanza, body }, written.shown, reply))
     }
 
     async fn send_text(
@@ -3425,6 +3447,7 @@ fn disco_info(node: Option<String>) -> DiscoInfoResult {
             sharing::NS_SHARING,
             sharing::NS_ENCRYPTED,
             stickers::NS_STICKERS,
+            stickers::NS_EMOJI,
             spoiler::NS_SPOILER,
             mention::NS_MENTIONS,
             mention::NS_MENTIONS_CHANNEL,

@@ -1817,8 +1817,8 @@ pub struct ImagePack {
     /// That picture is its own, and not that of the room it is from.
     pub own_avatar: bool,
     pub images: Vec<PackImage>,
-    /// What its pictures are for; `None` where they can only be stickers
-    /// (XMPP).
+    /// What its pictures are for; `None` where that is not chosen and
+    /// they are both custom emoji and stickers (XMPP).
     pub usage: Option<PackUsage>,
     /// The user may change what is in it.
     pub can_edit: bool,

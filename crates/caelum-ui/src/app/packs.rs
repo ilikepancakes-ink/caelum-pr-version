@@ -49,11 +49,16 @@ impl CaelumApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let name = new_field("", Field::Prose, &self.hooks, window, cx);
+        let name = new_field("Name of the pack", Field::Prose, &self.hooks, window, cx);
         name.update(cx, |field, cx| {
             if let Some(pack) = pack {
                 field.set_value(pack.name.clone(), window, cx);
-            } else {
+            } else if !cfg!(target_os = "android") {
+                // On a phone the keyboard would cover the pack being made,
+                // and a field focused before it is shown cannot be tapped
+                // to bring the keyboard back: it is focused already, so
+                // nothing asks for the keyboard again. Tapping the field
+                // focuses it then, as with the picker's search.
                 field.focus(window, cx);
             }
         });
@@ -309,7 +314,8 @@ impl CaelumApp {
                 .t_small()
                 .text_color(palette.muted_foreground)
                 .child(if arranges {
-                    "Name the pack, then pick the first sticker for it. You can add more after."
+                    "Name the pack, then pick the first picture for it. You can add more \
+                     after, and use them as emoji in text or send them as stickers."
                 } else {
                     "Name the pack, then pick the first picture for it. You can add more after. \
                      Everyone in this room can use them."

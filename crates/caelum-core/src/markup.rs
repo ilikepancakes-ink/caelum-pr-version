@@ -93,7 +93,7 @@ impl Block {
         }
         for range in crate::links::all_links(&self.text) {
             let linked = self.spans.iter().any(|s| {
-                matches!(s.style, Style::Link(_) | Style::Code)
+                matches!(s.style, Style::Link(_) | Style::Code | Style::Emoticon(_))
                     && s.range.start < range.end
                     && range.start < s.range.end
             });
@@ -319,33 +319,81 @@ impl Rich {
     /// ` ``` ` fences preformatted. The styling characters stay in the text,
     /// as the XEP asks, so what shows is what was written.
     pub fn styled(text: &str) -> Self {
+        Self::styled_with_emoticons(text, &[])
+    }
+
+    /// [`Rich::styled`], with the custom emoji at these byte ranges of
+    /// `text` shown as the pictures their keys name. A range in a code
+    /// block, or one that is not in the text, is left as it is.
+    pub fn styled_with_emoticons(text: &str, emoticons: &[(Range<usize>, String)]) -> Self {
         let mut blocks: Vec<Block> = Vec::new();
+        // Where each line's content stands: in `text`, and in its block.
+        let mut segments: Vec<(Range<usize>, usize, usize)> = Vec::new();
         let mut lines = text.split('\n').peekable();
-        let push_line =
-            |blocks: &mut Vec<Block>, kind: BlockKind, line: &str| match blocks.last_mut() {
+        let mut at = 0;
+        let push_line = |blocks: &mut Vec<Block>,
+                         segments: &mut Vec<(Range<usize>, usize, usize)>,
+                         kind: BlockKind,
+                         line: &str,
+                         source: Range<usize>| {
+            match blocks.last_mut() {
                 Some(block) if block.kind == kind && kind != BlockKind::Code => {
                     block.text.push('\n');
+                    let start = block.text.len();
                     block.text.push_str(line);
+                    segments.push((source, blocks.len() - 1, start));
                 }
-                _ => blocks.push(Block::new(kind, line)),
-            };
+                _ => {
+                    blocks.push(Block::new(kind, line));
+                    segments.push((source, blocks.len() - 1, 0));
+                }
+            }
+        };
         while let Some(line) = lines.next() {
+            let start = at;
+            at += line.len() + 1;
             if line.starts_with("```") {
                 // Preformatted to the closing fence, or to the end.
                 let mut code = Vec::new();
                 for inner in lines.by_ref() {
+                    let inner_start = at;
+                    at += inner.len() + 1;
                     if inner == "```" {
                         break;
                     }
+                    segments.push((
+                        inner_start..inner_start + inner.len(),
+                        usize::MAX,
+                        code.iter().map(|l: &&str| l.len() + 1).sum(),
+                    ));
                     code.push(inner);
+                }
+                let block = blocks.len();
+                for segment in &mut segments {
+                    if segment.1 == usize::MAX {
+                        segment.1 = block;
+                    }
                 }
                 blocks.push(Block::new(BlockKind::Code, code.join("\n")));
             } else if let Some(quoted) = line.strip_prefix('>') {
                 let quoted = quoted.trim_start_matches('>');
                 let quoted = quoted.strip_prefix(' ').unwrap_or(quoted);
-                push_line(&mut blocks, BlockKind::Quote, quoted);
+                let from = start + (line.len() - quoted.len());
+                push_line(
+                    &mut blocks,
+                    &mut segments,
+                    BlockKind::Quote,
+                    quoted,
+                    from..from + quoted.len(),
+                );
             } else {
-                push_line(&mut blocks, BlockKind::Paragraph, line);
+                push_line(
+                    &mut blocks,
+                    &mut segments,
+                    BlockKind::Paragraph,
+                    line,
+                    start..start + line.len(),
+                );
             }
         }
         for block in &mut blocks {
@@ -357,7 +405,32 @@ impl Rich {
                     at += line.len() + 1;
                 }
                 block.spans = spans;
+            }
+        }
+        for (range, key) in emoticons {
+            if text.get(range.clone()).is_none() {
+                continue;
+            }
+            let Some((source, block, start)) = segments
+                .iter()
+                .find(|(source, _, _)| source.start <= range.start && range.end <= source.end)
+            else {
+                continue;
+            };
+            let block = &mut blocks[*block];
+            if block.kind == BlockKind::Code {
+                continue;
+            }
+            let from = start + (range.start - source.start);
+            block.spans.push(Span {
+                range: from..from + (range.end - range.start),
+                style: Style::Emoticon(key.clone()),
+            });
+        }
+        for block in &mut blocks {
+            if block.kind != BlockKind::Code {
                 block.find_links();
+                block.spans.sort_by_key(|s| (s.range.start, s.range.end));
             }
         }
         if blocks.is_empty() {
@@ -374,7 +447,17 @@ impl Rich {
     /// `secret` hidden as a whole, styled as XEP-0393 says, under the
     /// `hint` of what it is about, if there is one (XEP-0382).
     pub fn spoiler(hint: &str, secret: &str) -> Self {
-        let mut rich = Self::styled(secret);
+        Self::spoiler_with_emoticons(hint, secret, &[])
+    }
+
+    /// [`Rich::spoiler`], with custom emoji in `secret` at these byte
+    /// ranges of it.
+    pub fn spoiler_with_emoticons(
+        hint: &str,
+        secret: &str,
+        emoticons: &[(Range<usize>, String)],
+    ) -> Self {
+        let mut rich = Self::styled_with_emoticons(secret, emoticons);
         for block in &mut rich.blocks {
             block.spans.insert(
                 0,
@@ -697,5 +780,26 @@ mod tests {
     #[test]
     fn spans_do_not_cross_lines() {
         assert!(Rich::styled("*one\ntwo*").is_plain());
+    }
+
+    #[test]
+    fn custom_emoji_land_where_their_text_stands() {
+        let text = "> :cat: hi\n```\n:cat:\n```\n:cat: *yes*";
+        let at = |from: usize| {
+            let start = text[from..].find(":cat:").unwrap() + from;
+            (start..start + 5, "sticker-cat".to_owned())
+        };
+        let rich = Rich::styled_with_emoticons(text, &[at(0), at(10), at(20)]);
+        // The quote's marker is gone, and the one in code stays text.
+        assert_eq!(rich.blocks[0].kind, BlockKind::Quote);
+        assert_eq!(rich.blocks[0].text, ":cat: hi");
+        assert!(rich.blocks[1].spans.is_empty());
+        let keys: Vec<_> = rich.emoticon_keys().collect();
+        assert_eq!(keys, ["sticker-cat", "sticker-cat"]);
+        assert_eq!(rich.blocks[2].spans[0].range, 0..5);
+        // A message of nothing else shows them large.
+        let only =
+            Rich::styled_with_emoticons(":cat: :cat:", &[(0..5, "k".into()), (6..11, "k".into())]);
+        assert_eq!(only.only_emoticons().unwrap().len(), 2);
     }
 }

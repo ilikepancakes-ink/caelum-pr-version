@@ -99,15 +99,25 @@ impl Mentioned<'_> {
     }
 }
 
-/// The elements that say `body` mentions `members` of a room, whose
-/// occupants' ids are `ids` by nickname. Only names still in `body`, from
-/// the character `from` on, are mentioned.
-pub fn elements(
+/// The `<markup/>` of these spans, if there are any. Mentions and custom
+/// emoji share one, as a message has one markup element.
+pub fn markup(spans: Vec<Element>) -> Option<Element> {
+    (!spans.is_empty()).then(|| {
+        Element::builder("markup", NS_MARKUP)
+            .append_all(spans)
+            .build()
+    })
+}
+
+/// The markup spans and references that say `body` mentions `members` of
+/// a room, whose occupants' ids are `ids` by nickname. Only names still
+/// in `body`, from the character `from` on, are mentioned.
+pub fn spans(
     body: &str,
     from: usize,
     members: &[Member],
     ids: &HashMap<String, String>,
-) -> Vec<Element> {
+) -> (Vec<Element>, Vec<Element>) {
     let start = body
         .char_indices()
         .nth(from)
@@ -151,12 +161,7 @@ pub fn elements(
                 .build(),
         );
     }
-    let markup = (!spans.is_empty()).then(|| {
-        Element::builder("markup", NS_MARKUP)
-            .append_all(spans)
-            .build()
-    });
-    markup.into_iter().chain(references).collect()
+    (spans, references)
 }
 
 /// An occupant's address as an `xmpp:` URI (RFC 5122).
@@ -187,6 +192,17 @@ mod tests {
     }
 
     const ROOM: &str = "room@muc.example.org";
+
+    /// The elements a message mentioning `members` carries.
+    fn elements(
+        body: &str,
+        from: usize,
+        members: &[Member],
+        ids: &HashMap<String, String>,
+    ) -> Vec<Element> {
+        let (spans, references) = spans(body, from, members, ids);
+        markup(spans).into_iter().chain(references).collect()
+    }
 
     fn mentions_me(targets: &[Target], by_all: bool) -> bool {
         Mentioned {
