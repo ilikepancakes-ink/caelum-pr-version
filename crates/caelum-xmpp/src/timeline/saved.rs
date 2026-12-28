@@ -32,6 +32,8 @@ pub struct SavedRecord {
     #[serde(default)]
     edited: bool,
     #[serde(default)]
+    mentions_user: bool,
+    #[serde(default)]
     formatted: Option<Rich>,
     #[serde(default)]
     attachment: Option<Attachment>,
@@ -108,6 +110,7 @@ impl SavedRecord {
             kind: message.kind,
             encrypted: message.encrypted,
             edited: message.edited,
+            mentions_user: message.mentions_user,
             formatted: message.formatted.clone(),
             attachment: message.attachment.clone(),
             more_files: message.more_files.clone(),
@@ -161,6 +164,7 @@ impl SavedRecord {
         message.kind = self.kind;
         message.encrypted = self.encrypted;
         message.edited = self.edited;
+        message.mentions_user = self.mentions_user;
         message.formatted = self.formatted;
         message.attachment = self.attachment;
         message.more_files = self.more_files;
