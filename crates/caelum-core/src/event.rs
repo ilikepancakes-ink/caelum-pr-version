@@ -306,6 +306,10 @@ pub enum RoomEvent {
     /// direct chat started, a room joined or an invitation accepted. The UI
     /// opens it once it is listed.
     ConversationReady(ConversationId),
+    /// Why the user cannot have the conversation they asked for, by a
+    /// command that
+    /// [asks for one](crate::BackendCommand::asks_for_conversation).
+    NotReady(String),
     /// The open conversation's details: topic, and what the user may
     /// change.
     Details(Box<ConversationDetails>),

@@ -74,6 +74,8 @@ enum Security {
     MessageMenu,
     /// Not a prompt: the buttons of the message under the pointer.
     Pointed,
+    /// A conversation of an account that is offline.
+    Offline,
     /// Not a prompt: an XMPP chat with a delivered and a read message.
     XmppChat,
     Numbers,
@@ -133,6 +135,8 @@ enum Security {
     SpaceEdit,
     /// Not a prompt: a new group chat.
     Create,
+    /// The same, once the server refused.
+    NotCreated,
     /// Not a prompt: a voice message goes on elsewhere.
     Playing,
     /// Not a prompt: what the app is.
@@ -1215,6 +1219,24 @@ const SHOTS: &[Shot] = &[
         open: false,
         security: Security::Create,
     },
+    Shot {
+        name: "not-created",
+        width: 1100.,
+        height: 700.,
+        dark: false,
+        demo: true,
+        open: true,
+        security: Security::NotCreated,
+    },
+    Shot {
+        name: "phone-offline",
+        width: 390.,
+        height: 800.,
+        dark: false,
+        demo: true,
+        open: true,
+        security: Security::Offline,
+    },
 ];
 
 /// Canned events for a shot's encryption prompt.
@@ -1229,6 +1251,8 @@ fn security_events(security: Security) -> Vec<BackendEvent> {
         Security::AccountMenu
         | Security::Viewer
         | Security::Pointed
+        | Security::Offline
+        | Security::NotCreated
         | Security::MessageMenu
         | Security::XmppChat
         | Security::ContactRequest
@@ -1393,6 +1417,8 @@ fn open_late(
         }
         Security::SpaceEdit => view.update(cx, |view, cx| view.demo_arrange(window, cx)),
         Security::Create => view.update(cx, |view, cx| view.demo_create(window, cx)),
+        Security::NotCreated => view.update(cx, |view, cx| view.demo_not_created(window, cx)),
+        Security::Offline => view.update(cx, |view, cx| view.demo_offline(cx)),
         Security::Playing => view.update(cx, |view, cx| view.demo_playing(cx)),
         Security::About => view.update(cx, |view, cx| view.demo_about(cx)),
         Security::Licenses => view.update(cx, |view, cx| view.demo_licenses(None, cx)),
@@ -1407,8 +1433,9 @@ fn is_of(shot: &Shot, protocol: Protocol) -> bool {
     use Security::*;
     match shot.security {
         SettingsPage("Notifications" | "Sessions") => protocol == Protocol::Matrix,
-        None | AccountMenu | MessageMenu | Pointed | Switcher | Viewer | Reply | Leave | About
-        | Licenses | License | SettingsPage(_) | Members | RowMenu | NewChat | Create => true,
+        None | AccountMenu | MessageMenu | Pointed | Offline | NotCreated | Switcher | Viewer
+        | Reply | Leave | About | Licenses | License | SettingsPage(_) | Members | RowMenu
+        | NewChat | Create => true,
         Omemo | XmppChat | Stickers | PackEditor | ContactRequest => protocol == Protocol::Xmpp,
         _ => protocol == Protocol::Matrix,
     }

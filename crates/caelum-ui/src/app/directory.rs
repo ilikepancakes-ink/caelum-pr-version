@@ -23,7 +23,7 @@ use crate::zoom::px;
 impl CaelumApp {
     /// Opens the directory of the account's own server.
     pub(super) fn open_directory(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.add_box = None;
+        self.close_add_box(cx);
         self.leave_timeline(window, cx);
         self.open = Default::default();
         let server = self

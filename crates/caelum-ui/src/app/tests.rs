@@ -6003,3 +6003,96 @@ fn a_conversation_says_when_the_account_is_offline(cx: &mut TestAppContext) {
     wait(&mut cx, 5);
     assert!(shown(&mut cx, "offline-bar").is_none());
 }
+
+#[gpui::test]
+fn the_dialog_that_creates_a_room_waits_for_it(cx: &mut TestAppContext) {
+    let (mut cx, app, chat, rx, _dir, id) = chat_fixture(cx);
+    let tell = |cx: &mut VisualTestContext, event: RoomEvent| {
+        chat.update(cx, |chat, cx| {
+            chat.apply_test_event(id.clone(), event.into(), cx)
+        });
+        cx.run_until_parked();
+        draw(cx);
+    };
+    let typed = |cx: &VisualTestContext| {
+        app.read_with(cx, |app, cx| {
+            (
+                app.fields.create_name.read(cx).value().to_string(),
+                app.fields.create_invite.read(cx).value().to_string(),
+            )
+        })
+    };
+    let cats = ("Cats".to_owned(), "@bo:example.org".to_owned());
+    app.update_in(&mut cx, |app, window, cx| {
+        app.open_add_box(AddBox::Create, window, cx);
+        for (field, text) in [
+            (&app.fields.create_name, "Cats"),
+            (&app.fields.create_invite, "@bo:example.org"),
+        ] {
+            field.update(cx, |s, cx| s.set_value(text, window, cx));
+        }
+    });
+    draw(&mut cx);
+    press(&mut cx, "add-box-submit");
+    // It is asked for once.
+    draw(&mut cx);
+    app.update_in(&mut cx, |app, window, cx| app.submit_create(window, cx));
+    assert_eq!(room_commands(&rx).len(), 1);
+    assert!(shown(&mut cx, "add-box-submit").is_some());
+
+    let why = "the server says “no such user”".to_owned();
+    tell(&mut cx, RoomEvent::NotReady(why));
+    assert!(shown(&mut cx, "add-box-failed").is_some());
+    assert_eq!(typed(&cx), cats);
+    assert!(chat.read_with(&cx, |chat, _| chat.error.is_none()));
+
+    press(&mut cx, "add-box-submit");
+    draw(&mut cx);
+    assert_eq!(room_commands(&rx).len(), 1);
+    assert!(shown(&mut cx, "add-box-failed").is_none());
+    let b = ConversationId("!b:example.org".into());
+    tell(&mut cx, RoomEvent::ConversationReady(b.clone()));
+    assert!(shown(&mut cx, "add-box-submit").is_none());
+    assert_eq!(typed(&cx), Default::default());
+    chat.read_with(&cx, |chat, _| {
+        assert_eq!(chat.active_conversation.as_ref(), Some(&b))
+    });
+
+    // Without the dialog, the window says it.
+    tell(&mut cx, RoomEvent::NotReady("no".into()));
+    assert!(chat.read_with(&cx, |chat, _| chat.error.is_some()));
+}
+
+#[gpui::test]
+fn a_room_looked_up_leads_back_to_what_was_typed(cx: &mut TestAppContext) {
+    let (mut cx, app, _chat, rx, _dir, _id) = chat_fixture(cx);
+    app.update_in(&mut cx, |app, window, cx| {
+        app.open_add_box(AddBox::Room, window, cx);
+        app.fields
+            .join
+            .update(cx, |s, cx| s.set_value("#cats:example.org", window, cx));
+        app.submit_add_box(window, cx);
+    });
+    draw(&mut cx);
+    // What the server says of the room shows alone.
+    assert!(shown(&mut cx, "add-box-submit").is_none());
+    press(&mut cx, "preview-cancel");
+    draw(&mut cx);
+    assert!(shown(&mut cx, "add-box-submit").is_some());
+    app.read_with(&cx, |app, cx| {
+        assert_eq!(app.fields.join.read(cx).value(), "#cats:example.org");
+    });
+    // Joining goes on in the dialog.
+    press(&mut cx, "add-box-submit");
+    draw(&mut cx);
+    press(&mut cx, "preview-join");
+    draw(&mut cx);
+    app.read_with(&cx, |app, _| {
+        assert!(matches!(app.asked, super::add::Asked::Waiting(_)));
+    });
+    assert!(shown(&mut cx, "add-box-submit").is_some());
+    assert!(matches!(
+        room_commands(&rx).last(),
+        Some(RoomCommand::Join { .. })
+    ));
+}

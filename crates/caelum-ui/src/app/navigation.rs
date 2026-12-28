@@ -175,12 +175,12 @@ impl CaelumApp {
             }
             BackTarget::Why => self.rooms.why = None,
             BackTarget::RoomForm => self.chat.update(cx, |chat, cx| chat.close_room_form(cx)),
-            BackTarget::Preview => self.chat.update(cx, |chat, cx| chat.close_preview(cx)),
+            BackTarget::Preview => self.leave_preview(window, cx),
             BackTarget::Page => self.close_page(cx),
             BackTarget::SignIn => self.login.update(cx, |login, cx| login.cancel_pending(cx)),
             BackTarget::AddAccount => self.adding_account = false,
             BackTarget::SignOut => self.confirm_sign_out = false,
-            BackTarget::AddBox => self.add_box = None,
+            BackTarget::AddBox => self.close_add_box(cx),
             BackTarget::RoomSettings => self.room_settings_back(window, cx),
             BackTarget::Chat => {
                 if self.open.emoji.is_some() && self.picker.editor.is_some() {

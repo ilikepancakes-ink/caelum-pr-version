@@ -278,9 +278,8 @@ impl Session {
     pub(crate) async fn create_waiting_rooms(&mut self) -> Result<()> {
         for (name, private, invite) in std::mem::take(&mut self.muc.waiting) {
             if let Err(e) = self.create_room(&name, private, &invite).await {
-                self.ctx
-                    .events
-                    .error(format!("Could not create {name}: {e:#}"));
+                let why = format!("Could not create {name}: {e:#}");
+                self.ctx.events.send(RoomEvent::NotReady(why));
             }
         }
         Ok(())
@@ -414,15 +413,20 @@ impl Session {
             });
             return Ok(());
         }
+        let mut created = false;
         let name = self
             .rooms
             .get_mut(room)
             .map(|r| {
                 // A room that could not be set up is usable all the same.
-                r.creating = None;
+                created = r.creating.take().is_some();
                 r.name.clone().unwrap_or_else(|| room.to_string())
             })
             .unwrap_or_else(|| room.to_string());
+        if created {
+            let room = ConversationId(room.to_string());
+            self.ctx.events.send(RoomEvent::ConversationReady(room));
+        }
         self.ctx
             .events
             .error(format!("Could not change the settings of {name}: {why}"));

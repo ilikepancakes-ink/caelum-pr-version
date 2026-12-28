@@ -257,6 +257,7 @@ impl CaelumApp {
             create_private: true,
             create_in_space: true,
             add_box: None,
+            asked: Default::default(),
             confirm_sign_out: false,
             selected: None,
             menu_row: None,
@@ -537,8 +538,15 @@ impl CaelumApp {
     fn chat_event(&mut self, event: &ChatEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             ChatEvent::RoomLinked(conversation, message) => {
+                self.finish_add_box(window, cx);
                 self.open_linked(conversation.clone(), message.clone(), window, cx)
             }
+            ChatEvent::ConversationReady(account) => {
+                if self.asked == super::add::Asked::Waiting(account.clone()) {
+                    self.finish_add_box(window, cx);
+                }
+            }
+            ChatEvent::NotReady(account, why) => self.not_ready(account, why, cx),
             ChatEvent::MessageFound(conversation, message, result) => {
                 self.message_found(conversation, message, result, window, cx)
             }

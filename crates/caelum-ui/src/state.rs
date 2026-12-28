@@ -615,6 +615,10 @@ pub enum ChatEvent {
     /// The user is in the room they followed a link to; the link may be to
     /// a message in it.
     RoomLinked(ConversationId, Option<String>),
+    /// A conversation the user asked for is there, and opens.
+    ConversationReady(AccountId),
+    /// Why the user cannot have the conversation they asked for.
+    NotReady(AccountId, String),
     /// The message in the conversation that was looked for.
     MessageFound(
         ConversationId,
@@ -1027,6 +1031,20 @@ impl ChatState {
                 });
             }),
         });
+    }
+
+    /// The active account has been offline for a while.
+    #[cfg(any(test, feature = "demo"))]
+    pub fn demo_offline(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.active_account.clone() else {
+            return;
+        };
+        let why = "the server cannot be reached".to_owned();
+        self.apply(id.clone(), BackendEvent::Disconnected(why), cx);
+        if let Some(lost) = self.account_mut(&id).and_then(|a| a.lost.as_mut()) {
+            lost.for_long = true;
+        }
+        cx.notify();
     }
 
     /// Shows `text` for a few seconds.

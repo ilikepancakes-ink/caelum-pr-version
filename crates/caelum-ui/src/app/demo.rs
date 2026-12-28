@@ -367,6 +367,26 @@ impl CaelumApp {
         self.open_add_box(super::add::AddBox::Create, window, cx);
     }
 
+    /// The same dialog once the server refused to create it.
+    pub fn demo_not_created(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.demo_create(window, cx);
+        for (field, text) in [
+            (&self.fields.create_name, "Allotment"),
+            (&self.fields.create_invite, "@rosa:example.org"),
+        ] {
+            field.update(cx, |s, cx| s.set_value(text, window, cx));
+        }
+        self.wait_for_conversation(cx);
+        if let Some(account) = self.chat.read(cx).active_account.clone() {
+            self.not_ready(&account, "the server cannot be reached", cx);
+        }
+    }
+
+    /// Loses the connection of the open conversation's account.
+    pub fn demo_offline(&mut self, cx: &mut Context<Self>) {
+        self.chat.update(cx, |chat, cx| chat.demo_offline(cx));
+    }
+
     /// Plays a voice message of a conversation that is not the open one.
     pub fn demo_playing(&mut self, cx: &mut Context<Self>) {
         self.play_elsewhere(cx);

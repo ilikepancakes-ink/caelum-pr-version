@@ -377,7 +377,9 @@ impl ChatState {
                 self.open_when_listed = Some((id.clone(), conversation, None));
                 self.message_when_open = self.after_joining.take();
                 self.open_ready_conversation(cx);
+                cx.emit(ChatEvent::ConversationReady(id));
             }
+            RoomEvent::NotReady(why) => cx.emit(ChatEvent::NotReady(id, why)),
             RoomEvent::ConversationUpserted(mut conversation) => {
                 if is_active && active_conversation.as_ref() == Some(&conversation.id) {
                     conversation.unread = conversation.thread_unread.values().sum();

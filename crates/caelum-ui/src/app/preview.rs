@@ -174,9 +174,13 @@ impl CaelumApp {
             cx.listener(move |this, _, window, cx| match joined.clone() {
                 Some(id) => {
                     this.chat.update(cx, |chat, cx| chat.close_preview(cx));
+                    this.finish_add_box(window, cx);
                     this.open_known(id, window, cx);
                 }
-                None => this.chat.update(cx, |chat, cx| chat.join_previewed(cx)),
+                None => {
+                    this.chat.update(cx, |chat, cx| chat.join_previewed(cx));
+                    this.wait_for_conversation(cx);
+                }
             }),
         );
         let read = found.filter(|p| chat.can_visit(p)).map(|_| {
@@ -185,7 +189,8 @@ impl CaelumApp {
                 "Read first",
                 ButtonKind::Secondary,
                 palette,
-                cx.listener(|this, _, _, cx| {
+                cx.listener(|this, _, window, cx| {
+                    this.finish_add_box(window, cx);
                     this.chat.update(cx, |chat, cx| chat.visit_previewed(cx));
                 }),
             )
@@ -271,6 +276,7 @@ impl CaelumApp {
                         // Opens the chat there is, if there is one.
                         chat.add_contact(id.clone());
                     });
+                    this.wait_for_conversation(cx);
                 }),
             )
             .into_any_element()
@@ -326,9 +332,7 @@ impl CaelumApp {
                                 close,
                                 ButtonKind::Ghost,
                                 palette,
-                                cx.listener(|this, _, _, cx| {
-                                    this.chat.update(cx, |chat, cx| chat.close_preview(cx));
-                                }),
+                                cx.listener(|this, _, window, cx| this.leave_preview(window, cx)),
                             ))
                             .children(actions),
                     ),

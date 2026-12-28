@@ -624,8 +624,13 @@ impl Session {
                         }
                         BackendCommand::Shutdown => break,
                         other => {
+                            let asks = other.asks_for_conversation();
                             if let Err(e) = self.handle(other).await {
-                                self.ctx.events.error(format!("{e:#}"));
+                                let why = format!("{e:#}");
+                                match asks {
+                                    true => self.ctx.events.send(RoomEvent::NotReady(why)),
+                                    false => self.ctx.events.error(why),
+                                };
                             }
                         }
                     }

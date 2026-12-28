@@ -1045,6 +1045,7 @@ impl Session {
             }
             PresenceType::Error => {
                 if !room.joined {
+                    let wanted = room.asked || room.creating.is_some();
                     self.rooms.remove(&bare);
                     self.save_rooms();
                     self.ctx
@@ -1059,7 +1060,12 @@ impl Session {
                         .and_then(|e| StanzaError::try_from(e.clone()).ok())
                         .map(|e| join_refusal(&e))
                         .unwrap_or_default();
-                    self.ctx.events.error(format!("Could not join {bare}{why}"));
+                    let why = format!("Could not join {bare}{why}");
+                    match wanted {
+                        true => self.ctx.events.send(RoomEvent::NotReady(why)),
+                        // One of the user's rooms.
+                        false => self.ctx.events.error(why),
+                    };
                 }
             }
             PresenceType::None if is_self => {
@@ -1693,6 +1699,39 @@ mod tests {
             parse_retracted(&items),
             vec![BareJid::new("club@conference.example.org").unwrap()]
         );
+    }
+
+    #[tokio::test]
+    async fn a_refused_join_answers_who_asked() {
+        let (_dir, mut s, rx) = crate::tests::test_session();
+        while rx.try_recv().is_ok() {}
+        let refused = || {
+            let presence: Element = "<presence xmlns='jabber:client' type='error' \
+                 from='club@conference.example.org/alice'><error type='auth'>\
+                 <registration-required xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/>\
+                 </error></presence>"
+                .parse()
+                .unwrap();
+            Presence::try_from(presence).unwrap()
+        };
+        let jid = BareJid::new("club@conference.example.org").unwrap();
+        for asked in [true, false] {
+            let mut room = Room::new("alice".into());
+            room.asked = asked;
+            s.rooms.insert(jid.clone(), room);
+            let from = refused().from.unwrap();
+            s.on_room_presence(from, jid.clone(), refused())
+                .await
+                .unwrap();
+            let told =
+                std::iter::from_fn(|| rx.try_recv().ok()).find_map(|(_, event)| match event {
+                    caelum_core::BackendEvent::Room(RoomEvent::NotReady(why)) => Some((true, why)),
+                    caelum_core::BackendEvent::Error(why) => Some((false, why)),
+                    _ => None,
+                });
+            let why = "Could not join club@conference.example.org: only its members may join";
+            assert_eq!(told, Some((asked, why.to_owned())));
+        }
     }
 
     #[test]

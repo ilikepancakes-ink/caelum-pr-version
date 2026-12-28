@@ -49,6 +49,21 @@ pub enum BackendCommand {
     CancelSignIn,
 }
 
+impl BackendCommand {
+    /// Whether it asks for a conversation that is new to the user, which
+    /// `RoomEvent::ConversationReady` or `NotReady` answers.
+    pub fn asks_for_conversation(&self) -> bool {
+        matches!(
+            self,
+            Self::Room(
+                RoomCommand::Join { .. }
+                    | RoomCommand::CreateRoom { .. }
+                    | RoomCommand::CreateSpace { .. }
+            ) | Self::Account(AccountCommand::AddContact(_))
+        )
+    }
+}
+
 crate::backend::groups!(BackendCommand {
     Conversation(ConversationCommand),
     Message(MessageCommand),

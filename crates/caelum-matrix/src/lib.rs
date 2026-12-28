@@ -1628,9 +1628,14 @@ impl Session {
                             }
                         }
                         other => {
+                            let asks = other.asks_for_conversation();
                             if let Err(e) = self.handle(other).await {
                                 found_standing(&mut standing, error::standing(&e), &events);
-                                events.error(error::explain(&e));
+                                let why = error::explain(&e);
+                                match asks {
+                                    true => events.send(RoomEvent::NotReady(why)),
+                                    false => events.error(why),
+                                };
                             }
                         }
                     }

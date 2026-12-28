@@ -4,7 +4,7 @@
 //! The dialogs that join a room, add a contact and start a group chat or a
 //! space.
 
-use caelum_core::{Protocol, Space};
+use caelum_core::{AccountId, Protocol, Space};
 use gpui::{
     AnyElement, Context, Entity, InteractiveElement as _, IntoElement as _, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Window, div,
@@ -19,6 +19,17 @@ use crate::theme::{Palette, Type as _};
 use crate::widgets::{ButtonKind, button, text_field};
 use crate::words::words;
 use crate::zoom::px;
+
+/// What became of what the dialog asked for.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) enum Asked {
+    #[default]
+    Nothing,
+    /// This account's server has yet to answer.
+    Waiting(AccountId),
+    /// Why it could not be had.
+    Failed(String),
+}
 
 /// What the dialog adds.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -44,6 +55,17 @@ impl AddBox {
             (Self::Create, _) => format!("New {room}"),
             (Self::Space, _) => "New space".into(),
             (Self::Subspace, _) => "New subspace".into(),
+        }
+    }
+
+    /// What its button does, and says while that goes on.
+    fn action(self, protocol: Protocol) -> (&'static str, &'static str) {
+        match (self, protocol) {
+            (Self::Room, Protocol::Matrix) => ("Look up", "Joining…"),
+            (Self::Room, Protocol::Xmpp) => ("Join", "Joining…"),
+            (Self::Contact, Protocol::Matrix) => ("Chat", "Starting…"),
+            (Self::Contact, Protocol::Xmpp) => ("Add", "Adding…"),
+            (Self::Create | Self::Space | Self::Subspace, _) => ("Create", "Creating…"),
         }
     }
 }
@@ -72,6 +94,7 @@ impl CaelumApp {
         cx: &mut Context<Self>,
     ) {
         self.add_box = Some(kind);
+        self.asked = Asked::Nothing;
         self.open.menu = None;
         let hint = self.address_hint(cx);
         let join = match self.chat.read(cx).active().map(|a| a.protocol) {
@@ -92,6 +115,60 @@ impl CaelumApp {
         cx.notify();
     }
 
+    /// Closes the dialog and keeps what was typed in it.
+    pub(super) fn close_add_box(&mut self, cx: &mut Context<Self>) {
+        self.add_box = None;
+        self.asked = Asked::Nothing;
+        cx.notify();
+    }
+
+    /// Closes the dialog once it did what it is for.
+    pub(super) fn finish_add_box(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(kind) = self.add_box else {
+            return;
+        };
+        let mut inputs = vec![self.add_box_input(kind).clone()];
+        if matches!(kind, AddBox::Create | AddBox::Space | AddBox::Subspace) {
+            inputs.push(self.fields.create_invite.clone());
+        }
+        for input in inputs {
+            input.update(cx, |s, cx| s.set_value("", window, cx));
+        }
+        self.close_add_box(cx);
+    }
+
+    /// Keeps the dialog, if it is open, until the server has answered.
+    pub(super) fn wait_for_conversation(&mut self, cx: &mut Context<Self>) {
+        let account = self.chat.read(cx).active_account.clone();
+        if let Some(account) = account.filter(|_| self.add_box.is_some()) {
+            self.asked = Asked::Waiting(account);
+            cx.notify();
+        }
+    }
+
+    /// Says why a conversation cannot be had, in the dialog that asked for
+    /// it if that is still there.
+    pub(super) fn not_ready(&mut self, account: &AccountId, why: &str, cx: &mut Context<Self>) {
+        if self.asked == Asked::Waiting(account.clone()) {
+            self.asked = Asked::Failed(crate::errors::told(why));
+        } else {
+            self.chat
+                .update(cx, |chat, _| chat.error = Some(why.to_owned()));
+        }
+        cx.notify();
+    }
+
+    /// Closes what is shown of a room or a person, back to the dialog that
+    /// looked them up if one did.
+    pub(super) fn leave_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.chat.update(cx, |chat, cx| chat.close_preview(cx));
+        if let Some(kind) = self.add_box {
+            self.add_box_input(kind)
+                .update(cx, |s, cx| s.focus(window, cx));
+        }
+        cx.notify();
+    }
+
     /// Joins the room or adds the contact the dialog names.
     pub(super) fn submit_add_box(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(kind) = self.add_box else {
@@ -100,20 +177,32 @@ impl CaelumApp {
         if matches!(kind, AddBox::Create | AddBox::Space | AddBox::Subspace) {
             return self.submit_create(window, cx);
         }
-        let input = self.add_box_input(kind).clone();
-        let target = input.read(cx).value().trim().to_string();
+        if matches!(self.asked, Asked::Waiting(_)) {
+            return;
+        }
+        self.asked = Asked::Nothing;
+        let target = self.add_box_input(kind).read(cx).value();
+        let target = target.trim().to_string();
         if target.is_empty() {
             return;
         }
-        match (caelum_core::chat_link(&target), kind) {
+        let link = caelum_core::chat_link(&target);
+        let linked = link.is_some();
+        match (link, kind) {
             // An address copied as a link.
             (Some(link), _) => self.open_chat_link(link, window, cx),
             (None, AddBox::Room) => self.chat.update(cx, |chat, cx| chat.look_at(target, cx)),
             (None, _) => self.chat.update(cx, |chat, _| chat.add_contact(target)),
         }
-        input.update(cx, |s, cx| s.set_value("", window, cx));
-        self.add_box = None;
-        cx.notify();
+        let chat = self.chat.read(cx);
+        // What was found shows in place of the dialog, and leads back to it.
+        if chat.previewed.is_some() || chat.previewed_person.is_some() {
+            cx.notify();
+        } else if linked {
+            self.finish_add_box(window, cx);
+        } else {
+            self.wait_for_conversation(cx);
+        }
     }
 
     /// The space that what the dialog creates can go in, if the user may
@@ -132,7 +221,10 @@ impl CaelumApp {
 
     /// Creates the group chat or space the dialog describes.
     pub(super) fn submit_create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(kind) = self.add_box else {
+        let Some(kind) = self
+            .add_box
+            .filter(|_| !matches!(self.asked, Asked::Waiting(_)))
+        else {
             return;
         };
         let name = self.fields.create_name.read(cx).value().trim().to_string();
@@ -157,9 +249,8 @@ impl CaelumApp {
             .filter(|_| self.create_in_space || kind == AddBox::Subspace)
             .map(|space| space.id.clone());
         if kind == AddBox::Subspace && space.is_none() {
-            // The space it was for is gone, or no longer the user's to
-            // change: do not create one at the top instead.
-            self.add_box = None;
+            // Not one at the top instead.
+            self.asked = Asked::Failed("You can no longer add to the space it is for.".into());
             cx.notify();
             return;
         }
@@ -167,11 +258,7 @@ impl CaelumApp {
             AddBox::Space | AddBox::Subspace => chat.create_space(name, private, invite, space),
             _ => chat.create_room(name, private, invite, space),
         });
-        for input in [&self.fields.create_name, &self.fields.create_invite] {
-            input.update(cx, |s, cx| s.set_value("", window, cx));
-        }
-        self.add_box = None;
-        cx.notify();
+        self.wait_for_conversation(cx);
     }
 
     /// The dialog that adds something, if it is open.
@@ -182,7 +269,11 @@ impl CaelumApp {
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         let kind = self.add_box?;
-        let protocol = self.chat.read(cx).active()?.protocol;
+        let chat = self.chat.read(cx);
+        let protocol = chat.active()?.protocol;
+        if chat.previewed.is_some() || chat.previewed_person.is_some() {
+            return None;
+        }
         let form = match kind {
             AddBox::Room => self.render_join_form(protocol, palette, window, cx),
             AddBox::Contact => self.render_contact_form(protocol, palette, window, cx),
@@ -190,17 +281,13 @@ impl CaelumApp {
                 self.render_create_form(kind, protocol, palette, window, cx)
             }
         };
-        let action = match (kind, protocol) {
-            (AddBox::Room, Protocol::Matrix) => "Look up",
-            (AddBox::Room, Protocol::Xmpp) => "Join",
-            (AddBox::Contact, Protocol::Matrix) => "Chat",
-            (AddBox::Contact, Protocol::Xmpp) => "Add",
-            (AddBox::Create | AddBox::Space | AddBox::Subspace, _) => "Create",
+        let waiting = matches!(self.asked, Asked::Waiting(_));
+        let (action, going_on) = kind.action(protocol);
+        let failed = match &self.asked {
+            Asked::Failed(why) => Some(why.clone()),
+            _ => None,
         };
-        let close = cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
-            this.add_box = None;
-            cx.notify();
-        });
+        let close = cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.close_add_box(cx));
         let buttons = div()
             .flex()
             .flex_none()
@@ -213,13 +300,16 @@ impl CaelumApp {
                 palette,
                 close,
             ))
-            .child(button(
-                "add-box-submit",
-                action,
-                ButtonKind::Primary,
-                palette,
-                cx.listener(|this, _, window, cx| this.submit_add_box(window, cx)),
-            ));
+            .child(
+                button(
+                    "add-box-submit",
+                    if waiting { going_on } else { action },
+                    ButtonKind::Primary,
+                    palette,
+                    cx.listener(|this, _, window, cx| this.submit_add_box(window, cx)),
+                )
+                .disabled(waiting),
+            );
         let overlay = div()
             .id("add-box-overlay")
             .absolute()
@@ -259,6 +349,14 @@ impl CaelumApp {
                     .min_h_0()
                     .overflow_y_scroll(),
             )
+            .children(failed.map(|why| {
+                div()
+                    .debug_selector(|| "add-box-failed".into())
+                    .flex_none()
+                    .t_small()
+                    .text_color(palette.destructive)
+                    .child(why)
+            }))
             .child(buttons);
         Some(
             self.hooks
@@ -267,10 +365,7 @@ impl CaelumApp {
                 .occlude()
                 .on_mouse_down(
                     gpui::MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        this.add_box = None;
-                        cx.notify();
-                    }),
+                    cx.listener(|this, _, _, cx| this.close_add_box(cx)),
                 )
                 .child(card)
                 .into_any_element(),

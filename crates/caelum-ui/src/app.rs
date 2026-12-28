@@ -236,6 +236,8 @@ pub struct CaelumApp {
     create_in_space: bool,
     /// The dialog that joins a room, adds a contact or creates either.
     add_box: Option<AddBox>,
+    /// What became of what that dialog asked for.
+    asked: add::Asked,
     confirm_sign_out: bool,
     /// The message whose menu (react, reply, edit, delete) is open, or was
     /// last open: it stays while the menu fades away.
