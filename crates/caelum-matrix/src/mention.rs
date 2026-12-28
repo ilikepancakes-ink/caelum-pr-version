@@ -21,6 +21,7 @@ use matrix_sdk::ruma::events::room::message::{
 use matrix_sdk::ruma::{OwnedUserId, UserId};
 
 use crate::Session;
+use crate::tex::Written;
 
 impl Session {
     /// Answers `FindMembers` with the room's joined and invited members,
@@ -225,7 +226,8 @@ pub fn caption(body: String, mentions: &[Member]) -> (TextMessageEventContent, M
         .iter()
         .filter_map(|m| Some((UserId::parse(&m.id).ok()?, m.name.as_str())))
         .collect();
-    let mut text = TextMessageEventContent::markdown(body);
+    let written = Written::new(body);
+    let mut text = TextMessageEventContent::markdown(written.text());
     if !mentioned.is_empty() {
         let mut html = match text.formatted.take() {
             Some(formatted) if formatted.format == MessageFormat::Html => formatted.body,
@@ -241,6 +243,7 @@ pub fn caption(body: String, mentions: &[Member]) -> (TextMessageEventContent, M
         text.formatted = Some(FormattedBody::html(html));
     }
     text.formatted = hide_marked(&text.body, text.formatted.take());
+    written.restore(&mut text);
     let mut all = Mentions::with_user_ids(mentioned.into_iter().map(|(user, _)| user));
     all.room = mentions.iter().any(Member::is_everyone);
     (text, all)
@@ -254,8 +257,10 @@ pub fn message_type(body: String) -> MessageType {
         Some(action) => (true, action),
         None => (false, body),
     };
-    let mut text = TextMessageEventContent::markdown(body);
+    let written = Written::new(body);
+    let mut text = TextMessageEventContent::markdown(written.text());
     text.formatted = hide_marked(&text.body, text.formatted.take());
+    written.restore(&mut text);
     match emote {
         true => {
             let mut emote = EmoteMessageEventContent::plain(text.body);
@@ -404,6 +409,24 @@ mod tests {
             emote.formatted.unwrap().body,
             "<span data-mx-spoiler><em>hides</em></span>"
         );
+    }
+
+    #[test]
+    fn formulas_keep_apart_from_mentions_and_spoilers() {
+        let x = member("@x:example.org", "x");
+        let (text, mentions) = sent("x says ||$|x|$||", &[x]);
+        assert_eq!(text.body, "x says ||$|x|$||");
+        assert_eq!(
+            text.formatted.unwrap().body,
+            "<a href=\"https://matrix.to/#/@x:example.org\">x</a> says <span data-mx-spoiler>\
+             <span data-mx-maths=\"|x|\"><code>|x|</code></span></span>"
+        );
+        assert_eq!(mentions.user_ids.len(), 1);
+        let MessageType::Emote(emote) = message_type("/me solves $x$".into()) else {
+            panic!("an emote");
+        };
+        assert_eq!(emote.body, "solves $x$");
+        assert!(emote.formatted.unwrap().body.contains("data-mx-maths"));
     }
 
     #[test]

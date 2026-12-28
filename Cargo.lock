@@ -1570,6 +1570,7 @@ dependencies = [
  "matrix-sdk-crypto",
  "matrix-sdk-ui",
  "mime",
+ "pulldown-cmark",
  "qrcode",
  "ratex-font",
  "ratex-katex-fonts",
