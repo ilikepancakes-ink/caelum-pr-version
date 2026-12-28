@@ -792,11 +792,14 @@ pub enum AccountCommand {
     /// [`Capabilities::device_exclusion`](crate::Capabilities::device_exclusion));
     /// answered by `VerifiedOnly`.
     SetVerifiedOnly(bool),
-    /// Refuse the invitations of a person or a server (`from`), or of
-    /// everyone, or take them again; answered by `InviteRules`.
-    RefuseInvites {
-        from: Option<String>,
-        refuse: bool,
+    /// Refuse the invitations of everyone, or take them again; answered by
+    /// `InviteRules`.
+    RefuseAllInvites(bool),
+    /// Block the invitations of a person or a server, always take them, or
+    /// treat them as all others; answered by `InviteRules`.
+    FilterInvites {
+        from: String,
+        filter: Option<InviteFilter>,
     },
     /// Follow a [list](crate::PolicyList) of people, servers and rooms to
     /// keep away from, by the address of its room, which the user joins; or

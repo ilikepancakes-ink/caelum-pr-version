@@ -23,12 +23,12 @@ use std::time::Duration;
 use caelum_core::{
     AccountCommand, AccountEvent, AccountId, Alert, AttachmentKind, BackendCommand, BackendEvent,
     ConversationCommand, ConversationId, DeviceTrust, Doubt, EncryptionCommand, EncryptionEvent,
-    IdentityChange, IdentityTrust, ImagePack, InviteRules, KeysWhileAway, LoginRequest,
-    MediaCommand, MediaEvent, MediaPreviews, Message, MessageCommand, MessageKind, MessageState,
-    Notification, NotifyAbout, NotifyDefaults, NotifyLevel, PackChange, PasswordReset, Protocol,
-    PushEndpoint, Reaction, RecoveryStatus, ResetAuth, RoomCommand, RoomEvent, SessionEnd,
-    ShowPictures, Standing, StartMode, ThreadCommand, TimelineEvent, VerificationPeer,
-    VerificationStage,
+    IdentityChange, IdentityTrust, ImagePack, InviteFilter, InviteRules, KeysWhileAway,
+    LoginRequest, MediaCommand, MediaEvent, MediaPreviews, Message, MessageCommand, MessageKind,
+    MessageState, Notification, NotifyAbout, NotifyDefaults, NotifyLevel, PackChange,
+    PasswordReset, Protocol, PushEndpoint, Reaction, RecoveryStatus, ResetAuth, RoomCommand,
+    RoomEvent, SessionEnd, ShowPictures, Standing, StartMode, ThreadCommand, TimelineEvent,
+    VerificationPeer, VerificationStage,
 };
 use common::{STEP, in_front_of, login, read_qr};
 use futures_util::StreamExt as _;
@@ -4029,6 +4029,7 @@ async fn strangers_cannot_invite_or_show_pictures_where_the_user_forbids_it() {
     let rules = |refuse_all, refused: &[&str]| InviteRules {
         refuse_all: Some(refuse_all),
         refused: refused.iter().map(ToString::to_string).collect(),
+        allowed: Vec::new(),
     };
     expect_invite_rules(&anemo, "nobody refused", rules(false, &[])).await;
 
@@ -4041,17 +4042,28 @@ async fn strangers_cannot_invite_or_show_pictures_where_the_user_forbids_it() {
     expect_listed(&anemo, "the invitation", &room, Some(&invited)).await;
 
     // An invitation there already goes too, and comes back.
-    let refuse = |from: Option<&str>, refuse| {
-        anemo.handle.send(AccountCommand::RefuseInvites {
-            from: from.map(str::to_owned),
-            refuse,
+    let filter = |from: &str, filter| {
+        anemo.handle.send(AccountCommand::FilterInvites {
+            from: from.to_owned(),
+            filter,
         })
     };
-    refuse(Some(&from), true);
+    let refuse_all = |refuse| anemo.handle.send(AccountCommand::RefuseAllInvites(refuse));
+    let server = stranger.user_id().unwrap().server_name().to_string();
+    filter(&from, Some(InviteFilter::Block));
     expect_listed(&anemo, "no invitation", &room, None).await;
-    refuse(Some(&from), false);
+    filter(&from, None);
     expect_listed(&anemo, "the invitation again", &room, Some(&invited)).await;
-    refuse(Some("not an address"), true);
+    // One from a blocked server shows if the user makes an exception.
+    filter(&server, Some(InviteFilter::Block));
+    expect_listed(&anemo, "none from there", &room, None).await;
+    filter(&from, Some(InviteFilter::Allow));
+    expect_listed(&anemo, "but theirs", &room, Some(&invited)).await;
+    filter(&from, None);
+    expect_listed(&anemo, "no exception", &room, None).await;
+    filter(&server, None);
+    expect_listed(&anemo, "all of them", &room, Some(&invited)).await;
+    filter("not an address", Some(InviteFilter::Block));
     anemo
         .expect("the refusal", |e| match e {
             BackendEvent::Error(message) => Some(message.clone()),
@@ -4060,10 +4072,10 @@ async fn strangers_cannot_invite_or_show_pictures_where_the_user_forbids_it() {
         .await;
 
     // The server itself turns invitations down.
-    refuse(None, true);
+    refuse_all(true);
     expect_invite_rules(&anemo, "everyone refused", rules(true, &[])).await;
     assert!(stranger.create_room(request.clone()).await.is_err());
-    refuse(None, false);
+    refuse_all(false);
     expect_invite_rules(&anemo, "nobody refused again", rules(false, &[])).await;
     stranger.create_room(request).await.unwrap();
 

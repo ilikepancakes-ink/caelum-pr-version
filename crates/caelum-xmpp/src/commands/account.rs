@@ -44,7 +44,8 @@ impl Session {
             | AccountCommand::SetPrivateReceipts(_)
             | AccountCommand::SetLoadsHistory(_)
             | AccountCommand::SetVerifiedOnly(_)
-            | AccountCommand::RefuseInvites { .. }
+            | AccountCommand::RefuseAllInvites(_)
+            | AccountCommand::FilterInvites { .. }
             | AccountCommand::FollowPolicyList { .. }
             | AccountCommand::SetMediaPreviews(_)
             | AccountCommand::SetNotifyDefault { .. }

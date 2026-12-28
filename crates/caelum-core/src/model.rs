@@ -480,6 +480,18 @@ pub struct InviteRules {
     /// The people and servers whose invitations do not show, by address. May
     /// be patterns, with `*` and `?`.
     pub refused: Vec<String>,
+    /// The people and servers named as exceptions, in the same way.
+    pub allowed: Vec<String>,
+}
+
+/// What the user decided on the invitations of a person or a server (Matrix).
+/// What they say of a person comes before what they say of a server.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InviteFilter {
+    Block,
+    /// Take them, although their server is blocked, or a list the user
+    /// follows bans them.
+    Allow,
 }
 
 /// A list the user follows of people, servers and rooms to keep away from

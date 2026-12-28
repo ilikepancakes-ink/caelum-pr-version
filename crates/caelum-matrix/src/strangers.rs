@@ -9,7 +9,9 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result, bail};
-use caelum_core::{AccountEvent, EventSink, InviteRules, MediaPreviews, ShowPictures};
+use caelum_core::{
+    AccountEvent, EventSink, InviteFilter, InviteRules, MediaPreviews, ShowPictures,
+};
 use futures_util::StreamExt as _;
 use matrix_sdk::ruma::api::{FeatureFlag, MatrixVersion};
 use matrix_sdk::ruma::events::GlobalAccountDataEvent;
@@ -100,36 +102,41 @@ impl InviteFiltersEventContent {
         Some(refused)
     }
 
-    /// Refuses invitations from a person or a server, or takes them again.
-    fn set(&mut self, from: &str, refuse: bool) -> Result<()> {
+    /// Refuses invitations from a person or a server, always takes them, or
+    /// leaves them to the other rules.
+    fn set(&mut self, from: &str, filter: Option<InviteFilter>) -> Result<()> {
         let user = from.starts_with('@');
         let valid = match user {
             true => <&UserId>::try_from(from).is_ok(),
             false => <&ServerName>::try_from(from).is_ok(),
         };
         // What another client put there can always be taken out.
-        if refuse && !valid {
+        if filter.is_some() && !valid {
             bail!("enter a user ID like @someone:example.org, or a server like example.org");
         }
-        let (blocked, others) = match user {
+        let (blocked, ignored, allowed) = match user {
             true => (
                 &mut self.blocked_users,
-                [&mut self.ignored_users, &mut self.allowed_users],
+                &mut self.ignored_users,
+                &mut self.allowed_users,
             ),
             false => (
                 &mut self.blocked_servers,
-                [&mut self.ignored_servers, &mut self.allowed_servers],
+                &mut self.ignored_servers,
+                &mut self.allowed_servers,
             ),
         };
-        blocked.retain(|entry| entry != from);
-        for list in others {
+        for list in [&mut *blocked, ignored, &mut *allowed] {
             list.retain(|entry| entry != from);
         }
-        if refuse {
-            blocked.push(from.to_owned());
-            // The lists would do nothing otherwise.
-            self.enabled = true;
-        }
+        let list = match filter {
+            Some(InviteFilter::Block) => blocked,
+            Some(InviteFilter::Allow) => allowed,
+            None => return Ok(()),
+        };
+        list.push(from.to_owned());
+        // The lists would do nothing otherwise.
+        self.enabled = true;
         Ok(())
     }
 
@@ -144,6 +151,15 @@ impl InviteFiltersEventContent {
             &self.blocked_servers,
             &self.ignored_servers,
         ];
+        lists.into_iter().flatten().cloned().collect()
+    }
+
+    /// Everyone the lists make an exception for, by name.
+    fn allowed(&self) -> Vec<String> {
+        if !self.enabled {
+            return Vec::new();
+        }
+        let lists = [&self.allowed_users, &self.allowed_servers];
         lists.into_iter().flatten().cloned().collect()
     }
 }
@@ -231,6 +247,7 @@ impl Allowed {
         InviteRules {
             refuse_all: self.can_refuse_all.then_some(self.nobody),
             refused: self.filters.refused(),
+            allowed: self.filters.allowed(),
         }
     }
 }
@@ -416,23 +433,26 @@ async fn can_refuse_all(client: &Client) -> bool {
     }
 }
 
-/// Refuses the invitations of a person or a server, or of everyone, or takes
-/// them again.
-pub(crate) async fn refuse_invites(
+/// Has the server refuse the invitations of everyone, or no longer.
+pub(crate) async fn refuse_all_invites(client: &Client, refuse: bool) -> Result<()> {
+    let mut content = InvitePermissionConfigEventContent::new();
+    content.default_action = refuse.then_some(InvitePermissionAction::Block);
+    client
+        .account()
+        .set_invite_permission_config(content)
+        .await
+        .into_anyhow()
+        .context("changing who can invite you")
+}
+
+/// Refuses the invitations of a person or a server, always takes them, or
+/// treats them as all others.
+pub(crate) async fn filter_invites(
     client: &Client,
-    from: Option<&str>,
-    refuse: bool,
+    from: &str,
+    filter: Option<InviteFilter>,
 ) -> Result<()> {
     let account = client.account();
-    let Some(from) = from else {
-        let mut content = InvitePermissionConfigEventContent::new();
-        content.default_action = refuse.then_some(InvitePermissionAction::Block);
-        return account
-            .set_invite_permission_config(content)
-            .await
-            .into_anyhow()
-            .context("changing who can invite you");
-    };
     // As the server has it: another device may have just changed it.
     let mut filters = account
         .fetch_account_data_static::<InviteFiltersEventContent>()
@@ -442,7 +462,7 @@ pub(crate) async fn refuse_invites(
         .map(|raw| raw.deserialize())
         .transpose()?
         .unwrap_or_default();
-    filters.set(from.trim(), refuse)?;
+    filters.set(from.trim(), filter)?;
     account
         .set_account_data(filters)
         .await
@@ -558,17 +578,41 @@ mod tests {
             r#"{ "enabled": false, "allowed_users": ["@a:b.example"], "colour": "blue" }"#,
         )
         .unwrap();
-        filters.set("@a:b.example", true).unwrap();
-        filters.set("b.example", true).unwrap();
-        filters.set("b.example", true).unwrap();
+        let block = Some(InviteFilter::Block);
+        filters.set("@a:b.example", block).unwrap();
+        filters.set("b.example", block).unwrap();
+        filters.set("b.example", block).unwrap();
         assert_eq!(filters.refused(), ["@a:b.example", "b.example"]);
-        filters.set("@a:b.example", false).unwrap();
+        assert!(filters.allowed().is_empty());
+        filters.set("@a:b.example", None).unwrap();
         let written = serde_json::to_value(&filters).unwrap();
         assert_eq!(written["colour"], "blue");
         assert_eq!(written["enabled"], true);
         assert_eq!(written["blocked_users"], serde_json::json!([]));
         assert!(!refuses(&filters, "@a:c.example"));
-        assert!(filters.set("not an address", true).is_err());
+        assert!(filters.set("not an address", block).is_err());
+    }
+
+    #[test]
+    fn an_exception_is_made_for_someone_on_a_blocked_server() {
+        let mut filters = InviteFiltersEventContent::default();
+        filters.set("b.example", Some(InviteFilter::Block)).unwrap();
+        for wanted in ["@a:b.example", "@a:b.example", "c.example"] {
+            filters.set(wanted, Some(InviteFilter::Allow)).unwrap();
+        }
+        assert_eq!(filters.allowed(), ["@a:b.example", "c.example"]);
+        let named = |from: &str| filters.refuses(<&UserId>::try_from(from).unwrap());
+        assert_eq!(named("@a:b.example"), Some(false));
+        assert_eq!(named("@d:b.example"), Some(true));
+        assert_eq!(named("@a:c.example"), Some(false));
+        assert_eq!(named("@a:e.example"), None);
+        // Who is blocked is no longer an exception.
+        filters
+            .set("@a:b.example", Some(InviteFilter::Block))
+            .unwrap();
+        assert_eq!(filters.allowed(), ["c.example"]);
+        filters.set("c.example", None).unwrap();
+        assert!(filters.allowed().is_empty());
     }
 
     #[test]

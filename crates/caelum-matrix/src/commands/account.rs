@@ -42,8 +42,11 @@ impl Session {
             AccountCommand::SetPrivateReceipts(private) => self.set_private_receipts(private)?,
             AccountCommand::SetLoadsHistory(on) => self.set_loads_history(on)?,
             AccountCommand::SetVerifiedOnly(on) => self.set_verified_only(on)?,
-            AccountCommand::RefuseInvites { from, refuse } => {
-                strangers::refuse_invites(&self.client, from.as_deref(), refuse).await?
+            AccountCommand::RefuseAllInvites(refuse) => {
+                strangers::refuse_all_invites(&self.client, refuse).await?
+            }
+            AccountCommand::FilterInvites { from, filter } => {
+                strangers::filter_invites(&self.client, &from, filter).await?
             }
             AccountCommand::FollowPolicyList { list, follow } => {
                 self.follow_policy_list(list, follow)

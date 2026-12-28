@@ -46,8 +46,8 @@ spec features and MSCs one by one.
   asks to join; its members let you in from the list of them. A room that
   anyone may read can be read first, without joining it.
 - Keep strangers out: decline an invitation and block its sender or their whole
-  server from inviting you again, or have your server turn all invitations
-  down (MSC4155, MSC4380). Pictures in public rooms, or in all of them, can
+  server from inviting you again, with exceptions for those you want to hear
+  from, or have your server turn all invitations down (MSC4155, MSC4380). Pictures in public rooms, or in all of them, can
   wait until you ask for them, custom emoji and people's profile pictures
   included; each room can differ (MSC4278).
 - Follow lists of people, servers and rooms to keep away from, which others

@@ -4868,7 +4868,9 @@ fn every_new_conversation_starts_at_the_pencil(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn an_invitation_is_declined_with_all_from_its_server(cx: &mut TestAppContext) {
-    use caelum_core::{AccountCommand, AccountEvent, ConversationCommand, InviteRules};
+    use caelum_core::{
+        AccountCommand, AccountEvent, ConversationCommand, InviteFilter, InviteRules,
+    };
     let (mut cx, app, chat, rx, _dir, id) = chat_fixture(cx);
     let invite = |inviter: &str| {
         let mut room = Conversation::new("!a:example.org", "A", ConversationKind::Group);
@@ -4908,7 +4910,7 @@ fn an_invitation_is_declined_with_all_from_its_server(cx: &mut TestAppContext) {
     ));
     assert!(matches!(
         rx.try_recv(),
-        Ok(BackendCommand::Account(AccountCommand::RefuseInvites { from: Some(from), refuse: true }))
+        Ok(BackendCommand::Account(AccountCommand::FilterInvites { from, filter: Some(InviteFilter::Block) }))
             if from == "spam.example"
     ));
     assert!(!app.read_with(&cx, |app, _| app.open.refusing));
@@ -4922,7 +4924,7 @@ fn an_invitation_is_declined_with_all_from_its_server(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn invitations_are_blocked_from_the_settings(cx: &mut TestAppContext) {
-    use caelum_core::AccountCommand;
+    use caelum_core::{AccountCommand, InviteFilter};
     cx.update(gpui_base::init);
     let dir = tempfile::tempdir().unwrap();
     let storage = Storage::new(dir.path(), false).unwrap();
@@ -4947,15 +4949,23 @@ fn invitations_are_blocked_from_the_settings(cx: &mut TestAppContext) {
     while rx.try_recv().is_ok() {}
     for typed in ["  ", " spam.example "] {
         panel.update_in(&mut cx, |panel, window, cx| {
-            panel.try_refused(typed, window, cx)
+            panel.try_filter(InviteFilter::Block, typed, window, cx)
         });
     }
     assert!(matches!(
         rx.try_recv(),
-        Ok(BackendCommand::Account(AccountCommand::RefuseInvites { from: Some(from), refuse: true }))
+        Ok(BackendCommand::Account(AccountCommand::FilterInvites { from, filter: Some(InviteFilter::Block) }))
             if from == "spam.example"
     ));
     assert!(rx.try_recv().is_err());
+    panel.update_in(&mut cx, |panel, window, cx| {
+        panel.try_filter(InviteFilter::Allow, "@bo:spam.example", window, cx)
+    });
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(BackendCommand::Account(AccountCommand::FilterInvites { from, filter: Some(InviteFilter::Allow) }))
+            if from == "@bo:spam.example"
+    ));
     for typed in ["", " #pests:example.org "] {
         panel.update_in(&mut cx, |panel, window, cx| {
             panel.try_list(typed, window, cx)

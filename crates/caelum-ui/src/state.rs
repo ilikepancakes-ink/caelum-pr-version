@@ -15,12 +15,12 @@ use caelum_core::{
     AccountCommand, AccountHandle, AccountId, AttachmentKind, BackendCommand, BackendEvent,
     BackendTask, Capabilities, Conversation, ConversationCommand, ConversationDetails,
     ConversationId, ConversationList, ConversationSecurity, Device, EncryptionCommand,
-    EncryptionStatus, Features, IdentityChange, ImagePack, InviteRules, KeyTrust, LinkedAddress,
-    LoginRequest, MediaCommand, MediaPreviews, Member, Message, MessageCommand, MessageKind,
-    MessageState, Notification, NotifyLevel, OwnPresence, PackChange, PolicyList, PreviewSource,
-    PreviewedLink, Protocol, PushEndpoint, ResetAuth, RoomCommand, Runtime, SessionEnd, SignInCode,
-    SignInQr, Space, SpaceChild, Standing, StartMode, Storage, ThreadCommand, Timeline, Timelines,
-    VerificationPeer, VerificationStage, account_channels,
+    EncryptionStatus, Features, IdentityChange, ImagePack, InviteFilter, InviteRules, KeyTrust,
+    LinkedAddress, LoginRequest, MediaCommand, MediaPreviews, Member, Message, MessageCommand,
+    MessageKind, MessageState, Notification, NotifyLevel, OwnPresence, PackChange, PolicyList,
+    PreviewSource, PreviewedLink, Protocol, PushEndpoint, ResetAuth, RoomCommand, Runtime,
+    SessionEnd, SignInCode, SignInQr, Space, SpaceChild, Standing, StartMode, Storage,
+    ThreadCommand, Timeline, Timelines, VerificationPeer, VerificationStage, account_channels,
 };
 use gpui::{Context, EventEmitter, Task};
 
@@ -3243,9 +3243,9 @@ impl ChatState {
     pub fn refuse_invites(&mut self, from: String) {
         self.answer_invite(false);
         if let Some(account) = self.active() {
-            account.send(AccountCommand::RefuseInvites {
-                from: Some(from),
-                refuse: true,
+            account.send(AccountCommand::FilterInvites {
+                from,
+                filter: Some(InviteFilter::Block),
             });
         }
     }

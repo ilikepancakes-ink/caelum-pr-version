@@ -14,8 +14,8 @@ use crate::theme::space;
 use crate::zoom::px;
 use caelum_core::{
     AccountCommand, AccountId, Alert, BackendCommand, Device, DeviceTrust, EncryptionCommand,
-    InviteRules, LinkedAddress, MediaPreviews, NotifyAbout, NotifyDefaults, NotifyLevel,
-    OwnPresence, PolicyList, Presence, Protocol, ResetAuth, ShowPictures,
+    InviteFilter, InviteRules, LinkedAddress, MediaPreviews, NotifyAbout, NotifyDefaults,
+    NotifyLevel, OwnPresence, PolicyList, Presence, Protocol, ResetAuth, ShowPictures,
 };
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, EventEmitter, FontWeight, IntoElement,
@@ -134,6 +134,8 @@ pub struct SettingsPanel {
     keyword: Entity<InputState>,
     /// A person or a server to take no invitations from.
     refused: Entity<InputState>,
+    /// One whose invitations always show.
+    allowed: Entity<InputState>,
     /// The address of a list to follow.
     policy_list: Entity<InputState>,
     /// An email address or phone number to link to the account, the code
@@ -188,12 +190,13 @@ impl SettingsPanel {
         });
         let keyword = cx.new(|cx| InputState::new(window, cx).placeholder("A word or a name"));
         let refused = cx.new(|cx| InputState::new(window, cx).placeholder("@someone:example.org"));
+        let allowed = cx.new(|cx| InputState::new(window, cx).placeholder("@friend:example.org"));
         let policy_list = cx.new(|cx| InputState::new(window, cx).placeholder("#list:example.org"));
         let address =
             cx.new(|cx| InputState::new(window, cx).placeholder("you@example.org or +44 …"));
         let address_code = cx.new(|cx| InputState::new(window, cx));
         let address_password = cx.new(|cx| InputState::new(window, cx).masked(true));
-        for input in [&address, &address_code, &refused, &policy_list] {
+        for input in [&address, &address_code, &refused, &allowed, &policy_list] {
             hooks.bind_input(input, crate::ime::Field::Address, window, cx);
         }
         for input in [&name, &status, &device_name, &keyword] {
@@ -274,7 +277,16 @@ impl SettingsPanel {
                 window,
                 |this, _, event: &InputEvent, window, cx| {
                     if let InputEvent::PressEnter { .. } = event {
-                        this.refuse_invites(window, cx);
+                        this.filter_invites(InviteFilter::Block, window, cx);
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &allowed,
+                window,
+                |this, _, event: &InputEvent, window, cx| {
+                    if let InputEvent::PressEnter { .. } = event {
+                        this.filter_invites(InviteFilter::Allow, window, cx);
                     }
                 },
             ),
@@ -370,6 +382,7 @@ impl SettingsPanel {
             recovery_key,
             keyword,
             refused,
+            allowed,
             policy_list,
             address,
             address_code,
@@ -418,6 +431,7 @@ impl SettingsPanel {
             &self.delete_password,
             &self.keyword,
             &self.refused,
+            &self.allowed,
             &self.policy_list,
             &self.address,
             &self.address_code,
@@ -513,19 +527,29 @@ impl SettingsPanel {
             .update(cx, |input, cx| input.set_value("", window, cx));
     }
 
-    /// Takes no invitations from the person or the server typed.
-    fn refuse_invites(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let from = self.refused.read(cx).value().trim().to_owned();
+    /// The field for a person or a server to filter the invitations of.
+    fn filter_input(&self, filter: InviteFilter) -> &Entity<InputState> {
+        match filter {
+            InviteFilter::Block => &self.refused,
+            InviteFilter::Allow => &self.allowed,
+        }
+    }
+
+    /// Takes no invitations from the person or the server typed, or always.
+    fn filter_invites(
+        &mut self,
+        filter: InviteFilter,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let input = self.filter_input(filter).clone();
+        let from = input.read(cx).value().trim().to_owned();
         if from.is_empty() {
             return;
         }
-        let command = AccountCommand::RefuseInvites {
-            from: Some(from),
-            refuse: true,
-        };
-        self.send(command, cx);
-        self.refused
-            .update(cx, |input, cx| input.set_value("", window, cx));
+        let filter = Some(filter);
+        self.send(AccountCommand::FilterInvites { from, filter }, cx);
+        input.update(cx, |input, cx| input.set_value("", window, cx));
     }
 
     /// Follows the list in the room typed.
@@ -584,11 +608,17 @@ impl SettingsPanel {
     }
 
     #[cfg(test)]
-    pub fn try_refused(&mut self, from: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn try_filter(
+        &mut self,
+        filter: InviteFilter,
+        from: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let from = from.to_owned();
-        self.refused
+        self.filter_input(filter)
             .update(cx, |input, cx| input.set_value(from, window, cx));
-        self.refuse_invites(window, cx);
+        self.filter_invites(filter, window, cx);
     }
 
     #[cfg(test)]
@@ -2749,11 +2779,7 @@ impl SettingsPanel {
                     crate::widgets::radio_row(id, label, meaning, on, palette).on_click(
                         cx.listener(move |this, _, _, cx| {
                             if !on {
-                                let command = AccountCommand::RefuseInvites {
-                                    from: None,
-                                    refuse: value,
-                                };
-                                this.send(command, cx);
+                                this.send(AccountCommand::RefuseAllInvites(value), cx);
                             }
                         }),
                     ),
@@ -2761,8 +2787,49 @@ impl SettingsPanel {
             }
             section = section.child(list);
         }
-        let refused = rules.refused.iter().map(|from| {
-            let id = from.clone();
+        section
+            .child(self.render_invite_filter(
+                InviteFilter::Block,
+                &rules.refused,
+                palette,
+                window,
+                cx,
+            ))
+            .child(self.render_invite_filter(
+                InviteFilter::Allow,
+                &rules.allowed,
+                palette,
+                window,
+                cx,
+            ))
+    }
+
+    /// The people and servers whose invitations are blocked, or always
+    /// taken, and a field to add to them.
+    fn render_invite_filter(
+        &self,
+        filter: InviteFilter,
+        entries: &[String],
+        palette: &Palette,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> gpui::Div {
+        let (id, label, action, undo) = match filter {
+            InviteFilter::Block => (
+                "refused",
+                "Block invitations from a person or a server",
+                "Block",
+                "Unblock",
+            ),
+            InviteFilter::Allow => (
+                "allowed",
+                "Make an exception for a person or a server",
+                "Allow",
+                "Remove",
+            ),
+        };
+        let rows = entries.iter().map(|from| {
+            let entry = from.clone();
             div()
                 .flex()
                 .items_center()
@@ -2770,7 +2837,7 @@ impl SettingsPanel {
                 .py_1()
                 .child(
                     selectable(
-                        gpui::ElementId::Name(format!("refused-{from}").into()),
+                        gpui::ElementId::Name(format!("{id}-{from}").into()),
                         from.clone(),
                     )
                     .flex_1()
@@ -2780,46 +2847,58 @@ impl SettingsPanel {
                     .text_color(palette.foreground),
                 )
                 .child(button(
-                    gpui::ElementId::Name(format!("take-invites-{from}").into()),
-                    "Unblock",
+                    gpui::ElementId::Name(format!("{id}-remove-{from}").into()),
+                    undo,
                     ButtonKind::Outline,
                     palette,
                     cx.listener(move |this, _, _, cx| {
-                        let command = AccountCommand::RefuseInvites {
-                            from: Some(id.clone()),
-                            refuse: false,
+                        let command = AccountCommand::FilterInvites {
+                            from: entry.clone(),
+                            filter: None,
                         };
                         this.send(command, cx);
                     }),
                 ))
         });
-        section
+        let rows: Vec<_> = rows.collect();
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
             .child(
                 div()
                     .flex()
                     .items_end()
                     .gap_2()
                     .child(div().flex_1().min_w_0().child(text_field(
-                        "refused",
-                        "Block invitations from a person or a server",
-                        &self.refused,
+                        id,
+                        label,
+                        self.filter_input(filter),
                         palette,
                         window,
                         cx,
                     )))
                     .child(
                         button(
-                            "refused-submit",
-                            "Block",
+                            gpui::ElementId::Name(format!("{id}-submit").into()),
+                            action,
                             ButtonKind::Secondary,
                             palette,
-                            cx.listener(|this, _, window, cx| this.refuse_invites(window, cx)),
+                            cx.listener(move |this, _, window, cx| {
+                                this.filter_invites(filter, window, cx)
+                            }),
                         )
                         .min_w(px(crate::widgets::FIELD_ACTION_WIDTH)),
                     ),
             )
-            .when(!rules.refused.is_empty(), |d| {
-                d.child(div().flex().flex_col().gap_1().children(refused))
+            .when(filter == InviteFilter::Allow, |d| {
+                d.child(div().t_meta().text_color(palette.muted_foreground).child(
+                    "Their invitations show although their server is blocked, or a list \
+                             you follow bans them.",
+                ))
+            })
+            .when(!rows.is_empty(), |d| {
+                d.child(div().flex().flex_col().gap_1().children(rows))
             })
     }
 
