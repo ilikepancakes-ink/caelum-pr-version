@@ -36,6 +36,16 @@ use crate::words::words;
 /// line with their picture and the last message under it.
 const ROOM_ROW: f32 = 34.;
 const PERSON_ROW: f32 = 46.;
+
+/// How high a conversation's row is: rooms are one line, their name, unless
+/// the user asked for more.
+fn row_height(kind: Option<ConversationKind>, detailed: bool) -> f32 {
+    match kind {
+        _ if detailed => PERSON_ROW,
+        Some(ConversationKind::Direct) => PERSON_ROW,
+        _ => ROOM_ROW,
+    }
+}
 const SECTION_ROW: f32 = 36.;
 /// The height of the sidebar's and the chat's headers.
 const TILE: f32 = 48.;
@@ -520,16 +530,15 @@ impl CaelumApp {
         } else {
             px(SIDEBAR_WIDTH)
         };
+        let detailed = chat.detailed_list();
         let sizes = Rc::new(
             rows.iter()
                 .map(|row| {
                     let height = match row {
                         SidebarRow::Section { .. } | SidebarRow::Space { .. } => SECTION_ROW,
                         SidebarRow::Conversation(id) => {
-                            match account.conversations.get(id).map(|c| c.kind) {
-                                Some(ConversationKind::Direct) => PERSON_ROW,
-                                _ => ROOM_ROW,
-                            }
+                            let kind = account.conversations.get(id).map(|c| c.kind);
+                            row_height(kind, detailed)
                         }
                     };
                     size(width, px(height))
@@ -537,12 +546,13 @@ impl CaelumApp {
                 .collect::<Vec<_>>(),
         );
         {
-            // Filtering, or switching account or space, lists other rows:
-            // that is not a reorder.
+            // Filtering, or switching account or space, lists other rows, and
+            // another look moves all of them: that is not a reorder.
             use std::hash::{Hash as _, Hasher as _};
             let mut context = std::collections::hash_map::DefaultHasher::new();
             account.id.hash(&mut context);
             chat.space.hash(&mut context);
+            detailed.hash(&mut context);
             self.fields
                 .list_filter
                 .read(cx)
@@ -1365,6 +1375,9 @@ impl CaelumApp {
         // Marked unread reads as unread.
         let unread = conversation.looks_unread() && !muted;
         let person = conversation.kind == ConversationKind::Direct;
+        let detailed = chat.detailed_list();
+        // Two lines: what was last said is under the name.
+        let tall = person || detailed;
         // Messages for the user: mentions, and everything in a direct chat.
         let for_you = if person {
             conversation.unread
@@ -1409,10 +1422,20 @@ impl CaelumApp {
         } else {
             palette.muted_foreground
         };
-        let lead: AnyElement = if person {
+        let glyph = if request {
+            Icon::Inbox
+        } else if conversation.encrypted {
+            Icon::LockKeyhole
+        } else {
+            Icon::Hash
+        };
+        let picture = account.avatar_image(conversation.avatar.as_deref());
+        // The picture takes the place of what says whether it is encrypted.
+        let beside_name = (detailed && !person && picture.is_some()).then_some(glyph);
+        let lead: AnyElement = if person || beside_name.is_some() {
             with_status_dot(
                 avatar_or_image(
-                    account.avatar_image(conversation.avatar.as_deref()),
+                    picture,
                     &conversation.id.0,
                     &conversation.name,
                     32.,
@@ -1424,22 +1447,24 @@ impl CaelumApp {
             )
             .into_any_element()
         } else {
-            icon(
-                if request {
-                    Icon::Inbox
-                } else if conversation.encrypted {
-                    Icon::LockKeyhole
-                } else {
-                    Icon::Hash
-                },
-                18.,
-                if selected || unread {
-                    palette.muted_foreground
-                } else {
-                    palette.faint
-                },
-            )
-            .into_any_element()
+            let ink = if selected || unread {
+                palette.muted_foreground
+            } else {
+                palette.faint
+            };
+            match detailed {
+                false => icon(glyph, 18., ink).into_any_element(),
+                true => div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .size(px(32.))
+                    .rounded_full()
+                    .bg(palette.avatar(&conversation.id.0))
+                    .child(icon(glyph, 16., palette.muted_foreground))
+                    .into_any_element(),
+            }
         };
         let name = div()
             .min_w_0()
@@ -1455,7 +1480,7 @@ impl CaelumApp {
             .flex_none()
             .items_center()
             .gap_1()
-            .when(draft.is_some() && !person, |d| {
+            .when(draft.is_some() && !tall, |d| {
                 d.child(icon(Icon::Pencil, 12., palette.faint))
             })
             .when(conversation.favourite && !person, |d| {
@@ -1479,7 +1504,12 @@ impl CaelumApp {
         } else {
             conversation.name.clone()
         };
-        let height = if person { PERSON_ROW } else { ROOM_ROW };
+        let height = row_height(Some(conversation.kind), detailed);
+        let when = conversation
+            .last_activity_ms
+            .filter(|_| detailed && !request)
+            .map(crate::times::format_brief)
+            .filter(|when| !when.is_empty());
         let row = Button::new(gpui::ElementId::Name(
             format!("conv-{}", conversation.id).into(),
         ))
@@ -1511,38 +1541,50 @@ impl CaelumApp {
             move |this, _, _, cx| this.open_conversation(id.clone(), cx)
         }))
         .child(lead);
-        let row =
-            if person {
-                let second = match draft {
-                    Some(draft) => div()
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .min_w_0()
-                        .child(icon(Icon::Pencil, 11., palette.faint))
-                        .child(div().min_w_0().truncate().child(draft)),
-                    None => div().min_w_0().truncate().child(preview),
-                };
-                row.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w_0()
-                        .child(name)
-                        // layout: between two styles, for as much of the message as fits
-                        .child(second.text_size(px(12.)).line_height(px(16.)).text_color(
-                            if unread {
-                                palette.muted_foreground
-                            } else {
-                                palette.faint
-                            },
-                        )),
-                )
-                .child(trailing)
-            } else {
-                row.child(name.flex_1()).child(trailing)
+        let row = if tall {
+            let second = match draft {
+                Some(draft) => div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .min_w_0()
+                    .child(icon(Icon::Pencil, 11., palette.faint))
+                    .child(div().min_w_0().truncate().child(draft)),
+                None => div().min_w_0().truncate().child(preview),
             };
+            let ink = match unread {
+                true => palette.muted_foreground,
+                false => palette.faint,
+            };
+            let second = second
+                // layout: between two styles, for as much of the message as fits
+                .text_size(px(12.))
+                .line_height(px(16.))
+                .text_color(ink);
+            let line = || div().flex().items_center().gap_1().min_w_0();
+            let first = line()
+                .children(beside_name.map(|glyph| icon(glyph, 12., palette.faint).flex_none()))
+                .child(name.flex_1());
+            let lines = div().flex().flex_col().flex_1().min_w_0();
+            match detailed {
+                false => row.child(lines.child(first).child(second)).child(trailing),
+                // The marks go beside the message, under the time.
+                true => row.child(
+                    lines
+                        .child(first.children(when.map(|when| {
+                            div()
+                                .flex_none()
+                                .t_meta()
+                                .text_color(palette.muted_foreground)
+                                .child(when)
+                        })))
+                        // As high as a count, so that names line up.
+                        .child(line().h(px(18.)).child(second.flex_1()).child(trailing)),
+                ),
+            }
+        } else {
+            row.child(name.flex_1()).child(trailing)
+        };
         div()
             .relative()
             .flex()

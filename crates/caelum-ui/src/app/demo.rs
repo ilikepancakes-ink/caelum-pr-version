@@ -382,6 +382,12 @@ impl CaelumApp {
         }
     }
 
+    /// Lists conversations with what was last said in them.
+    pub fn demo_detailed_list(&mut self, cx: &mut Context<Self>) {
+        self.chat
+            .update(cx, |chat, cx| chat.set_detailed_list(true, cx));
+    }
+
     /// Loses the connection of the open conversation's account.
     pub fn demo_offline(&mut self, cx: &mut Context<Self>) {
         self.chat.update(cx, |chat, cx| chat.demo_offline(cx));

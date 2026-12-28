@@ -24,10 +24,14 @@ fn display_preferences_survive_restart_and_forget_removed_accounts(cx: &mut Test
     open(cx).update(cx, |chat, cx| {
         assert!(!chat.compact());
         chat.toggle_compact(cx);
+        assert!(!chat.detailed_list() && !chat.twelve_hours());
+        chat.set_detailed_list(true, cx);
+        chat.set_twelve_hours(true, cx);
         chat.set_account_color(id.clone(), Some(0x3963bb), cx);
     });
     open(cx).update(cx, |chat, cx| {
         assert!(chat.compact());
+        assert!(chat.detailed_list() && chat.twelve_hours());
         assert_eq!(chat.account_color(&id), Some(0x3963bb));
         chat.remove_account(&id, cx);
     });

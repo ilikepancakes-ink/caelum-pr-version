@@ -3208,6 +3208,8 @@ impl SettingsPanel {
                 if !narrow {
                     sections.push(("Messages", self.render_density(palette, cx)));
                 }
+                sections.push(("Conversation list", self.render_list_style(palette, cx)));
+                sections.push(("Clock", self.render_clock(palette, cx)));
                 sections.push((
                     "Account avatar on this device",
                     self.render_color(account, palette, cx),
@@ -3275,6 +3277,35 @@ impl SettingsPanel {
                         chat.toggle_compact(cx);
                     }
                 })
+            },
+        )
+    }
+
+    /// What the list says of each conversation.
+    fn render_list_style(&self, palette: &Palette, cx: &Context<Self>) -> gpui::Div {
+        self.render_choice(
+            "settings-list",
+            &[(false, "Names"), (true, "Pictures and last messages")],
+            self.chat.read(cx).detailed_list(),
+            palette,
+            cx,
+            |this, on, cx| {
+                this.chat
+                    .update(cx, |chat, cx| chat.set_detailed_list(on, cx))
+            },
+        )
+    }
+
+    fn render_clock(&self, palette: &Palette, cx: &Context<Self>) -> gpui::Div {
+        self.render_choice(
+            "settings-clock",
+            &[(false, "24 hours"), (true, "12 hours")],
+            self.chat.read(cx).twelve_hours(),
+            palette,
+            cx,
+            |this, on, cx| {
+                this.chat
+                    .update(cx, |chat, cx| chat.set_twelve_hours(on, cx))
             },
         )
     }
@@ -3597,13 +3628,13 @@ fn field_with_button(
 /// "today 14:05", "yesterday", "on Mar 3" for when a session was last
 /// active.
 fn last_seen(ms: i64) -> String {
-    use chrono::{Datelike as _, Local, TimeZone as _};
-    let Some(t) = Local.timestamp_millis_opt(ms).single() else {
+    use chrono::{Datelike as _, Local};
+    let Some(t) = crate::times::local(ms) else {
         return String::new();
     };
     let now = Local::now();
     match (now.date_naive() - t.date_naive()).num_days() {
-        ..=0 => format!("today {}", t.format("%H:%M")),
+        ..=0 => format!("today {}", crate::times::format_time(ms)),
         1 => "yesterday".to_owned(),
         2..=6 => format!("on {}", t.format("%A")),
         _ if t.year() == now.year() => format!("on {}", t.format("%b %-d")),

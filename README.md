@@ -37,7 +37,9 @@ What both apps do is below. Their READMEs say what each does besides:
 - **Settings**, behind the gear beside it, in pages: for the account, your
   profile, notifications, privacy and security, and the account itself; for
   the app on this device, light or dark, the size of everything, roomy or
-  compact messages on desktop, and a color to tell your accounts apart by.
+  compact messages on desktop, a list of conversations by name or with their
+  pictures and last messages, a clock of 24 or 12 hours, and a color to tell
+  your accounts apart by.
 - Pictures of people, rooms and your own account where they have one, and
   initials where they do not. Each run of messages from one sender starts with
   their picture and name; the time of the others shows on hover.

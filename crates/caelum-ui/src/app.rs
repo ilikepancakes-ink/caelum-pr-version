@@ -10,10 +10,10 @@ use std::time::Duration;
 
 use crate::layout::{Edge as _, reach};
 use crate::theme::space;
+use crate::times::{day_of as day, format_day, format_time, local};
 use crate::widgets::Button;
 use crate::zoom::{self, px};
 use caelum_core::{AccountId, ConversationKind};
-use chrono::{Datelike as _, Local, TimeZone as _};
 use gpui::{
     AnyElement, Bounds, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
     KeyBinding, ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _,
@@ -856,33 +856,5 @@ pub(crate) fn choice_chip(
             .text_color(palette.primary_foreground)
     } else {
         chip.border_color(palette.border_strong)
-    }
-}
-
-fn local(ms: i64) -> Option<chrono::DateTime<Local>> {
-    Local.timestamp_millis_opt(ms).single()
-}
-
-fn day(ms: i64) -> Option<(i32, u32)> {
-    local(ms).map(|t| (t.year(), t.ordinal()))
-}
-
-fn format_time(ms: i64) -> String {
-    local(ms)
-        .map(|t| t.format("%H:%M").to_string())
-        .unwrap_or_default()
-}
-
-fn format_day(ms: i64) -> String {
-    let Some(t) = local(ms) else {
-        return String::new();
-    };
-    let today = Local::now();
-    if (t.year(), t.ordinal()) == (today.year(), today.ordinal()) {
-        "Today".into()
-    } else if t.year() == today.year() {
-        t.format("%A, %B %-d").to_string()
-    } else {
-        t.format("%B %-d, %Y").to_string()
     }
 }

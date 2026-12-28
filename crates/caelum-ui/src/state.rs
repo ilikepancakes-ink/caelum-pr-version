@@ -804,6 +804,11 @@ struct DisplayPrefs {
     /// How much larger than normal the interface is drawn, if zoomed.
     zoom: Option<f32>,
     theme: crate::theme::ThemeChoice,
+    /// The list shows the picture and the last message of rooms too, and
+    /// when it was.
+    detailed_list: bool,
+    /// Times read as 9:51 PM.
+    twelve_hours: bool,
 }
 
 impl EventEmitter<ChatEvent> for ChatState {}
@@ -857,6 +862,7 @@ impl ChatState {
         if let Some(factor) = display.zoom {
             crate::zoom::set_factor(factor);
         }
+        crate::times::set_twelve_hours(display.twelve_hours);
         if display.theme != Default::default() {
             crate::theme::choose(display.theme, cx);
         }
@@ -2146,6 +2152,27 @@ impl ChatState {
     pub(crate) fn toggle_compact(&mut self, cx: &mut Context<Self>) {
         self.display.compact = !self.display.compact;
         self.save_display();
+        cx.notify();
+    }
+
+    pub(crate) fn detailed_list(&self) -> bool {
+        self.display.detailed_list
+    }
+
+    pub(crate) fn set_detailed_list(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.display.detailed_list = on;
+        self.save_display();
+        cx.notify();
+    }
+
+    pub(crate) fn twelve_hours(&self) -> bool {
+        self.display.twelve_hours
+    }
+
+    pub(crate) fn set_twelve_hours(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.display.twelve_hours = on;
+        self.save_display();
+        crate::times::set_twelve_hours(on);
         cx.notify();
     }
 

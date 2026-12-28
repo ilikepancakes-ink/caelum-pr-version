@@ -28,10 +28,8 @@ fn time_there(zone: &str, now_ms: i64, own_offset: i32) -> Option<String> {
         (hours, minutes) => format!("{hours} h {minutes} min"),
     };
     let way = if minutes > 0 { "ahead of" } else { "behind" };
-    let (hour, minute) = (there.hour(), there.minute());
-    Some(format!(
-        "Their time is {hour:02}:{minute:02}, {apart} {way} yours"
-    ))
+    let clock = crate::times::clock(there.hour() as u32, there.minute() as u32);
+    Some(format!("Their time is {clock}, {apart} {way} yours"))
 }
 
 /// The time now for someone in `zone`, in words.

@@ -32,6 +32,7 @@ pub mod select_handles;
 mod settings;
 mod state;
 mod theme;
+mod times;
 mod widgets;
 mod words;
 pub mod zoom;

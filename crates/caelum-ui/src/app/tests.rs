@@ -6096,3 +6096,28 @@ fn a_room_looked_up_leads_back_to_what_was_typed(cx: &mut TestAppContext) {
         Some(RoomCommand::Join { .. })
     ));
 }
+
+#[gpui::test]
+fn the_detailed_list_gives_rooms_two_lines(cx: &mut TestAppContext) {
+    let (mut cx, _app, chat, _rx, _dir, id) = chat_fixture(cx);
+    let a = "conv-!a:example.org";
+    draw(&mut cx);
+    let before = shown(&mut cx, a).unwrap().size.height;
+    chat.update(&mut cx, |chat, cx| {
+        let mut room = chat.account(&id).unwrap().conversations.items()[0].clone();
+        room.last_message = Some("Bo: See you at 3?".into());
+        room.last_activity_ms = Some(chrono::Local::now().timestamp_millis());
+        chat.apply_test_event(id.clone(), RoomEvent::ConversationUpserted(room).into(), cx);
+        chat.set_detailed_list(true, cx);
+    });
+    cx.run_until_parked();
+    draw(&mut cx);
+    let row = shown(&mut cx, a).unwrap();
+    assert!(row.size.height > before, "{row:?} {before:?}");
+    // The rows below make room for it.
+    let next = shown(&mut cx, "conv-!b:example.org").unwrap();
+    assert!(
+        next.top() >= row.bottom() || row.top() >= next.bottom(),
+        "{row:?} {next:?}"
+    );
+}
