@@ -443,15 +443,6 @@ fn first_item<'a>(items: &'a Element, ns: &str) -> Option<&'a Element> {
         .and_then(|item| item.children().next())
 }
 
-pub(crate) fn error_text(error: &StanzaError) -> String {
-    error
-        .texts
-        .values()
-        .next()
-        .cloned()
-        .unwrap_or_else(|| format!("{:?}", error.defined_condition))
-}
-
 impl Session {
     fn omemo(&self) -> Option<&Omemo> {
         self.e2e.omemo.as_ref()
@@ -989,7 +980,7 @@ impl Session {
                     Some(list) => self.on_device_list(jid, version, list).await?,
                     None => {
                         let why = match &result {
-                            Err(e) => error_text(e),
+                            Err(e) => crate::reason(e),
                             Ok(_) => "malformed list".to_owned(),
                         };
                         log::warn!("{version:?} OMEMO device list of {jid}: {why}");
@@ -1015,7 +1006,7 @@ impl Session {
                         .ok_or_else(|| anyhow!("empty bundle"))
                         .and_then(|b| Ok(oxml::parse_bundle(b)?)),
                     Ok(None) => Err(anyhow!("empty bundle")),
-                    Err(e) => Err(anyhow!("{}", error_text(e))),
+                    Err(e) => Err(anyhow!("{}", crate::reason(e))),
                 };
                 let built = bundle.and_then(|bundle| {
                     let omemo = self
@@ -1067,17 +1058,20 @@ impl Session {
                 // Servers without publish options (or with a node set up
                 // otherwise) refuse them; publish without.
                 Err(e) if with_options => {
-                    log::info!("publishing {node} with options failed: {}", error_text(&e));
+                    log::info!(
+                        "publishing {node} with options failed: {}",
+                        crate::reason(&e)
+                    );
                     self.publish(node, item_id, item, false).await?;
                 }
                 // Legacy OMEMO still works without OMEMO 2's nodes.
                 Err(e) if node.starts_with(oxml::NS_2) => {
-                    log::warn!("could not publish {node}: {}", error_text(&e));
+                    log::warn!("could not publish {node}: {}", crate::reason(&e));
                 }
                 Err(e) => {
                     self.ctx.events.error(format!(
                         "Could not publish your OMEMO keys: {}",
-                        error_text(&e)
+                        crate::reason(&e)
                     ));
                 }
             },

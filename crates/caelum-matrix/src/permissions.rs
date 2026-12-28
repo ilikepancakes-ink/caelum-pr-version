@@ -351,7 +351,7 @@ impl Session {
         let result = self.permissions(&conversation).await;
         self.ctx.events.send(RoomEvent::SettingsForm {
             conversation,
-            result: result.map_err(|e| format!("{e:#}")),
+            result: result.map_err(|e| crate::error::plain(&e)),
         });
         Ok(())
     }
@@ -378,7 +378,7 @@ impl Session {
         let result = self.change_permissions(&conversation, &changes).await;
         self.ctx.events.send(RoomEvent::SettingsSaved {
             conversation,
-            result: result.map_err(|e| format!("{e:#}")),
+            result: result.map_err(|e| crate::error::plain(&e)),
         });
         Ok(())
     }

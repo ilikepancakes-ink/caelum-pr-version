@@ -301,13 +301,7 @@ impl Session {
                 let Some((_, search)) = self.search.queries.remove(&query_id) else {
                     return Ok(());
                 };
-                let error = result.err().map(|e| {
-                    e.texts
-                        .values()
-                        .next()
-                        .cloned()
-                        .unwrap_or_else(|| format!("{:?}", e.defined_condition))
-                });
+                let error = result.err().map(|e| crate::reason(&e));
                 self.finish_search(search, error);
             }
         }

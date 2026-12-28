@@ -266,7 +266,7 @@ impl std::fmt::Display for WrongKey {
 fn explain(error: &anyhow::Error) -> String {
     match error.is::<WrongKey>() {
         true => error.to_string(),
-        false => format!("Couldn’t change this: {error}"),
+        false => format!("Couldn’t change this: {}", crate::error::plain(&error)),
     }
 }
 

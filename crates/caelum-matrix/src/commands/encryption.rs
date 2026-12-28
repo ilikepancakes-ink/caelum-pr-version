@@ -148,7 +148,10 @@ impl Session {
             let result = write_keys(&client, &path, &passphrase).await;
             events.send(EncryptionEvent::KeysExported(match result {
                 Ok(()) => Ok(path),
-                Err(e) => Err(format!("The keys could not be saved: {e}")),
+                Err(e) => Err(format!(
+                    "The keys could not be saved: {}",
+                    crate::error::plain(&e)
+                )),
             }));
         });
     }
@@ -169,7 +172,10 @@ impl Session {
                 Err(Export(E::InvalidHeaders | E::Decode(_) | E::UnsupportedVersion)) => {
                     Err("That file has no message keys Anemo can read.".to_owned())
                 }
-                Err(e) => Err(format!("The keys could not be read: {e}")),
+                Err(e) => Err(format!(
+                    "The keys could not be read: {}",
+                    crate::error::plain(&e)
+                )),
             }));
         });
     }
@@ -242,7 +248,7 @@ impl Session {
                     "That code is from another verification. Scan the code the other \
                      side shows now."
                 ),
-                e => bail!("That code cannot be used: {e}"),
+                e => bail!("That code cannot be used: {}", crate::error::plain(&e)),
             },
             Err(e) => return Err(e).into_anyhow(),
         }

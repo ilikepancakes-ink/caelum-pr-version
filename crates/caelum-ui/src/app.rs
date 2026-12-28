@@ -526,7 +526,7 @@ impl CaelumApp {
     ) -> Option<impl IntoElement> {
         let chat = self.chat.read(cx);
         let (text, error) = match (&chat.error, &chat.notice) {
-            (Some(error), _) => (crate::errors::readable(error).into_owned(), true),
+            (Some(error), _) => (crate::errors::told(error), true),
             (None, Some(notice)) => (notice.clone(), false),
             (None, None) => return None,
         };

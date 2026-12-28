@@ -294,7 +294,7 @@ impl Grant {
             };
             let stage = match result {
                 Ok(()) => LoginGrant::Done,
-                Err(e) => LoginGrant::Failed(e.to_string()),
+                Err(e) => LoginGrant::Failed(crate::error::plain(&e)),
             };
             events.send(EncryptionEvent::LoginGrant(stage));
         });

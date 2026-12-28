@@ -79,7 +79,7 @@ impl Session {
         caelum_core::rt::spawn(async move {
             let _one = lock.lock().await;
             if let Err(e) = packs::edit(&room, &spaces, edit).await {
-                events.send(MediaEvent::PackFailed(format!("{e:#}")));
+                events.send(MediaEvent::PackFailed(crate::error::plain(&e)));
             }
             match packs::list(&room, &spaces).await {
                 Ok(packs) => {
@@ -115,8 +115,8 @@ impl Session {
                 Ok((request, _)) => media::content(&client, &request, download)
                     .await
                     .map(Arc::new)
-                    .map_err(|e| e.to_string()),
-                Err(e) => Err(format!("{e:#}")),
+                    .map_err(|e| crate::error::plain(&e)),
+                Err(e) => Err(crate::error::plain(&e)),
             };
             events.send(MediaEvent::Media {
                 conversation,
@@ -235,7 +235,7 @@ impl Session {
                 Ok(()) => events.send(MediaEvent::Saved(path)),
                 Err(e) => events.send(MediaEvent::SaveFailed {
                     path,
-                    error: format!("Could not save the file: {e:#}"),
+                    error: format!("Could not save the file: {}", crate::error::plain(&e)),
                 }),
             }
         });

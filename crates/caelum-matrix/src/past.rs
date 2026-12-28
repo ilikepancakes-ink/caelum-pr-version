@@ -86,7 +86,7 @@ impl Session {
                         conversation: id,
                         thread: of,
                         from_ms,
-                        reason: format!("{e:#}"),
+                        reason: crate::error::plain(&e),
                     });
                     return;
                 }
@@ -166,7 +166,7 @@ impl Session {
                 end: matches!(result, Ok(true)),
                 error: result
                     .err()
-                    .map(|e| format!("Loading history failed: {e:#}")),
+                    .map(|e| format!("Loading history failed: {}", crate::error::plain(&e))),
             });
         });
     }

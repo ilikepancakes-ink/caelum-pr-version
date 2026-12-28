@@ -54,7 +54,7 @@ pub async fn fetch(client: &Client, url: &str) -> LinkPreviewResult {
     match page(client, url).await {
         Ok(Some(page)) => show(client, url, &page).await,
         Ok(None) => LinkPreviewResult::Nothing,
-        Err(e) => LinkPreviewResult::Failed(e.to_string()),
+        Err(e) => LinkPreviewResult::Failed(crate::error::plain(&e)),
     }
 }
 
@@ -187,7 +187,7 @@ pub async fn prepare(client: &Client, url: &str) -> (LinkPreviewResult, Option<V
     let page = match page(client, url).await {
         Ok(Some(page)) => page,
         Ok(None) => return (LinkPreviewResult::Nothing, None),
-        Err(e) => return (LinkPreviewResult::Failed(e.to_string()), None),
+        Err(e) => return (LinkPreviewResult::Failed(crate::error::plain(&e)), None),
     };
     let result = show(client, url, &page).await;
     let LinkPreviewResult::Ready(shown) = &result else {

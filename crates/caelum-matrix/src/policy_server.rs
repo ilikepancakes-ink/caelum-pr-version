@@ -61,7 +61,7 @@ impl Session {
         let events = self.ctx.events.clone();
         caelum_core::rt::spawn(async move {
             if let Err(e) = set(&room, server).await {
-                events.error(format!("{e:#}"));
+                events.error(crate::error::plain(&e));
             }
         });
         Ok(())

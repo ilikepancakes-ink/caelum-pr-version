@@ -810,7 +810,7 @@ impl Session {
                 directory.next = response.next_batch;
                 None
             }
-            Err(e) => Some(format!("{e}")),
+            Err(e) => Some(crate::error::plain(&e)),
         };
         self.ctx.events.send(RoomEvent::PublicRooms {
             server: directory.server.clone(),
@@ -849,7 +849,7 @@ impl Session {
                             .collect(),
                         None,
                     ),
-                    Err(e) => (Vec::new(), Some(e.to_string())),
+                    Err(e) => (Vec::new(), Some(crate::error::plain(&e))),
                 }
             };
             events.send(AccountEvent::UserMatches {

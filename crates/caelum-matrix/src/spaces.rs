@@ -363,7 +363,7 @@ impl Session {
                             .warning(names.into_iter().flatten());
                         preview
                     })
-                    .map_err(|e| e.to_string()),
+                    .map_err(|e| crate::error::plain(&e)),
                 Err(_) => Err("That is not a room ID or alias.".to_owned()),
             };
             events.send(RoomEvent::RoomPreview { target, result });
@@ -377,7 +377,7 @@ impl Session {
         let via = self.via(list.trim(), &[]);
         caelum_core::rt::spawn(async move {
             if let Err(e) = policies::set_followed(&client, &list, &via, follow).await {
-                events.error(format!("{e:#}"));
+                events.error(crate::error::plain(&e));
             }
         });
     }
@@ -544,7 +544,7 @@ impl Listing {
                             match list.paginate().await {
                                 Ok(()) => count.fetch_add(1, Relaxed),
                                 Err(e) => {
-                                    error = Some(e.to_string());
+                                    error = Some(crate::error::plain(&e));
                                     break;
                                 }
                             };

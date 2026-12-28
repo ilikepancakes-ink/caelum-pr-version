@@ -62,7 +62,7 @@ impl Session {
                     });
                     known.collect()
                 })
-                .map_err(|e| e.to_string());
+                .map_err(|e| crate::error::plain(&e));
             events.send(AccountEvent::Addresses(addresses));
         });
     }
@@ -105,7 +105,10 @@ impl Session {
                     Some(ErrorKind::ThreepidDenied | ErrorKind::ThreepidMediumNotSupported) => {
                         "Your server does not take this address.".to_owned()
                     }
-                    _ => format!("Your server could not send a message there: {e}"),
+                    _ => format!(
+                        "Your server could not send a message there: {}",
+                        crate::error::plain(&e)
+                    ),
                 };
                 self.address_step(AddressStep::Failed(reason));
             }
@@ -127,7 +130,8 @@ impl Session {
                 }
                 Err(e) => {
                     self.address_step(AddressStep::Failed(format!(
-                        "The code could not be checked: {e:#}"
+                        "The code could not be checked: {}",
+                        crate::error::plain(&e)
                     )));
                     return;
                 }

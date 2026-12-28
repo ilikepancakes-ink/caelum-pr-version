@@ -969,15 +969,12 @@ impl Render for LoginView {
                             })
                             .when_some(self.error.clone(), |d, error| {
                                 d.child(
-                                    selectable(
-                                        "login-error",
-                                        crate::errors::readable(&error).into_owned(),
-                                    )
-                                    .p_3()
-                                    .rounded(px(8.))
-                                    .bg(palette.destructive.opacity(0.12))
-                                    .text_color(palette.destructive)
-                                    .t_small(),
+                                    selectable("login-error", crate::errors::told(&error))
+                                        .p_3()
+                                        .rounded(px(8.))
+                                        .bg(palette.destructive.opacity(0.12))
+                                        .text_color(palette.destructive)
+                                        .t_small(),
                                 )
                             })
                             .child(

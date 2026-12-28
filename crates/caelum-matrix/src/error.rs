@@ -99,8 +99,87 @@ pub fn explain(error: &anyhow::Error) -> String {
         None if text.contains("M_CANNOT_LEAVE_SERVER_NOTICE_ROOM") => {
             "Your server sends you its notices here, and does not let you leave.".to_owned()
         }
+        None => worded(&text),
+    }
+}
+
+/// An error in plain words, with what led to it, for a sentence that already
+/// says what failed.
+pub fn plain(error: &impl std::fmt::Display) -> String {
+    worded(&format!("{error:#}"))
+}
+
+/// Why something failed, in plain words, and without what led to it where
+/// the reason is one the user knows.
+pub fn cause(error: &impl std::fmt::Display) -> String {
+    let text = format!("{error:#}");
+    match known(&text) {
+        Some((_, why)) => why,
         None => text,
     }
+}
+
+/// `text` with what the server answered, or that it did not, in plain words.
+fn worded(text: &str) -> String {
+    match known(text) {
+        Some((before, why)) => format!("{before}{why}"),
+        None => text.to_owned(),
+    }
+}
+
+/// The failed request an error's text ends with, in plain words, and the text
+/// before it. It goes by the text, as [`standing`] does.
+fn known(text: &str) -> Option<(&str, String)> {
+    if let Some((before, status, code, said)) = answer(text) {
+        let before = before
+            .strip_suffix("the server returned an error: ")
+            .unwrap_or(before);
+        return Some((before, meaning(status, code, said)));
+    }
+    let (before, why) = text.split_once("error sending request")?;
+    // The interface words what browsers say.
+    if why.contains("JsValue(") {
+        return None;
+    }
+    let why = match why.contains("certificate") {
+        true => "the server's certificate is not valid",
+        false => "the server cannot be reached",
+    };
+    Some((before, why.to_owned()))
+}
+
+/// What a server answered, as ruma writes it: `[403 / M_FORBIDDEN] text`, or
+/// `[502] body` where it is not Matrix's. With what stands before it.
+fn answer(text: &str) -> Option<(&str, u16, &str, &str)> {
+    text.match_indices('[').find_map(|(at, _)| {
+        let (head, said) = text[at + 1..].split_once(']')?;
+        let (status, code) = head.split_once(" / ").unwrap_or((head, ""));
+        let status = Some(status).filter(|s| s.len() == 3)?.parse().ok()?;
+        Some((&text[..at], status, code, said.trim()))
+    })
+}
+
+/// What an answer means to the user.
+fn meaning(status: u16, code: &str, said: &str) -> String {
+    let known = match code {
+        "M_LIMIT_EXCEEDED" => "too many requests for now; wait a moment and try again",
+        "M_TOO_LARGE" => "it is larger than the server accepts",
+        "M_UNKNOWN_TOKEN" | "M_MISSING_TOKEN" => "you are signed out",
+        "M_UNRECOGNIZED" => "the server does not support this",
+        "M_USER_IN_USE" | "M_ROOM_IN_USE" => "that address is taken already",
+        // The server's own words say more, where it has some.
+        "M_FORBIDDEN" if said.is_empty() => "the server does not allow it",
+        "M_NOT_FOUND" if said.is_empty() => "the server cannot find it",
+        // Another program's, in front of the server.
+        "" if status >= 500 => "the server has a problem; try again later",
+        "" if status == 404 => "the server does not support this",
+        "" if status == 413 => "it is larger than the server accepts",
+        "" if status == 429 => "too many requests for now; wait a moment and try again",
+        "" => return format!("the server refused it ({status})"),
+        _ if said.is_empty() => return format!("the server refused it ({code})"),
+        _ => return format!("the server says “{}”", said.trim_end_matches('.')),
+    };
+    known.to_owned()
 }
 
 /// Why the server refuses an account of this standing.
@@ -175,6 +254,47 @@ mod tests {
         assert!(explain(&notices).contains("notices"));
         let other = anyhow::anyhow!("[403 / M_FORBIDDEN] no").context("setting your name");
         assert_eq!(standing(&other), Standing::Good);
-        assert_eq!(explain(&other), "setting your name: [403 / M_FORBIDDEN] no");
+        assert_eq!(explain(&other), "setting your name: the server says “no”");
+    }
+
+    #[test]
+    fn what_a_server_answers_is_told_in_plain_words() {
+        let told = |text: &str| plain(&anyhow::anyhow!(text.to_owned()));
+        assert_eq!(
+            told("the server returned an error: [403 / M_FORBIDDEN] You cannot invite [staff]."),
+            "the server says “You cannot invite [staff]”"
+        );
+        assert_eq!(told("[403 / M_FORBIDDEN] "), "the server does not allow it");
+        assert_eq!(
+            told("Room `[1]`: [413 / M_TOO_LARGE] Upload request body is too large"),
+            "Room `[1]`: it is larger than the server accepts"
+        );
+        assert_eq!(
+            told("[502] <non-json bytes>"),
+            "the server has a problem; try again later"
+        );
+        assert_eq!(
+            told("[400 / M_BAD_JSON] "),
+            "the server refused it (M_BAD_JSON)"
+        );
+        // What is no answer stays as it is.
+        assert_eq!(told("the room [v6::1] is gone"), "the room [v6::1] is gone");
+    }
+
+    #[test]
+    fn a_server_out_of_reach_is_told_without_its_address() {
+        let sending = "error sending request for url (https://example.org/x?token=1)";
+        let error = anyhow::anyhow!("{sending}: client error (Connect): tcp connect error")
+            .context("setting your name");
+        assert_eq!(
+            explain(&error),
+            "setting your name: the server cannot be reached"
+        );
+        assert_eq!(cause(&error), "the server cannot be reached");
+        let error = anyhow::anyhow!("{sending}: invalid peer certificate: Expired");
+        assert_eq!(plain(&error), "the server's certificate is not valid");
+        // The interface knows better what a browser means.
+        let error = anyhow::anyhow!("error sending request: JsValue(TypeError: Failed to fetch)");
+        assert_eq!(plain(&error), format!("{error}"));
     }
 }

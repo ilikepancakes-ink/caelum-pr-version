@@ -526,12 +526,11 @@ fn join_refusal(error: &StanzaError) -> String {
         DefinedCondition::ServiceUnavailable => "it is full",
         DefinedCondition::ItemNotFound => "it does not exist",
         DefinedCondition::NotAllowed => "it cannot be created",
-        _ => return format!(": {:?}{said}", error.defined_condition),
+        _ => return format!(": {}", crate::reason(error)),
     };
     format!(": {why}{said}")
 }
 
-/// The `<x xmlns='…muc#user'/>` in a stanza's payloads.
 /// Why a room refused a nickname, for the user.
 fn nickname_refusal(error: &StanzaError) -> String {
     match error.defined_condition {
@@ -544,6 +543,7 @@ fn nickname_refusal(error: &StanzaError) -> String {
     }
 }
 
+/// The `<x xmlns='…muc#user'/>` in a stanza's payloads.
 pub fn muc_user(payloads: &[Element]) -> Option<MucUser> {
     payloads
         .iter()

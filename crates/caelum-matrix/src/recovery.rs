@@ -75,7 +75,7 @@ impl Session {
                 }
                 Err(e) => {
                     log::warn!("resetting the encryption identity failed: {e:#}");
-                    events.send(EncryptionEvent::RecoveryFailed(e.to_string()));
+                    events.send(EncryptionEvent::RecoveryFailed(crate::error::plain(&e)));
                     return;
                 }
             },
@@ -109,7 +109,7 @@ impl Session {
                     }
                     Err(e) => {
                         log::warn!("authorizing the encryption reset failed: {e:#}");
-                        events.send(EncryptionEvent::RecoveryFailed(e.to_string()));
+                        events.send(EncryptionEvent::RecoveryFailed(crate::error::plain(&e)));
                     }
                 }
             }

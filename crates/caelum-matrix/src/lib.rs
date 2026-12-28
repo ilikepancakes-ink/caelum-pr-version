@@ -269,7 +269,7 @@ pub async fn run(mut ctx: BackendContext) {
             }
             Err(e) => {
                 log::error!("matrix backend stopped: {e:#}");
-                events.send(BackendEvent::Error(format!("Matrix: {e:#}")));
+                events.send(BackendEvent::Error(format!("Matrix: {}", error::plain(&e))));
                 return;
             }
         }
@@ -1517,7 +1517,7 @@ impl Session {
                             locked_check.reset();
                         }
                         Some(sync_service::State::Error(e)) => {
-                            events.send(BackendEvent::Disconnected(e.to_string()));
+                            events.send(BackendEvent::Disconnected(error::cause(&e)));
                             caelum_core::rt::time::sleep(std::time::Duration::from_secs(5)).await;
                             self.sync.start().await;
                         }
@@ -1615,7 +1615,7 @@ impl Session {
                                     return Ok(Ending::Stopped);
                                 }
                                 Err(e) => {
-                                    events.error(format!("Could not sign out everywhere: {e}"));
+                                    events.error(format!("Could not sign out everywhere: {}", error::plain(&e)));
                                 }
                             }
                         }
@@ -1872,7 +1872,7 @@ impl Session {
                 Some(request) => media::content(&client, &request, None)
                     .await
                     .map(Arc::new)
-                    .map_err(|e| e.to_string()),
+                    .map_err(|e| error::plain(&e)),
                 None => Err("not a Matrix media address".into()),
             };
             events.send(MediaEvent::Avatar { key, result });
@@ -2569,7 +2569,9 @@ fn request_history(
             result => BackendEvent::Timeline(TimelineEvent::HistoryPageFinished {
                 conversation,
                 thread,
-                error: result.err().map(|e| format!("Loading history failed: {e}")),
+                error: result
+                    .err()
+                    .map(|e| format!("Loading history failed: {}", error::plain(&e))),
             }),
         };
         events.send(event);
@@ -2760,7 +2762,7 @@ fn send_attachment(
         {
             Ok(bytes) => bytes,
             Err(e) => {
-                events.error(format!("Could not send {name}: {e}"));
+                events.error(format!("Could not send {name}: {}", error::plain(&e)));
                 return;
             }
         };
@@ -2779,7 +2781,7 @@ fn send_attachment(
         if let Some(place) = place {
             let send = uploads.send(&timeline, place, bytes, filename, &mime, config);
             if let Err(e) = send.await {
-                events.error(format!("Could not send {name}: {e:#}"));
+                events.error(format!("Could not send {name}: {}", error::plain(&e)));
             }
             return;
         }
@@ -2787,7 +2789,7 @@ fn send_attachment(
             .send_attachment(AttachmentSource::Data { bytes, filename }, mime, config)
             .use_send_queue();
         if let Err(e) = send.await {
-            events.error(format!("Could not send {name}: {e}"));
+            events.error(format!("Could not send {name}: {}", error::plain(&e)));
         }
     });
 }

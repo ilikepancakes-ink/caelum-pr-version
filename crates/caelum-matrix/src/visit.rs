@@ -108,7 +108,7 @@ impl Session {
             let timeline = match newest(&there, &known).await {
                 Ok(timeline) => Arc::new(timeline),
                 Err(e) => {
-                    events.error(format!("{e:#}"));
+                    events.error(crate::error::plain(&e));
                     return;
                 }
             };

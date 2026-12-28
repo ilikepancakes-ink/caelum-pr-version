@@ -289,7 +289,7 @@ async fn send_all(
 
 /// What went wrong, for the user.
 fn said<T>(done: Result<T>) -> Result<T, String> {
-    done.map_err(|e| format!("{e:#}"))
+    done.map_err(|e| crate::error::plain(&e))
 }
 
 struct Calling {
@@ -566,7 +566,7 @@ impl Calling {
                 Err(e) => {
                     self.events.send(CallEvent::Ended {
                         call,
-                        reason: CallEnd::Failed(e.to_string()),
+                        reason: CallEnd::Failed(crate::error::plain(&e)),
                     });
                 }
             },

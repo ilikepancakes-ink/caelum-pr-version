@@ -438,7 +438,7 @@ impl Inner {
             return;
         };
         log::warn!("uploading a file whose message went out: {e:#}");
-        let mut text = format!("Could not send {}: {e:#}", file.name);
+        let mut text = format!("Could not send {}: {}", file.name, crate::error::plain(&e));
         // Nobody can open what never came.
         if let Some(event) = latest.and_then(|file| file.event)
             && let Some(room) = self.client.get_room(&file.room)

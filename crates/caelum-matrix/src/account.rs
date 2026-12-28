@@ -194,7 +194,7 @@ impl Session {
         let client = self.client.clone();
         let events = self.ctx.events.clone();
         caelum_core::rt::spawn(async move {
-            let devices = devices(&client).await.map_err(|e| format!("{e:#}"));
+            let devices = devices(&client).await.map_err(|e| crate::error::plain(&e));
             events.send(AccountEvent::Devices(devices));
         });
     }
@@ -419,7 +419,7 @@ impl Session {
             Err(e) => {
                 self.ctx
                     .events
-                    .send(AccountEvent::DeleteFailed(format!("{e:#}")));
+                    .send(AccountEvent::DeleteFailed(crate::error::plain(&e)));
                 return false;
             }
         }
@@ -472,7 +472,7 @@ pub(crate) fn account_error(error: &matrix_sdk::Error, what: &str) -> String {
         Some(ErrorKind::WeakPassword) => {
             "The server finds the new password too weak; choose a longer one.".to_owned()
         }
-        _ => format!("Could not {what}: {error}"),
+        _ => format!("Could not {what}: {}", crate::error::plain(&error)),
     }
 }
 

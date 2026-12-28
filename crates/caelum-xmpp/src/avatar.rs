@@ -438,13 +438,7 @@ impl Session {
             Ok(Some(payload)) => payload,
             Ok(None) => return self.avatar_failed(hash, "the picture is empty"),
             Err(e) => {
-                let reason = e
-                    .texts
-                    .values()
-                    .next()
-                    .cloned()
-                    .unwrap_or_else(|| format!("{:?}", e.defined_condition));
-                return self.avatar_failed(hash, &reason);
+                return self.avatar_failed(hash, &crate::reason(&e));
             }
         };
         let bytes = match kind {

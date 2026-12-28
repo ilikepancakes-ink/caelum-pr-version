@@ -222,7 +222,7 @@ impl Session {
             });
             match found.await {
                 Ok(messages) => send(messages, true, None),
-                Err(e) => send(Vec::new(), true, Some(format!("{e:#}"))),
+                Err(e) => send(Vec::new(), true, Some(crate::error::plain(&e))),
             }
         }));
         Ok(())
@@ -264,7 +264,7 @@ impl Session {
                 send(progress, false, None);
             })
             .await;
-            send(last, true, searched.err().map(|e| format!("{e:#}")));
+            send(last, true, searched.err().map(|e| crate::error::plain(&e)));
         }));
         Ok(())
     }
@@ -280,7 +280,10 @@ impl Session {
             self.ctx.events.send(TimelineEvent::HistoryPageFinished {
                 conversation: id,
                 thread: None,
-                error: Some(format!("Opening history failed: {error:#}")),
+                error: Some(format!(
+                    "Opening history failed: {}",
+                    crate::error::plain(&error)
+                )),
             });
         } else if let Some(open) = self.timelines.get_mut(&id) {
             request_history(
@@ -339,7 +342,10 @@ impl Session {
             }
             let content = mention::text_message(body, &[]).with_relation(None);
             if let Err(e) = send_event(&timeline, content.into(), None).await {
-                events.error(format!("Could not send your reply: {e:#}"));
+                events.error(format!(
+                    "Could not send your reply: {}",
+                    crate::error::plain(&e)
+                ));
             }
         });
         Ok(())

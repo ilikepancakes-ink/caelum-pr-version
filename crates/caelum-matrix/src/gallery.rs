@@ -81,7 +81,11 @@ pub fn send(
                 match item(file, spoiler.as_deref(), stills.as_ref()).await {
                     Ok(item) => gallery = gallery.add_item(item),
                     Err(e) => {
-                        events.error(format!("Could not send {}: {e}", file.name));
+                        events.error(format!(
+                            "Could not send {}: {}",
+                            file.name,
+                            crate::error::plain(&e)
+                        ));
                     }
                 }
             }
@@ -97,7 +101,10 @@ pub fn send(
             // Again, as reading the files took a while.
             crate::until_joined(timeline.room()).await;
             if let Err(e) = timeline.send_gallery(gallery).await {
-                events.error(format!("Could not send the files: {e}"));
+                events.error(format!(
+                    "Could not send the files: {}",
+                    crate::error::plain(&e)
+                ));
                 return;
             }
         }

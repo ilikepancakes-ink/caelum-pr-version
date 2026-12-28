@@ -52,7 +52,7 @@ impl List {
                 // hidden would list no threads.
                 let error = tokio::select! {
                     biased;
-                    Some(()) = requests.recv() => service.paginate().await.err().map(|e| e.to_string()),
+                    Some(()) = requests.recv() => service.paginate().await.err().map(|e| crate::error::plain(&e)),
                     Some(_) = updates.next() => None,
                     Some(()) = sieve.changed() => None,
                     else => break,

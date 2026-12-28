@@ -17,6 +17,32 @@ const FETCH_FAILED: [&str; 3] = [
     "TypeError: Load failed",
 ];
 
+/// `message` as a sentence for a person. Backends say what they were doing
+/// and why it failed, as in `setting your name: the server cannot be
+/// reached`, or only why.
+pub(crate) fn told(message: &str) -> String {
+    let message = readable(message);
+    let (doing, why) = message.split_once(": ").unwrap_or((&message, ""));
+    let word = doing.split(' ').next().unwrap_or_default();
+    // An address or a file's name stays as it is.
+    let is_word = word.chars().all(char::is_alphabetic);
+    if is_word && word.ends_with("ing") && !why.is_empty() {
+        return format!("{} did not work: {why}", capitalized(doing));
+    }
+    match is_word {
+        true => capitalized(&message),
+        false => message.into_owned(),
+    }
+}
+
+fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
 /// `message` without the stack traces of the JavaScript errors in it. In
 /// the browser an error from JavaScript comes as
 /// `JsValue(TypeError: Failed to fetch\nTypeError: Failed to fetch\n    at …)`,
@@ -70,6 +96,26 @@ mod tests {
     fn plain_messages_pass_unchanged() {
         let message = "Could not send it: connection refused (os error 111)";
         assert!(matches!(readable(message), Cow::Borrowed(m) if m == message));
+    }
+
+    #[test]
+    fn errors_read_as_sentences() {
+        assert_eq!(
+            told("setting your name: the server cannot be reached"),
+            "Setting your name did not work: the server cannot be reached"
+        );
+        assert_eq!(
+            told("that message is no longer loaded"),
+            "That message is no longer loaded"
+        );
+        for whole in [
+            "Could not send a.png: it is too large",
+            "ann@example.org is not in this room",
+            "report.pdf: it is no longer there",
+            "",
+        ] {
+            assert_eq!(told(whole), whole);
+        }
     }
 
     #[test]

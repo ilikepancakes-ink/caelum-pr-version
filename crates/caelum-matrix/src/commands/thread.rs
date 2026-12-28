@@ -50,7 +50,10 @@ impl Session {
                     self.ctx.events.send(TimelineEvent::HistoryPageFinished {
                         conversation,
                         thread: Some(root),
-                        error: Some(format!("Opening thread failed: {error:#}")),
+                        error: Some(format!(
+                            "Opening thread failed: {}",
+                            crate::error::plain(&error)
+                        )),
                     });
                 }
             }

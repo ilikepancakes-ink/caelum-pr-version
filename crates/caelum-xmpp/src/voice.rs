@@ -134,7 +134,7 @@ impl Session {
             .rooms
             .get_mut(&jid)
             .and_then(|room| room.asking_to_write.remove(&nick))
-            .ok_or_else(|| anyhow!("{nick} no longer asks to write"))?;
+            .ok_or_else(|| anyhow!("“{nick}” no longer asks to write"))?;
         self.members_changed(&jid);
         self.send_form(jid, answer(&form, allow)).await
     }

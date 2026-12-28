@@ -21,6 +21,7 @@ mod connection;
 mod connector;
 mod contact_notify;
 mod directory;
+mod error;
 mod framing;
 mod hibernate;
 mod hostmeta;
@@ -108,6 +109,7 @@ use tokio_xmpp::{Event, FastToken, Sasl2, Stanza};
 use crate::catch_up::CatchUp;
 use crate::connection::Connection;
 use crate::connector::{Attempt, ReportingConnector};
+use crate::error::reason;
 use crate::muc::{MucSession, Room};
 use crate::omemo::{Incoming, OmemoSession, QueuedSend};
 use crate::parse::{
@@ -1652,7 +1654,7 @@ impl Session {
         if let Some(conversation) = self.pending.remove(&id) {
             let error = message.payloads.iter().find(|p| p.name() == "error");
             let error = error.and_then(|e| StanzaError::try_from(e.clone()).ok());
-            let reason = error.map(|e| omemo::error_text(&e));
+            let reason = error.map(|e| reason(&e));
             self.show_failed(&conversation, &id, reason);
         }
     }
@@ -3333,18 +3335,7 @@ fn quote_fallback(original: &str) -> String {
     quote
 }
 
-/// A Message Processing Hint (XEP-0334) such as `store` or `no-store`.
 /// An IQ get with any payload, to the account's server unless `to`.
-/// What an error says, for the user.
-pub(crate) fn reason(error: &StanzaError) -> String {
-    error
-        .texts
-        .values()
-        .next()
-        .cloned()
-        .unwrap_or_else(|| format!("{:?}", error.defined_condition))
-}
-
 fn iq_get(id: String, to: Option<Jid>, payload: Element) -> Iq {
     Iq::Get {
         from: None,
@@ -3364,6 +3355,7 @@ fn iq_set(id: String, to: Option<Jid>, payload: Element) -> Iq {
     }
 }
 
+/// A Message Processing Hint (XEP-0334) such as `store` or `no-store`.
 fn hint(name: &str) -> Element {
     Element::builder(name, NS_HINTS).build()
 }
