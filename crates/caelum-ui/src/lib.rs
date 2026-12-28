@@ -184,6 +184,8 @@ pub struct PlatformHooks {
     /// Links to people and rooms ([`caelum_core::AppInfo::scheme`]) that the
     /// system opened the app with.
     pub links: Option<async_channel::Receiver<String>>,
+    /// What the user shared from other apps, for a conversation (Android).
+    pub shared: Option<async_channel::Receiver<Shared>>,
     /// Keeps the app connected while it is in the background, with `true`
     /// while any account is signed in (Android's foreground service).
     pub keep_alive: Option<Arc<dyn Fn(bool)>>,
@@ -226,6 +228,17 @@ pub struct PlatformHooks {
     /// Takes part in calls. Without it, the user cannot call, and nobody
     /// who calls rings.
     pub calls: Option<Rc<dyn CallDevice>>,
+}
+
+/// See [`PlatformHooks::shared`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Shared {
+    /// A text, or a link.
+    pub text: String,
+    /// Copies of the files, for this app to keep.
+    pub files: Vec<std::path::PathBuf>,
+    /// How many files could not be read.
+    pub unread: usize,
 }
 
 /// See [`PlatformHooks::draws_emoji`].

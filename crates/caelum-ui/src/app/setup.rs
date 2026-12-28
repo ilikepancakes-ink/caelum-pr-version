@@ -284,6 +284,7 @@ impl CaelumApp {
             kept_alive: None,
             compact: false,
             link_to_follow: None,
+            to_share: None,
             zoom: zoom::factor(),
             menu_last: None,
             list_returned: None,
@@ -339,6 +340,17 @@ impl CaelumApp {
                 while let Ok(link) = links.recv().await {
                     let alive =
                         this.update_in(cx, |this, window, cx| this.opened_with(&link, window, cx));
+                    if alive.is_err() {
+                        break;
+                    }
+                }
+            }));
+        }
+        if let Some(shared) = hooks.shared.clone() {
+            tasks.push(cx.spawn_in(window, async move |this, cx| {
+                while let Ok(shared) = shared.recv().await {
+                    let alive =
+                        this.update_in(cx, |this, window, cx| this.shared_with(shared, window, cx));
                     if alive.is_err() {
                         break;
                     }
@@ -535,6 +547,7 @@ impl CaelumApp {
                 this.follow_room_form(window, cx);
                 this.follow_page(window, cx);
                 this.follow_waiting_link(window, cx);
+                this.offer_waiting_share(window, cx);
             }),
             cx.subscribe_in(chat, window, |this, _, event: &ChatEvent, window, cx| {
                 this.chat_event(event, window, cx)

@@ -205,6 +205,7 @@ mod rooms;
 mod row_menu;
 mod search;
 mod setup;
+mod share;
 mod shortcuts;
 mod sidebar;
 mod spaces;
@@ -291,6 +292,8 @@ pub struct CaelumApp {
     /// The link the app was opened with, until an account that is connected
     /// can follow it.
     link_to_follow: Option<caelum_core::ChatLink>,
+    /// What another app shared, until an account can send it.
+    to_share: Option<crate::Shared>,
     /// The zoom factor the timeline was last measured at.
     zoom: f32,
     /// The menu last open, shown while it fades away.

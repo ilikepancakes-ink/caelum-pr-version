@@ -110,6 +110,9 @@ What both apps do is below. Their READMEs say what each does besides:
   the account menu. **Settings → Notifications → While the app is closed** makes
   closing the window quit instead, and starts the app, without its window,
   when you sign in to the computer.
+- On Android, share text, links, pictures and other files into the app from
+  other apps: pick a conversation, and they wait in its composer until you
+  send them.
 - On Android, the app stays connected in the background while an account is
   signed in, through a foreground service with a silent "Connected"
   notification. It can stay connected after it is closed too, and after the

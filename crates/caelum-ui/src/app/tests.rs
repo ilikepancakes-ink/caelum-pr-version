@@ -2947,6 +2947,84 @@ fn the_link_the_app_was_opened_with_waits_for_an_account(cx: &mut TestAppContext
     assert_eq!(connected.as_deref(), Some("@bo:example.org"));
 }
 
+/// What another app shared goes to the conversation the user picks, after
+/// what they wrote there, and is not sent.
+#[gpui::test]
+fn what_is_shared_goes_into_the_composer_of_a_conversation(cx: &mut TestAppContext) {
+    let (mut cx, app, chat, rx, dir, id) = chat_fixture(cx);
+    let file = dir.path().join("notes.txt");
+    std::fs::write(&file, "notes").unwrap();
+    let there = ConversationId("!b:example.org".into());
+    chat.update(&mut cx, |chat, _| {
+        chat.set_draft((id.clone(), there.clone(), None), "Look: ")
+    });
+    let shared = crate::Shared {
+        text: " https://example.org/page\n".into(),
+        files: vec![file.clone()],
+        unread: 0,
+    };
+    app.update_in(&mut cx, |app, window, cx| {
+        app.shared_with(shared.clone(), window, cx)
+    });
+    draw(&mut cx);
+    app.update_in(&mut cx, |app, window, cx| {
+        assert!(app.switcher.shown);
+        let input = app.switcher.input.clone();
+        input.update(cx, |input, cx| input.set_value("B", window, cx));
+        app.switcher_open_chosen(window, cx);
+    });
+    draw(&mut cx);
+    let holds = |app: &CaelumApp, cx: &gpui::App| {
+        let files: Vec<_> = app.along.attached.iter().map(|f| f.path.clone()).collect();
+        (app.composer.read(cx).value().to_string(), files)
+    };
+    app.read_with(&cx, |app, cx| {
+        assert!(!app.switcher.shown);
+        assert_eq!(app.chat.read(cx).active_conversation, Some(there.clone()));
+        let text = "Look:\nhttps://example.org/page".to_owned();
+        assert_eq!(holds(app, cx), (text, vec![file.clone()]));
+    });
+    let sent = std::iter::from_fn(|| rx.try_recv().ok())
+        .any(|c| matches!(c, BackendCommand::Message(_) | BackendCommand::Media(_)));
+    assert!(!sent, "the user sends it");
+
+    // The dialog goes with Back, and nothing is left of what was shared.
+    app.update_in(&mut cx, |app, window, cx| {
+        let another = crate::Shared {
+            text: "more".into(),
+            ..Default::default()
+        };
+        app.shared_with(another, window, cx);
+        assert_eq!(app.back_target(cx), Some(BackTarget::Switcher));
+        app.system_back(window, cx);
+        assert!(!app.switcher.shown && app.to_share.is_none());
+        assert_eq!(app.back_target(cx), Some(BackTarget::Chat));
+    });
+}
+
+/// Without an account, what was shared waits for one.
+#[gpui::test]
+fn what_is_shared_waits_for_an_account(cx: &mut TestAppContext) {
+    let (mut cx, app, chat, _rx, _dir, _id) = chat_fixture(cx);
+    chat.update(&mut cx, |chat, _| chat.accounts[0].signing_in = true);
+    let shared = crate::Shared {
+        text: "hello".into(),
+        ..Default::default()
+    };
+    app.update_in(&mut cx, |app, window, cx| {
+        app.shared_with(shared, window, cx)
+    });
+    draw(&mut cx);
+    assert!(!app.read_with(&cx, |app, _| app.switcher.shown));
+    assert!(chat.read_with(&cx, |chat, _| chat.notice.is_some()));
+    chat.update(&mut cx, |chat, cx| {
+        chat.accounts[0].signing_in = false;
+        cx.notify();
+    });
+    draw(&mut cx);
+    assert!(app.read_with(&cx, |app, _| app.switcher.shown));
+}
+
 /// The commands about rooms the app sent, in order.
 fn room_commands(rx: &async_channel::Receiver<BackendCommand>) -> Vec<RoomCommand> {
     std::iter::from_fn(|| rx.try_recv().ok())
