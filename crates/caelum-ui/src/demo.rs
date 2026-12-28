@@ -9,9 +9,9 @@ use caelum_core::{
     AccountEvent, Attachment, AttachmentKind, BackendEvent, ContactStatus, Conversation,
     ConversationId, ConversationKind, ConversationSecurity, DeviceKey, EncryptionEvent,
     IdentityTrust, Invite, KeyTrust, LinkPreview, LinkPreviewResult, MediaEvent, Message,
-    MessageKind, MessageState, OwnPresence, PeerIdentity, Poll, PollAnswer, Presence, Protocol,
-    Reaction, Reader, ReplyPreview, RoomEvent, SettingsField, SettingsForm, SettingsInput, Space,
-    SpaceChild, TimelineEvent, now_ms,
+    MessageKind, MessageState, OmemoVersion, OwnPresence, PeerIdentity, Poll, PollAnswer, Presence,
+    Protocol, Reaction, Reader, ReplyPreview, RoomEvent, SettingsField, SettingsForm,
+    SettingsInput, Space, SpaceChild, TimelineEvent, now_ms,
 };
 use gpui::{App, Entity};
 
@@ -826,6 +826,7 @@ pub fn populate(chat: &Entity<ChatState>, cx: &mut App) -> ConversationId {
                 ),
                 trust: KeyTrust::Verified,
                 active: true,
+                version: Some(OmemoVersion::Two),
             },
             DeviceKey {
                 owner: "juliet@example.net".into(),
@@ -835,6 +836,7 @@ pub fn populate(chat: &Entity<ChatState>, cx: &mut App) -> ConversationId {
                 ),
                 trust: KeyTrust::Undecided,
                 active: true,
+                version: Some(OmemoVersion::Legacy),
             },
             DeviceKey {
                 owner: "me@example.net".into(),
@@ -844,6 +846,7 @@ pub fn populate(chat: &Entity<ChatState>, cx: &mut App) -> ConversationId {
                 ),
                 trust: KeyTrust::Blind,
                 active: true,
+                version: Some(OmemoVersion::Two),
             },
         ],
     };

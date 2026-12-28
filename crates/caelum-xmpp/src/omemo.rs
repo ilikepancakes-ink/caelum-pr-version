@@ -21,7 +21,7 @@ use web_time::Instant;
 use anyhow::{Result, anyhow};
 use caelum_core::{
     BackendContext, ConversationId, ConversationSecurity, DeviceKey, EncryptionEvent, KeyTrust,
-    MessageState, RoomEvent, secret_keys,
+    MessageState, OmemoVersion, RoomEvent, secret_keys,
 };
 use caelum_omemo::{Omemo, Trust, Version, cache_key, xml as oxml};
 use tokio_xmpp::jid::{BareJid, Jid};
@@ -176,6 +176,13 @@ pub(crate) fn trust_to_core(trust: Trust) -> KeyTrust {
         Trust::Blind => KeyTrust::Blind,
         Trust::Verified => KeyTrust::Verified,
         Trust::Untrusted => KeyTrust::Untrusted,
+    }
+}
+
+fn version_to_core(version: Version) -> OmemoVersion {
+    match version {
+        Version::Legacy => OmemoVersion::Legacy,
+        Version::Two => OmemoVersion::Two,
     }
 }
 
@@ -1358,6 +1365,7 @@ impl Session {
                     fingerprint: d.fingerprint,
                     trust: trust_to_core(d.trust),
                     active: d.active,
+                    version: d.version.map(version_to_core),
                 })
                 .collect()
         };

@@ -85,7 +85,8 @@ and XEPs one by one, as [`vireo.doap`](vireo.doap) does for machines (XEP-0453).
   holds for both. It turns on by itself once a contact, or a room member, has
   OMEMO devices, and never falls back to sending unencrypted. Files are
   encrypted too (XEP-0448, XEP-0454). The lock in a chat's header shows
-  fingerprints to verify, and turns encryption off or on for that chat.
+  fingerprints to verify and which OMEMO version each device gets, and turns
+  encryption off or on for that chat.
 - Message Carbons, so messages sent from other clients show up too, and those
   from while Vireo was closed are fetched from the archive.
 - History from the server archive (MAM), which search also asks where the

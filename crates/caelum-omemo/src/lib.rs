@@ -128,6 +128,8 @@ pub struct DeviceInfo {
     pub trust: Trust,
     /// Listed in the owner's current device list.
     pub active: bool,
+    /// The version messages to it are encrypted in, once there is a session.
+    pub version: Option<Version>,
 }
 
 /// What [`Omemo::decrypt`] found.
@@ -885,6 +887,7 @@ impl Omemo {
                     fingerprint: device.and_then(|d| d.identity).map(|k| k.fingerprint()),
                     trust: device.map_or_else(|| contact.new_device_trust(), |d| d.trust),
                     active: contact.is_active(id),
+                    version: contact.session_version(id),
                 }
             })
             .collect();
@@ -1125,6 +1128,7 @@ mod tests {
             wanted,
             vec![(Version::Legacy, legacy_only), (Version::Two, both)]
         );
+        assert!(alice.devices(BOB).iter().all(|d| d.version.is_none()));
         alice
             .build_session(BOB, both, &bob.bundle(Version::Two))
             .unwrap();
@@ -1135,6 +1139,10 @@ mod tests {
         let version_of = |id| recipients.iter().find(|r| r.device == id).unwrap().version;
         assert_eq!(version_of(both), Version::Two);
         assert_eq!(version_of(legacy_only), Version::Legacy);
+        // The UI is told the same.
+        for device in alice.devices(BOB) {
+            assert_eq!(device.version, Some(version_of(device.id)));
+        }
 
         // One message becomes one element per version.
         let two = alice

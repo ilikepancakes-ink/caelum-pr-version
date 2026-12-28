@@ -1930,6 +1930,15 @@ pub enum KeyTrust {
     Untrusted,
 }
 
+/// The version of OMEMO messages to a device are encrypted in (XMPP).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OmemoVersion {
+    /// XEP-0384 version 0.3.
+    Legacy,
+    /// XEP-0384 version 0.8 and later.
+    Two,
+}
+
 /// One device's encryption key, as the security panel lists it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeviceKey {
@@ -1941,6 +1950,9 @@ pub struct DeviceKey {
     pub trust: KeyTrust,
     /// Listed among the owner's current devices.
     pub active: bool,
+    /// What messages to it are encrypted in, once there is a session with
+    /// it.
+    pub version: Option<OmemoVersion>,
 }
 
 /// What the user can see and change about a conversation beyond its list

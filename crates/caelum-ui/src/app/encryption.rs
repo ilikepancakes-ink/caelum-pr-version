@@ -5,8 +5,8 @@
 //! changes of it.
 
 use caelum_core::{
-    Conversation, ConversationSecurity, IdentityChange, IdentityTrust, KeyTrust, PeerIdentity,
-    group_fingerprint,
+    Conversation, ConversationSecurity, IdentityChange, IdentityTrust, KeyTrust, OmemoVersion,
+    PeerIdentity, group_fingerprint,
 };
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -337,6 +337,10 @@ impl CaelumApp {
             if !device.active {
                 label.push_str(" · no longer in use");
             }
+            if let Some(version) = device.version {
+                label.push_str(" · ");
+                label.push_str(version_label(version));
+            }
             let key = format!("{}/{}", device.owner, device.device);
             // Their words end where the close button above does.
             let mut chips = chip_row().flex_none().flex_nowrap().chip_words_at_end();
@@ -640,6 +644,13 @@ impl CaelumApp {
 }
 
 /// What a device's trust means, in a few words.
+fn version_label(version: OmemoVersion) -> &'static str {
+    match version {
+        OmemoVersion::Legacy => "Legacy OMEMO",
+        OmemoVersion::Two => "OMEMO 2",
+    }
+}
+
 pub(super) fn trust_label(trust: KeyTrust) -> &'static str {
     match trust {
         KeyTrust::Undecided => "Not trusted yet",
