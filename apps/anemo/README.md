@@ -20,13 +20,14 @@ spec features and MSCs one by one.
 - **Forgot your password?** sets a new one with the help of an email, on servers
   that send one.
 - Signing in with a code (the OAuth 2.0 device authorization grant): choose
-  **Use a browser on another device**, open the page Anemo shows on any phone
-  or computer, enter the code and approve the sign-in there. For devices whose
-  own browser can't come back to Anemo.
+  **Other ways to sign in** and **Use a browser on another device**, open the
+  page Anemo shows on any phone or computer, enter the code and approve the
+  sign-in there. For devices whose own browser can't come back to Anemo.
 - QR sign-in (MSC4108, MSC4388) on servers with OAuth device authorization, which also
   passes on your encryption keys. Either device shows the code: enter your
-  homeserver and choose **Show a QR code to scan** on the new device, or
-  **Scan a QR code** there where it has a camera. The device that is signed in
+  homeserver and choose, under **Other ways to sign in**, **Show a QR code to
+  scan** on the new device, or **Scan a QR code** there where it has a camera.
+  The device that is signed in
   needs to be verified, with recovery set up, and offers both in **Encryption
   and recovery** from the key button. Type the two digits one device shows on
   the other, and approve the sign-in in the browser.

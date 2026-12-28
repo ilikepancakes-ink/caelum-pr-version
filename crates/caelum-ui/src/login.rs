@@ -141,6 +141,8 @@ pub struct LoginView {
     error: Option<String>,
     /// Whether the server field shows when it is not needed.
     show_server: bool,
+    /// Whether the ways to sign in with another device show.
+    show_ways: bool,
     /// Whether the password shows as typed rather than as dots.
     password_shown: bool,
     logo: Arc<Image>,
@@ -286,6 +288,7 @@ impl LoginView {
             hooks,
             error: None,
             show_server: false,
+            show_ways: false,
             password_shown: false,
             logo: Arc::new(Image::from_bytes(
                 ImageFormat::Svg,
@@ -727,6 +730,72 @@ impl Render for LoginView {
         let can_show_server = !show_server && !again;
         let can_forget = protocol.capabilities().password_reset && self.form == Form::SignIn;
         let other_ways = protocol.capabilities().browser_sign_in && !resetting;
+        // Those that take another device, which few come for.
+        let mut ways: Vec<AnyElement> = Vec::new();
+        if other_ways && !register {
+            let pending = self.pending;
+            // A web page is a browser already.
+            if !cfg!(target_family = "wasm") {
+                ways.push(way(
+                    "login-code",
+                    Icon::MonitorSmartphone,
+                    "Use a browser on another device",
+                    pending,
+                    &palette,
+                    cx.listener(|this, _, _, cx| this.sign_in(Way::Code, cx)),
+                ));
+            }
+            if !again {
+                ways.push(way(
+                    "login-show-qr",
+                    Icon::QrCode,
+                    "Show a QR code to scan",
+                    pending,
+                    &palette,
+                    cx.listener(|this, _, window, cx| {
+                        this.digits
+                            .update(cx, |input, cx| input.set_value("", window, cx));
+                        this.sign_in(Way::Qr, cx)
+                    }),
+                ));
+            }
+            if !again && self.chat.read(cx).can_scan_qr() {
+                ways.push(way(
+                    "login-qr",
+                    Icon::QrCode,
+                    "Scan a QR code",
+                    pending,
+                    &palette,
+                    cx.listener(|this, _, _, cx| this.scan_login(cx)),
+                ));
+            }
+        }
+        // One takes no more room than the words that would hide it.
+        let folded = ways.len() > 1 && !self.show_ways;
+        // To another form, first thing: who has no account need not read on.
+        let to_form = (!again || resetting).then(|| {
+            let (label, form) = match self.form {
+                Form::SignIn => ("Create an account", Form::Register),
+                Form::Register => ("I already have an account", Form::SignIn),
+                Form::Reset => ("Back to signing in", Form::SignIn),
+            };
+            let new = (self.form == Form::SignIn).then(|| format!("New to {}?", protocol.label()));
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_x_2()
+                .t_small()
+                .text_color(palette.muted_foreground)
+                .children(new)
+                .child(link("login-register", label).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.form = form;
+                        this.error = None;
+                        cx.notify();
+                    },
+                )))
+        });
         let divider = |palette: &Palette| {
             div()
                 .flex()
@@ -811,7 +880,8 @@ impl Render for LoginView {
                                                 (false, Protocol::Xmpp) => "Use your XMPP account.",
                                             },
                                         ),
-                                    ),
+                                    )
+                                    .children(to_form),
                             )
                             .when_some(self.again.as_ref(), |d, again| {
                                 d.child(
@@ -1024,24 +1094,20 @@ impl Render for LoginView {
                             )
                             .when(other_ways, |d| {
                                 d.child(divider(&palette))
-                                    .child(
-                                        icon_label_button(
-                                            "login-browser",
-                                            Icon::Globe,
-                                            if register {
-                                                "Create it on the server's page"
-                                            } else {
-                                                browser_sign_in::BUTTON
-                                            },
-                                            ButtonKind::Outline,
-                                            &palette,
-                                            cx.listener(|this, _, _, cx| {
-                                                this.sign_in(Way::Browser, cx)
-                                            }),
-                                        )
-                                        .h(target_size(40.))
-                                        .disabled(self.pending),
-                                    )
+                                    .child(way(
+                                        "login-browser",
+                                        Icon::Globe,
+                                        if register {
+                                            "Create it on the server's page"
+                                        } else {
+                                            browser_sign_in::BUTTON
+                                        },
+                                        self.pending,
+                                        &palette,
+                                        cx.listener(|this, _, _, cx| {
+                                            this.sign_in(Way::Browser, cx)
+                                        }),
+                                    ))
                                     .child(
                                         // Close under the button it explains.
                                         div()
@@ -1055,85 +1121,17 @@ impl Render for LoginView {
                                                 browser_sign_in::HINT
                                             }),
                                     )
-                                    // A web page is a browser already.
-                                    .when(!register && !cfg!(target_family = "wasm"), |d| {
+                                    .when(folded, |d| {
                                         d.child(
-                                            icon_label_button(
-                                                "login-code",
-                                                Icon::MonitorSmartphone,
-                                                "Use a browser on another device",
-                                                ButtonKind::Outline,
-                                                &palette,
+                                            link("login-more", "Other ways to sign in").on_click(
                                                 cx.listener(|this, _, _, cx| {
-                                                    this.sign_in(Way::Code, cx)
+                                                    this.show_ways = true;
+                                                    cx.notify();
                                                 }),
-                                            )
-                                            .h(target_size(40.))
-                                            .disabled(self.pending),
+                                            ),
                                         )
                                     })
-                                    .when(!register && !again, |d| {
-                                        d.child(
-                                            icon_label_button(
-                                                "login-show-qr",
-                                                Icon::QrCode,
-                                                "Show a QR code to scan",
-                                                ButtonKind::Outline,
-                                                &palette,
-                                                cx.listener(|this, _, window, cx| {
-                                                    this.digits.update(cx, |input, cx| {
-                                                        input.set_value("", window, cx)
-                                                    });
-                                                    this.sign_in(Way::Qr, cx)
-                                                }),
-                                            )
-                                            .h(target_size(40.))
-                                            .disabled(self.pending),
-                                        )
-                                    })
-                                    .when(
-                                        self.chat.read(cx).can_scan_qr() && !register && !again,
-                                        |d| {
-                                            d.child(
-                                                icon_label_button(
-                                                    "login-qr",
-                                                    Icon::QrCode,
-                                                    "Scan a QR code",
-                                                    ButtonKind::Outline,
-                                                    &palette,
-                                                    cx.listener(|this, _, _, cx| {
-                                                        this.scan_login(cx)
-                                                    }),
-                                                )
-                                                .h(target_size(40.))
-                                                .disabled(self.pending),
-                                            )
-                                        },
-                                    )
-                            })
-                            .when(!again || resetting, |d| {
-                                d.child(
-                                    link(
-                                        "login-register",
-                                        match self.form {
-                                            Form::SignIn => "Create an account",
-                                            Form::Register => "I already have an account",
-                                            Form::Reset => "Back to signing in",
-                                        },
-                                    )
-                                    // As far from the card's edge as its top.
-                                    .mb(px(-8.) - reach(LINK))
-                                    .on_click(cx.listener(
-                                        |this, _, _, cx| {
-                                            this.form = match this.form {
-                                                Form::SignIn => Form::Register,
-                                                Form::Register | Form::Reset => Form::SignIn,
-                                            };
-                                            this.error = None;
-                                            cx.notify();
-                                        },
-                                    )),
-                                )
+                                    .when(!folded, |d| d.children(ways))
                             }),
                     )
                     .child(
@@ -1146,6 +1144,21 @@ impl Render for LoginView {
             )
             .into_any_element()
     }
+}
+
+/// A way to sign in besides the password.
+fn way(
+    id: &'static str,
+    glyph: Icon,
+    label: &'static str,
+    pending: bool,
+    palette: &Palette,
+    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+) -> AnyElement {
+    icon_label_button(id, glyph, label, ButtonKind::Outline, palette, on_click)
+        .h(target_size(40.))
+        .disabled(pending)
+        .into_any_element()
 }
 
 impl LoginView {
@@ -1508,6 +1521,21 @@ mod tests {
 
     fn error(view: &Entity<LoginView>, cx: &VisualTestContext) -> Option<String> {
         view.read_with(cx, |view, _| view.error.clone())
+    }
+
+    #[gpui::test]
+    fn the_ways_with_another_device_show_when_asked_for(cx: &mut TestAppContext) {
+        let (mut cx, _view, _chat, _dir) = form(cx);
+        draw(&mut cx);
+        // An account is made from the top of the form.
+        let register = cx.debug_bounds("login-register").unwrap();
+        assert!(register.top() < cx.debug_bounds("login-submit").unwrap().top());
+        assert!(cx.debug_bounds("login-browser").is_some());
+        assert!(cx.debug_bounds("login-code").is_none());
+        press("login-more", &mut cx);
+        assert!(cx.debug_bounds("login-more").is_none());
+        assert!(cx.debug_bounds("login-code").is_some());
+        assert!(cx.debug_bounds("login-show-qr").is_some());
     }
 
     #[gpui::test]
