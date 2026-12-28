@@ -9,7 +9,7 @@
 //! dropped, as replies show their original separately.
 
 use caelum_core::markup::{Block, BlockKind, Rich, Span, Style};
-use ruma_html::{Html, NodeData, NodeRef};
+use ruma_html::{Html, NodeData, NodeRef, SanitizerConfig};
 
 /// Escapes text for HTML, as the Markdown renderer does.
 pub fn escape(text: &str) -> String {
@@ -135,9 +135,16 @@ fn tag_name(tag: &str) -> (&str, bool) {
     (&inner[..end], closes)
 }
 
+/// Elements inside of more others than this are left out, as the Matrix spec
+/// suggests.
+const DEEPEST: u32 = 100;
+
 /// `html` as rich text, or `None` when it has no text at all.
 pub fn rich(html: &str) -> Option<Rich> {
     let html = Html::parse(html);
+    // The builder calls itself for each level, which a stranger could make
+    // too many of. The SDK did this to messages, but not to topics.
+    html.sanitize_with(&SanitizerConfig::new().max_depth(DEEPEST));
     let mut builder = Builder::default();
     for node in html.children() {
         builder.node(&node);
@@ -519,6 +526,18 @@ mod tests {
                 )
             })
             .collect()
+    }
+
+    #[test]
+    fn nesting_has_an_end() {
+        let nested = |tag: &str, levels: usize| [&format!("<{tag}>").repeat(levels), "x"].concat();
+        let keeps = |html: &str| rich(html).is_some_and(|rich| rich.words().ends_with('x'));
+        for tag in ["div", "ul", "details"] {
+            assert!(keeps(&nested(tag, 90)), "{tag}");
+            // An event has room for many more, but this many used to be more
+            // than the stack has room for.
+            assert!(!keeps(&nested(tag, 3000)), "{tag}");
+        }
     }
 
     #[test]
