@@ -21,6 +21,7 @@ mod code_login;
 mod commands;
 mod convert;
 mod crypto;
+mod emailed;
 mod error;
 mod gallery;
 mod held;
@@ -3044,6 +3045,7 @@ mod tests {
             qr: false,
             register: false,
             token: None,
+            email: None,
             reset: None,
         }
     }

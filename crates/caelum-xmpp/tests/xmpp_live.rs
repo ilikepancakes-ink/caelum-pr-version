@@ -224,6 +224,7 @@ impl Vireo {
             qr: false,
             register: false,
             token: None,
+            email: None,
             reset: None,
         });
         Self::start_with(jid, id, mode, dir, stills)
@@ -242,6 +243,7 @@ impl Vireo {
             qr: false,
             register: true,
             token: None,
+            email: None,
             reset: None,
         });
         let dir = tempfile::tempdir().unwrap();
@@ -1103,6 +1105,7 @@ async fn a_session_replaced_on_its_resource_stays_off() {
         qr: false,
         register: false,
         token: None,
+        email: None,
         reset: None,
     });
     let second = Vireo::start(&jid, first.id.clone(), mode, tempfile::tempdir().unwrap());
@@ -3748,6 +3751,7 @@ async fn blocking_pictures_password_and_closing_the_account() {
             qr: false,
             register: false,
             token: None,
+            email: None,
             reset: None,
         }),
         tempfile::tempdir().unwrap(),

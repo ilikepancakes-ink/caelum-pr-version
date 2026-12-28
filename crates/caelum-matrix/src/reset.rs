@@ -5,32 +5,20 @@
 //! the address linked to the account, and takes the new password once the
 //! user opened the link in it.
 
-use std::time::Duration;
-
 use anyhow::{Context as _, Result, anyhow, bail};
-use caelum_core::rt::time::{Instant, sleep};
-use caelum_core::{BackendContext, BackendEvent, PasswordReset};
+use caelum_core::{BackendContext, PasswordReset};
 use matrix_sdk::ruma::api::client::account::{
     change_password, request_password_change_token_via_email,
 };
 use matrix_sdk::ruma::api::client::uiaa::{
-    AuthData, EmailUserIdentifier, MatrixUserIdentifier, MsisdnUserIdentifier,
-    ThirdpartyIdCredentials, UiaaInfo, UserIdentifier,
+    EmailUserIdentifier, MatrixUserIdentifier, MsisdnUserIdentifier, UiaaInfo, UserIdentifier,
 };
 use matrix_sdk::ruma::api::error::ErrorKind;
 use matrix_sdk::ruma::{ClientSecret, UInt};
 use matrix_sdk::{Client, HttpError};
 
+use crate::emailed::{EMAIL, Emailed, is_email, passes};
 use crate::error::SdkResult as _;
-
-/// The step of user-interactive authentication that an email completes.
-const EMAIL: &str = "m.login.email.identity";
-
-/// How often the server is asked whether the user opened the link.
-const ASK_AGAIN: Duration = Duration::from_secs(4);
-/// How long the link may take to be opened. Servers take it for an hour or
-/// so.
-const LINK_LASTS: Duration = Duration::from_secs(60 * 60);
 
 /// Who signs in, by what they typed: a user name or ID, an email address, or
 /// a phone number with its country's code.
@@ -47,14 +35,6 @@ pub(crate) fn identifier(typed: &str) -> UserIdentifier {
         Some(number) => UserIdentifier::Msisdn(MsisdnUserIdentifier::new(number)),
         None => UserIdentifier::Matrix(MatrixUserIdentifier::new(typed.to_owned())),
     }
-}
-
-/// Whether this is an email address rather than a user name or ID, which has
-/// its `@` first.
-fn is_email(typed: &str) -> bool {
-    typed
-        .split_once('@')
-        .is_some_and(|(name, server)| !name.is_empty() && !server.is_empty())
 }
 
 /// Sets `password` as the new one of the account that the email address is
@@ -94,22 +74,10 @@ pub(crate) async fn set_password(
         ))
         .await
         .map_err(|e| refused(e, client))?;
-    ctx.events
-        .send(BackendEvent::OpenLinkInEmail(address.to_owned()));
-    let credentials = serde_json::json!({
-        "threepid_creds": ThirdpartyIdCredentials::new(sent.sid, secret),
-    });
-    let serde_json::Value::Object(credentials) = credentials else {
-        unreachable!("an object is made above");
-    };
-    let started = Instant::now();
-    while started.elapsed() < LINK_LASTS {
-        tokio::select! {
-            () = sleep(ASK_AGAIN) => {}
-            () = crate::cancelled(ctx) => bail!(crate::Cancelled),
-        }
-        let auth = AuthData::new(EMAIL, session.clone(), credentials.clone())?;
-        change.auth = Some(auth);
+    let emailed = Emailed::new(ctx, address, sent.sid, secret);
+    loop {
+        emailed.wait(ctx).await?;
+        change.auth = Some(emailed.auth(session.clone())?);
         match client.send(change.clone()).await {
             Ok(_) => return Ok(()),
             Err(e) => match e.as_uiaa_response() {
@@ -120,7 +88,6 @@ pub(crate) async fn set_password(
             },
         }
     }
-    bail!("The link in the email was not opened in time.")
 }
 
 /// Whether the server lets an email alone reset the password.
@@ -128,16 +95,6 @@ fn takes_email(info: &UiaaInfo) -> bool {
     info.flows
         .iter()
         .any(|flow| flow.stages.iter().all(|stage| stage.as_str() == EMAIL))
-}
-
-/// Whether it may go better in a moment: the network is away, as it is for
-/// an app in the background on a phone while the user reads their mail, or
-/// the server is busy.
-fn passes(error: &HttpError) -> bool {
-    match error.client_api_error_kind() {
-        Some(kind) => matches!(kind, ErrorKind::LimitExceeded(_)),
-        None => true,
-    }
 }
 
 /// Why a password could not be reset, for the user.

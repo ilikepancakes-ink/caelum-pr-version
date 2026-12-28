@@ -3336,6 +3336,7 @@ mod tests {
             qr: false,
             register: false,
             token: None,
+            email: None,
             reset: None,
         });
         let (_handle, ctx) =

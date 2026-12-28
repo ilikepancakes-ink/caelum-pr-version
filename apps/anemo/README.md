@@ -15,6 +15,8 @@ spec features and MSCs one by one.
 - Password login, with your user ID, email address or phone number, or signing in
   with the browser on servers that use OAuth 2.0 (the Matrix Authentication
   Service, MSC3861).
+- **Create an account** on servers that take new ones, with a registration token
+  or a link sent to your email address where the server asks for it.
 - **Forgot your password?** sets a new one with the help of an email, on servers
   that send one.
 - Signing in with a code (the OAuth 2.0 device authorization grant): choose

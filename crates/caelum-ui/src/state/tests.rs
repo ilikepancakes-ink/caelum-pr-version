@@ -2087,6 +2087,7 @@ fn signing_in(password: &str) -> LoginRequest {
         qr: false,
         register: false,
         token: None,
+        email: None,
         reset: None,
     }
 }

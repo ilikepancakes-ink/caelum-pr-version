@@ -4814,6 +4814,64 @@ async fn a_forgotten_password_is_reset_by_email() {
     ended(&old).await.unwrap_err();
 }
 
+/// A new account with an email address waits for the link in the server's
+/// email, and has the address.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs CAELUM_TEST_HOMESERVER, which sends mail to 127.0.0.1:8025"]
+async fn an_account_is_created_with_an_email_address() {
+    let hs = homeserver();
+    let create = |user: &str, email: &str| LoginRequest {
+        password: PASSWORD.into(),
+        register: true,
+        email: Some(email.into()),
+        ..login(&hs, user)
+    };
+    let alice = unique("alice");
+    let address = format!("{alice}@example.org");
+    let refused = Anemo::sign_in_with(create(&alice, "alice"))
+        .expect("refused", |e| match e {
+            BackendEvent::LoginFailed(reason) => Some(reason.clone()),
+            _ => None,
+        })
+        .await;
+    assert!(refused.contains("not an email address"), "{refused}");
+
+    let mail = mail_server().await;
+    let anemo = Anemo::sign_in_with(create(&alice, &address));
+    let body = tokio::time::timeout(STEP, mail_to(&mail, &address))
+        .await
+        .expect("the mail");
+    let told = anemo.expect("told to open the link", |e| match e {
+        BackendEvent::OpenLinkInEmail(to) => Some(to.clone()),
+        _ => None,
+    });
+    assert_eq!(told.await, address);
+    // The server is asked once before the link is open.
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let http = matrix_sdk::reqwest::Client::new();
+    let opened = http.get(format!("{hs}{}", link_in(&body))).send().await;
+    assert!(opened.unwrap().status().is_success());
+    let user = anemo
+        .expect("signed in", |e| match e {
+            BackendEvent::LoggedIn { user_id } => Some(user_id.clone()),
+            BackendEvent::LoginFailed(reason) => panic!("{reason}"),
+            _ => None,
+        })
+        .await;
+    assert_eq!(user, format!("@{alice}:localhost"));
+    anemo.handle.send(AccountCommand::ListAddresses);
+    let linked = anemo
+        .expect("the address", |e| match e {
+            BackendEvent::Account(AccountEvent::Addresses(list)) => Some(list.clone()),
+            _ => None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(linked.len(), 1);
+    assert_eq!(linked[0].address, address);
+    anemo.stop().await;
+}
+
 /// All sessions end at once, the one that asked for it too.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs CAELUM_TEST_HOMESERVER"]

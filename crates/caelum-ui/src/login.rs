@@ -117,7 +117,7 @@ pub struct LoginView {
     /// A registration token, for servers that ask one to create accounts.
     token: Entity<InputState>,
     form: Form,
-    /// The address the email for a new password goes to.
+    /// The address the email for a new password or a new account goes to.
     email: Entity<InputState>,
     /// Whether a new password signs the account's other devices out.
     sign_out_others: bool,
@@ -444,36 +444,63 @@ impl LoginView {
         self.sign_in(Way::Password, cx);
     }
 
+    /// What the form says.
+    fn request(&self, way: Way, cx: &gpui::App) -> LoginRequest {
+        let typed = |input: &Entity<InputState>| input.read(cx).value().trim().to_string();
+        let capabilities = self.protocol.capabilities();
+        let resetting = self.form == Form::Reset;
+        let register = self.form == Form::Register;
+        let email = typed(&self.email);
+        let token = typed(&self.token);
+        LoginRequest {
+            protocol: self.protocol,
+            user: match &self.again {
+                Some(again) => again.user_id.clone(),
+                None if resetting => email.clone(),
+                None => typed(&self.user),
+            },
+            // Its own server is known.
+            server: match &self.again {
+                Some(_) => String::new(),
+                None => typed(&self.server),
+            },
+            password: match way {
+                Way::Password => self.password.read(cx).value().to_string(),
+                _ => String::new(),
+            },
+            browser: way == Way::Browser,
+            code: way == Way::Code,
+            qr: way == Way::Qr,
+            register,
+            token: (register && capabilities.registration_tokens && !token.is_empty())
+                .then_some(token),
+            email: (register && capabilities.registration_email && !email.is_empty())
+                .then(|| email.clone()),
+            reset: resetting.then(|| PasswordReset {
+                email,
+                sign_out_others: self.sign_out_others && self.can_sign_out_others(),
+            }),
+        }
+    }
+
     /// Signs in with the password, on the homeserver's web page, with a
     /// code entered on another device, or with a QR code scanned there.
     fn sign_in(&mut self, way: Way, cx: &mut Context<Self>) {
         if self.pending {
             return;
         }
-        let resetting = self.form == Form::Reset;
-        let register = self.form == Form::Register;
-        let email = self.email.read(cx).value().trim().to_string();
-        let user = match &self.again {
-            Some(again) => again.user_id.clone(),
-            None if resetting => email.clone(),
-            None => self.user.read(cx).value().trim().to_string(),
-        };
-        // Its own server is known.
-        let server = match &self.again {
-            Some(_) => String::new(),
-            None => self.server.read(cx).value().trim().to_string(),
-        };
-        let password = self.password.read(cx).value().to_string();
+        let request = self.request(way, cx);
         // Away from the form, the server's page asks who the user is.
         let browser = way != Way::Password;
-        if browser && user.is_empty() && server.is_empty() {
+        if browser && request.user.is_empty() && request.server.is_empty() {
             self.error = Some("Enter your full user ID, or your homeserver.".into());
             self.show_server = true;
             cx.notify();
             return;
         }
-        let nobody = user.is_empty() || (resetting && email.is_empty());
-        if !browser && (nobody || password.is_empty()) {
+        let nobody =
+            request.user.is_empty() || request.reset.as_ref().is_some_and(|r| r.email.is_empty());
+        if !browser && (nobody || request.password.is_empty()) {
             let error = match (self.form, &self.again) {
                 (Form::Reset, _) => "Enter your email address and a new password.",
                 (Form::Register, _) => "Choose a user name and a password.",
@@ -484,41 +511,22 @@ impl LoginView {
             cx.notify();
             return;
         }
-        if resetting && self.again.is_none() && server.is_empty() {
+        if request.reset.is_some() && self.again.is_none() && request.server.is_empty() {
             self.error = Some("Enter the homeserver your account is on.".into());
             cx.notify();
             return;
         }
-        if register
+        if request.register
             && self.protocol.capabilities().bare_user_names
             && !browser
-            && server.is_empty()
-            && !user.contains(':')
+            && request.server.is_empty()
+            && !request.user.contains(':')
         {
             self.error = Some("Enter the homeserver to create the account on.".into());
             self.show_server = true;
             cx.notify();
             return;
         }
-        let token = self.token.read(cx).value().trim().to_string();
-        let request = LoginRequest {
-            protocol: self.protocol,
-            user,
-            server,
-            password: if browser { String::new() } else { password },
-            browser: way == Way::Browser,
-            code: way == Way::Code,
-            qr: way == Way::Qr,
-            register,
-            token: (register
-                && self.protocol.capabilities().registration_tokens
-                && !token.is_empty())
-            .then_some(token),
-            reset: resetting.then(|| PasswordReset {
-                email,
-                sign_out_others: self.sign_out_others && self.can_sign_out_others(),
-            }),
-        };
         self.pending = true;
         self.qr_login = way == Way::Qr;
         self.error = None;
@@ -870,6 +878,34 @@ impl Render for LoginView {
                                 cx,
                             ))
                             .when(
+                                register && protocol.capabilities().registration_email,
+                                |d| {
+                                    d.child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .gap_1()
+                                            .child(text_field(
+                                                "login-email",
+                                                "Email address",
+                                                &self.email,
+                                                &palette,
+                                                window,
+                                                cx,
+                                            ))
+                                            .child(
+                                                div()
+                                                    .t_meta()
+                                                    .text_color(palette.muted_foreground)
+                                                    .child(
+                                                        "Only if your server asks, or to reset a \
+                                                         forgotten password later.",
+                                                    ),
+                                            ),
+                                    )
+                                },
+                            )
+                            .when(
                                 register && protocol.capabilities().registration_tokens,
                                 |d| {
                                     d.child(text_field(
@@ -1153,6 +1189,25 @@ impl LoginView {
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let app = app_name();
+        let (text, no_email) = if self.form == Form::Register {
+            (
+                format!(
+                    "Your server sent an email to {address}. Open the link in it, on any device. \
+                     {app} then creates your account."
+                ),
+                "No email? Look among your spam, or check the address.",
+            )
+        } else {
+            (
+                format!(
+                    "If your account has the address {address}, your server sent an email there. \
+                     Open the link in it and confirm, on any device. {app} then signs you in with \
+                     your new password."
+                ),
+                "No email? Look among your spam, or try another address of yours.",
+            )
+        };
         div()
             .id("login-email-wait")
             .size_full()
@@ -1180,16 +1235,13 @@ impl LoginView {
                             .bg(palette.surface)
                             .text_color(palette.foreground)
                             .child(div().t_heading().child("Check your email"))
-                            .child(div().t_small().child(format!(
-                                "If your account has the address {address}, your server sent an \
-                                 email there. Open the link in it and confirm, on any device. {} \
-                                 then signs you in with your new password.",
-                                app_name()
-                            )))
-                            .child(div().t_small().text_color(palette.muted_foreground).child(
-                                "No email? Look among your spam, or try another address \
-                                         of yours.",
-                            ))
+                            .child(div().t_small().child(text))
+                            .child(
+                                div()
+                                    .t_small()
+                                    .text_color(palette.muted_foreground)
+                                    .child(no_email),
+                            )
                             .child(
                                 div().flex().child(
                                     button(
@@ -1495,6 +1547,35 @@ mod tests {
         assert!(cx.debug_bounds("login-submit").is_some());
         press("login-register", &mut cx);
         assert!(cx.debug_bounds("login-browser").is_some());
+    }
+
+    #[gpui::test]
+    fn an_account_is_created_with_an_email_address(cx: &mut TestAppContext) {
+        let (mut cx, view, chat, _dir) = form(cx);
+        draw(&mut cx);
+        let email = |view: &Entity<LoginView>, cx: &VisualTestContext| {
+            view.read_with(cx, |view, cx| view.request(Way::Password, cx).email)
+        };
+        press("login-register", &mut cx);
+        type_into(&view, |v| &v.user, "ana", &mut cx);
+        type_into(&view, |v| &v.server, "example.org", &mut cx);
+        type_into(&view, |v| &v.password, "a good one", &mut cx);
+        // Servers that need none do not get one.
+        assert_eq!(email(&view, &cx), None);
+        type_into(&view, |v| &v.email, " ana@mail.example ", &mut cx);
+        assert_eq!(email(&view, &cx).as_deref(), Some("ana@mail.example"));
+        press("login-submit", &mut cx);
+        assert_eq!(error(&view, &cx), None);
+        let account = chat.read_with(&cx, |chat, _| chat.accounts[0].id.clone());
+        let sent = BackendEvent::OpenLinkInEmail("ana@mail.example".into());
+        chat.update(&mut cx, |chat, cx| chat.apply_test_event(account, sent, cx));
+        draw(&mut cx);
+        // The address is there to be corrected.
+        press("login-email-cancel", &mut cx);
+        assert_eq!(email(&view, &cx).as_deref(), Some("ana@mail.example"));
+        // It is of no use for signing in.
+        press("login-register", &mut cx);
+        assert_eq!(email(&view, &cx), None);
     }
 
     #[gpui::test]

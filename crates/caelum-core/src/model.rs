@@ -68,6 +68,7 @@ impl Protocol {
                 gives_own_rank: true,
                 browser_sign_in: true,
                 registration_tokens: true,
+                registration_email: true,
                 bare_user_names: true,
                 polls: true,
                 named_places: true,
@@ -113,6 +114,7 @@ impl Protocol {
                 gives_own_rank: false,
                 browser_sign_in: false,
                 registration_tokens: false,
+                registration_email: false,
                 bare_user_names: false,
                 polls: false,
                 named_places: false,
@@ -193,6 +195,8 @@ pub struct Capabilities {
     pub browser_sign_in: bool,
     /// Servers may ask for a token to create an account.
     pub registration_tokens: bool,
+    /// Servers may ask for an email address to create an account.
+    pub registration_email: bool,
     /// A user name without its server can sign in, given the server.
     pub bare_user_names: bool,
     /// The user can start polls.
@@ -263,6 +267,7 @@ impl Capabilities {
         gives_own_rank: false,
         browser_sign_in: false,
         registration_tokens: false,
+        registration_email: false,
         bare_user_names: false,
         polls: false,
         named_places: false,
@@ -1831,6 +1836,9 @@ pub struct LoginRequest {
     /// Matrix: the registration token a server that asks for one gave the
     /// user.
     pub token: Option<String>,
+    /// Matrix: the email address of the account to create, which the server
+    /// may ask for and links to it.
+    pub email: Option<String>,
     /// Matrix: set `password` as the new one first, for a user who forgot
     /// theirs.
     pub reset: Option<PasswordReset>,

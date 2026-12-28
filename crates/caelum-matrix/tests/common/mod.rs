@@ -35,6 +35,7 @@ pub fn login(server: &str, user: &str) -> LoginRequest {
         qr: false,
         register: false,
         token: None,
+        email: None,
         reset: None,
     }
 }
