@@ -18,8 +18,8 @@ use caelum_core::{
     EncryptionStatus, Features, IdentityChange, ImagePack, InviteFilter, InviteRules, KeyTrust,
     LinkedAddress, LoginRequest, MediaCommand, MediaPreviews, Member, Message, MessageCommand,
     MessageKind, MessageState, Notification, NotifyLevel, OwnPresence, PackChange, PolicyList,
-    PreviewSource, PreviewedLink, Protocol, PushEndpoint, ResetAuth, RoomCommand, Runtime,
-    SessionEnd, SignInCode, SignInQr, Space, SpaceChild, Standing, StartMode, Storage,
+    PreviewSource, PreviewedLink, Protocol, PushEndpoint, ResetAuth, Revision, RoomCommand,
+    Runtime, SessionEnd, SignInCode, SignInQr, Space, SpaceChild, Standing, StartMode, Storage,
     ThreadCommand, Timeline, Timelines, VerificationPeer, VerificationStage, account_channels,
 };
 use gpui::{Context, EventEmitter, Task};
@@ -631,6 +631,15 @@ pub enum ChatEvent {
     SaveFailed(PathBuf),
 }
 
+/// What an edited message of a conversation said before.
+pub struct Revisions {
+    conversation: ConversationId,
+    pub message: Message,
+    /// Oldest first, or why they cannot show; `None` until the backend
+    /// answers.
+    pub listed: Option<Result<Vec<Revision>, String>>,
+}
+
 /// The image of a message, as shown in its bubble.
 #[derive(Clone)]
 pub enum Preview {
@@ -772,6 +781,8 @@ pub struct ChatState {
     pub previewed_person: Option<String>,
     /// The settings of a room the user changes (XMPP).
     pub room_form: Option<RoomForm>,
+    /// What an edited message said before, while the user looks at that.
+    revisions: Option<Revisions>,
     /// The search of the open conversation, while it shows.
     pub search: Option<Search>,
     /// The public room directory, while the user browses it.
@@ -906,6 +917,7 @@ impl ChatState {
             previewed: None,
             previewed_person: None,
             room_form: None,
+            revisions: None,
             search: None,
             directory: None,
             list_filter: ListFilter::All,
@@ -2073,6 +2085,7 @@ impl ChatState {
         self.thread = None;
         self.past = None;
         self.thread_list = None;
+        self.revisions = None;
         if let (Some(conversation), Some(account)) =
             (self.active_conversation.take(), self.active_mut())
         {
@@ -2787,6 +2800,47 @@ impl ChatState {
         self.capabilities()
             .makes_links
             .then(|| ChatLink::to_message(id, event, via))
+    }
+
+    /// Whether the user can see what a message of the open conversation said
+    /// before.
+    pub fn has_history(&self, message: &Message) -> bool {
+        self.capabilities().edit_history
+            && message.edited
+            && message.event_id.is_some()
+            && message.kind != MessageKind::Redacted
+    }
+
+    /// Shows what a message of the open conversation said before, once the
+    /// backend has it.
+    pub fn show_revisions(&mut self, message: Message, cx: &mut Context<Self>) {
+        let (Some(conversation), Some(event_id)) =
+            (self.active_conversation.clone(), message.event_id.clone())
+        else {
+            return;
+        };
+        self.send_active(MessageCommand::ListRevisions {
+            conversation: conversation.clone(),
+            event_id,
+        });
+        self.revisions = Some(Revisions {
+            conversation,
+            message,
+            listed: None,
+        });
+        cx.notify();
+    }
+
+    /// What the dialog about a message's edits shows, if it is open.
+    pub fn open_revisions(&self) -> Option<&Revisions> {
+        let open = self.active_conversation.as_ref();
+        let shown = self.revisions.as_ref();
+        shown.filter(|shown| open == Some(&shown.conversation))
+    }
+
+    pub fn close_revisions(&mut self, cx: &mut Context<Self>) {
+        self.revisions = None;
+        cx.notify();
     }
 
     /// Creates a group chat on the active account; the backend reports it

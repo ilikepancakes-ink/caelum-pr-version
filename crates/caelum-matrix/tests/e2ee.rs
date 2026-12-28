@@ -54,7 +54,9 @@ use matrix_sdk::ruma::events::relation::Thread;
 use matrix_sdk::ruma::events::room::history_visibility::{
     HistoryVisibility, RoomHistoryVisibilityEventContent,
 };
-use matrix_sdk::ruma::events::room::message::{MessageType, Relation, RoomMessageEventContent};
+use matrix_sdk::ruma::events::room::message::{
+    MessageType, Relation, ReplacementMetadata, RoomMessageEventContent,
+};
 use matrix_sdk::ruma::events::{
     AnySyncMessageLikeEvent, AnySyncTimelineEvent, InitialStateEvent, SyncMessageLikeEvent,
 };
@@ -1700,6 +1702,31 @@ async fn edit_and_delete_own_messages() {
         matches!(message.content.relates_to, Some(Relation::Replacement(_)))
     })
     .await;
+
+    // Both versions are there to look at, but not what someone else made up.
+    let event_id = expect_timeline(&anemo, "the edit's message", &id, |messages| {
+        messages.iter().find(|m| m.id == typo)?.event_id.clone()
+    })
+    .await;
+    let made_up = RoomMessageEventContent::text_plain("something else").make_replacement(
+        ReplacementMetadata::new(event_id.as_str().try_into().unwrap(), None),
+    );
+    room.send(made_up).await.unwrap();
+    anemo.handle.send(MessageCommand::ListRevisions {
+        conversation: id.clone(),
+        event_id: event_id.clone(),
+    });
+    let said = anemo
+        .expect("what the message said", |e| match e {
+            BackendEvent::Timeline(TimelineEvent::Revisions {
+                message, result, ..
+            }) if *message == event_id => Some(result.clone().unwrap()),
+            _ => None,
+        })
+        .await;
+    let texts: Vec<_> = said.iter().map(|said| said.body.as_deref()).collect();
+    assert_eq!(texts, [Some("teh typo"), Some("the typo, fixed")]);
+    assert!(said[0].timestamp_ms <= said[1].timestamp_ms);
 
     anemo.handle.send(MessageCommand::DeleteMessage {
         conversation: id.clone(),

@@ -24,6 +24,8 @@ pub(super) enum BackTarget {
     Why,
     RoomForm,
     Preview,
+    /// What a message said before its edits.
+    Revisions,
     AddBox,
     RoomSettings,
     /// A space's rooms, or a server's.
@@ -192,6 +194,8 @@ impl CaelumApp {
             Some(BackTarget::RoomForm)
         } else if signed_in && (chat.previewed.is_some() || chat.previewed_person.is_some()) {
             Some(BackTarget::Preview)
+        } else if signed_in && chat.open_revisions().is_some() {
+            Some(BackTarget::Revisions)
         } else if signed_in && self.add_box.is_some() {
             Some(BackTarget::AddBox)
         } else if signed_in && self.open.show_settings {
@@ -233,6 +237,7 @@ impl CaelumApp {
             BackTarget::Why => self.rooms.why = None,
             BackTarget::RoomForm => self.chat.update(cx, |chat, cx| chat.close_room_form(cx)),
             BackTarget::Preview => self.leave_preview(window, cx),
+            BackTarget::Revisions => self.chat.update(cx, |chat, cx| chat.close_revisions(cx)),
             BackTarget::Page => self.close_page(cx),
             BackTarget::SignIn => self.login.update(cx, |login, cx| login.cancel_pending(cx)),
             BackTarget::AddAccount => self.adding_account = false,

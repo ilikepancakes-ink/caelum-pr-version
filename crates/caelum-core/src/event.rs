@@ -228,6 +228,13 @@ pub enum TimelineEvent {
         /// Where it is, or why it cannot show.
         result: Result<FoundMessage, String>,
     },
+    /// What an edited message said, oldest first, as `ListRevisions` asked,
+    /// or why it cannot show.
+    Revisions {
+        conversation: ConversationId,
+        message: String,
+        result: Result<Vec<Revision>, String>,
+    },
     /// Replace the messages that show from a time on, as `OpenPast` asked:
     /// the ones around that time, and those `LoadPast` loaded.
     PastReset {

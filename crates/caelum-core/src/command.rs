@@ -247,6 +247,13 @@ pub enum MessageCommand {
         /// one that is still being fetched, then goes without.
         preview: Option<String>,
     },
+    /// Ask what an edited message said before, by its event ID; answered by
+    /// `Revisions`. Only where
+    /// [`Capabilities::edit_history`](crate::Capabilities::edit_history).
+    ListRevisions {
+        conversation: ConversationId,
+        event_id: String,
+    },
     /// Upload a file and send it as a message.
     SendFile {
         conversation: ConversationId,

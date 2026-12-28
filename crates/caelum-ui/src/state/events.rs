@@ -218,6 +218,32 @@ impl ChatState {
                     cx.emit(ChatEvent::MessageFound(conversation, message, result));
                 }
             }
+            TimelineEvent::Revisions {
+                conversation,
+                message,
+                result,
+            } => {
+                let Some(shown) = self.revisions.as_mut().filter(|shown| {
+                    is_active
+                        && shown.conversation == conversation
+                        && shown.message.event_id.as_ref() == Some(&message)
+                }) else {
+                    return;
+                };
+                let own = shown.message.own;
+                let keys: Vec<String> = result
+                    .iter()
+                    .flatten()
+                    .filter_map(|said| said.formatted.as_ref())
+                    .flat_map(|rich| rich.emoticon_keys().cloned())
+                    .collect();
+                shown.listed = Some(result);
+                if let Some(account) = self.account_mut(&id)
+                    && (own || !account.hides_pictures(&conversation))
+                {
+                    account.request_images(&keys);
+                }
+            }
             TimelineEvent::HistoryPageFinished {
                 conversation,
                 thread,

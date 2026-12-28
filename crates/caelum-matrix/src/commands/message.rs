@@ -26,6 +26,10 @@ use crate::{
 impl Session {
     pub(super) async fn message_command(&mut self, command: MessageCommand) -> Result<()> {
         match command {
+            MessageCommand::ListRevisions {
+                conversation,
+                event_id,
+            } => self.list_revisions(conversation, event_id)?,
             MessageCommand::SendText {
                 conversation,
                 body,

@@ -21,7 +21,7 @@ use gpui::{
 use super::messages::UnreadSight;
 use super::{CaelumApp, action_chip, day, format_day, format_time, media, message_order};
 use crate::icons::{Icon, icon};
-use crate::layout::{attachment_card, card_tile, row_gap};
+use crate::layout::{attachment_card, card_tile, reach, row_gap};
 use crate::motion::HoverFadeExt as _;
 use crate::state::Preview;
 use crate::theme::space;
@@ -489,7 +489,7 @@ impl CaelumApp {
             .children(thread)
     }
 
-    fn render_message_text(
+    pub(super) fn render_message_text(
         &self,
         message: &Message,
         rich: &caelum_core::markup::Rich,
@@ -763,7 +763,10 @@ impl CaelumApp {
                         .child(icon(Icon::ShieldAlert, 13., palette.warning))
                         .map(|d| with_tooltip(d, doubt_text(doubt, message.own)))
                 }))
-                .when(message.edited, |d| d.child("(edited)"))
+                .when(message.edited, |d| match chat.has_history(message) {
+                    true => d.child(edited_mark(message, palette, cx)),
+                    false => d.child("(edited)"),
+                })
                 .when(failed, |d| {
                     let reason = message.failure.clone();
                     d.child(
@@ -1577,6 +1580,31 @@ pub(super) fn image_box(size: Option<(u32, u32)>) -> (f32, f32) {
     let (w, h) = (w as f32, h as f32);
     let scale = (IMAGE_MAX.0 / w).min(IMAGE_MAX.1 / h).min(1.);
     ((w * scale).max(48.), (h * scale).max(48.))
+}
+
+/// Says that a message was edited, and shows what it said before when clicked.
+fn edited_mark(
+    message: &Message,
+    palette: &Palette,
+    cx: &Context<CaelumApp>,
+) -> impl IntoElement + use<> {
+    let id = gpui::ElementId::Name(format!("edited-{}", message.id).into());
+    let message = message.clone();
+    let mark = Button::new(id)
+        .accessibility_label("Edited. Show the edit history")
+        .py(reach(20.))
+        .my(-reach(20.))
+        .rounded(px(4.))
+        .cursor_pointer()
+        .text_color(palette.faint)
+        .hover(|d| d.underline())
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.chat
+                .update(cx, |chat, cx| chat.show_revisions(message.clone(), cx));
+            cx.stop_propagation();
+        }))
+        .child("(edited)");
+    with_tooltip(mark, "Edit history")
 }
 
 /// Whether a file shows as a picture rather than as a file: a picture, and a

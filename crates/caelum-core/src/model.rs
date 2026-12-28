@@ -86,6 +86,7 @@ impl Protocol {
                 device_exclusion: true,
                 shares_recent_emoji: true,
                 makes_links: true,
+                edit_history: true,
             },
             Protocol::Xmpp => Capabilities {
                 user_directory: true,
@@ -134,6 +135,7 @@ impl Protocol {
                 device_exclusion: false,
                 shares_recent_emoji: false,
                 makes_links: false,
+                edit_history: false,
             },
         }
     }
@@ -247,6 +249,8 @@ pub struct Capabilities {
     /// People, rooms and messages have links that others can open
     /// ([`link_to`](crate::link_to)).
     pub makes_links: bool,
+    /// What an edited message said before can be listed (`ListRevisions`).
+    pub edit_history: bool,
 }
 
 impl Capabilities {
@@ -298,6 +302,7 @@ impl Capabilities {
         device_exclusion: false,
         shares_recent_emoji: false,
         makes_links: false,
+        edit_history: false,
     };
 }
 
@@ -1407,6 +1412,17 @@ pub struct FoundMessage {
     pub thread: Option<String>,
     /// When it was sent.
     pub timestamp_ms: i64,
+}
+
+/// What a message said from one time on, until it was edited.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Revision {
+    /// When it was written.
+    pub timestamp_ms: i64,
+    /// `None` where it cannot be read here.
+    pub body: Option<String>,
+    /// As for [`Message::formatted`].
+    pub formatted: Option<crate::markup::Rich>,
 }
 
 /// Someone who read up to a message, or reacted to it.

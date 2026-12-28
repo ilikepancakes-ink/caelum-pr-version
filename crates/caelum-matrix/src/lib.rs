@@ -52,6 +52,7 @@ mod recovery;
 mod register;
 mod reset;
 mod retention;
+mod revisions;
 mod search;
 mod sieve;
 mod space_order;

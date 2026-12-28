@@ -191,6 +191,10 @@ impl Session {
 }
 
 impl OpenVisit {
+    pub(crate) fn room(&self) -> Room {
+        self.room.clone()
+    }
+
     pub(crate) fn timeline(&self) -> Result<Arc<Timeline>> {
         self.timeline
             .get()

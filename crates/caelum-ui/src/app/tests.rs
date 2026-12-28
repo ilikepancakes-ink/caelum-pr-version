@@ -15,7 +15,7 @@ use caelum_core::MessageState;
 use caelum_core::{
     AccountId, Attachment, AttachmentKind, BackendCommand, BackendEvent, ChatLink, Conversation,
     ConversationCommand, ConversationId, ConversationKind, FoundMessage, JoinRule, Location,
-    MediaCommand, MediaEvent, Message, MessageCommand, MessageKind, PackChange, Protocol,
+    MediaCommand, MediaEvent, Message, MessageCommand, MessageKind, PackChange, Protocol, Revision,
     RoomCommand, RoomEvent, RoomPreview, SettingsField, SettingsForm, SettingsInput,
     SettingsOption, Space, SpaceChild, Storage, ThreadCommand, ThreadSummary, TimelineEvent, Visit,
 };
@@ -2840,6 +2840,92 @@ fn links_to_messages_rooms_and_people_are_copied(cx: &mut TestAppContext) {
     app.update(&mut cx, |app, cx| app.open_conversation(direct_id, cx));
     draw(&mut cx);
     assert_eq!(room_link(&mut cx), "https://example.org/@bo:example.org");
+}
+
+#[gpui::test]
+fn an_edited_message_shows_what_it_said_before(cx: &mut TestAppContext) {
+    let (mut cx, app, chat, rx, _dir, id) = chat_fixture(cx);
+    let conversation = ConversationId("!a:example.org".into());
+    let apply = |event, cx: &mut VisualTestContext| {
+        chat.update(cx, |chat, cx| {
+            chat.apply_test_event(id.clone(), BackendEvent::Timeline(event), cx)
+        });
+        draw(cx);
+    };
+    let asked = || -> Vec<String> {
+        std::iter::from_fn(|| rx.try_recv().ok())
+            .filter_map(|command| match command {
+                BackendCommand::Message(MessageCommand::ListRevisions { event_id, .. }) => {
+                    Some(event_id)
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    let mut edited = Message::text("m1", "@bo:example.org", "hello", 1);
+    edited.event_id = Some("$m1".into());
+    edited.edited = true;
+    let mut plain = Message::text("m2", "@bo:example.org", "hello", 2);
+    plain.event_id = Some("$m2".into());
+    let reset = TimelineEvent::TimelineReset {
+        conversation: conversation.clone(),
+        messages: vec![edited, plain],
+    };
+    apply(reset, &mut cx);
+    let menu = |message: &str, cx: &mut VisualTestContext| {
+        app.update(cx, |app, cx| {
+            app.open_message_menu(message.into(), gpui::Point::default(), cx);
+            app.message_menu(cx)
+        })
+    };
+    assert!(!labels(menu("m2", &mut cx)).contains(&"Edit history".to_owned()));
+    let items = menu("m1", &mut cx);
+    pick(items, "Edit history", &mut cx);
+    assert_eq!(asked(), ["$m1"]);
+    assert!(cx.debug_bounds("revisions-close").is_some());
+    app.update_in(&mut cx, |app, window, cx| {
+        assert_eq!(app.back_target(cx), Some(BackTarget::Revisions));
+        app.system_back(window, cx);
+    });
+    draw(&mut cx);
+    assert!(cx.debug_bounds("revisions-close").is_none());
+
+    // The mark after its text shows them too.
+    let mark = cx.debug_bounds("edited-m1").expect("a mark");
+    cx.simulate_click(mark.center(), gpui::Modifiers::default());
+    draw(&mut cx);
+    assert_eq!(asked(), ["$m1"]);
+    let said = |text: Option<&str>, at| Revision {
+        timestamp_ms: at,
+        body: text.map(Into::into),
+        formatted: None,
+    };
+    let answer = |message: &str, result| TimelineEvent::Revisions {
+        conversation: conversation.clone(),
+        message: message.into(),
+        result,
+    };
+    let listed = |cx: &VisualTestContext| {
+        chat.read_with(cx, |chat, _| {
+            let shown = chat.open_revisions().unwrap();
+            shown
+                .listed
+                .as_ref()
+                .map(|r| r.as_ref().map(Vec::len))
+                .map(|r| r.map_err(Clone::clone))
+        })
+    };
+    apply(answer("$other", Ok(Vec::new())), &mut cx);
+    assert_eq!(listed(&cx), None, "it is about another message");
+    apply(answer("$m1", Err("no network".into())), &mut cx);
+    assert_eq!(listed(&cx), Some(Err("no network".into())));
+    let versions = vec![said(Some("helo"), 1), said(None, 2), said(Some("hello"), 3)];
+    apply(answer("$m1", Ok(versions)), &mut cx);
+    assert_eq!(listed(&cx), Some(Ok(3)));
+    let close = cx.debug_bounds("revisions-close").unwrap();
+    cx.simulate_click(close.center(), gpui::Modifiers::default());
+    draw(&mut cx);
+    assert!(chat.read_with(&cx, |chat, _| chat.open_revisions().is_none()));
 }
 
 #[gpui::test]
@@ -5779,7 +5865,7 @@ fn a_dialog_keeps_the_keys_until_it_closes(cx: &mut TestAppContext) {
     };
     assert!(writing(&mut cx));
     type Open = fn(&mut CaelumApp, &mut Window, &mut Context<CaelumApp>);
-    let dialogs: [(&str, Open); 4] = [
+    let dialogs: [(&str, Open); 5] = [
         ("Keyboard shortcuts", |app, _, cx| {
             app.show_shortcuts(true, cx)
         }),
@@ -5789,6 +5875,12 @@ fn a_dialog_keeps_the_keys_until_it_closes(cx: &mut TestAppContext) {
         }),
         ("New room", |app, window, cx| {
             app.open_add_box(AddBox::Create, window, cx)
+        }),
+        ("Edit history", |app, _, cx| {
+            let mut edited = Message::text("edited", "@me:example.org", "New", 1);
+            edited.event_id = Some("$edited".into());
+            app.chat
+                .update(cx, |chat, cx| chat.show_revisions(edited, cx))
         }),
     ];
     for (name, open) in dialogs {

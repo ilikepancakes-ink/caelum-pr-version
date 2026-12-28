@@ -76,7 +76,8 @@ spec features and MSCs one by one.
   A large file's message goes ahead of the file (MSC2246), so that what you
   write next does not wait for it.
 - Reactions (MSC2677), replies, and editing and deleting your own messages:
-  tap or click a message for its actions.
+  tap or click a message for its actions. **Edit history** shows what an edited
+  one said before.
 - The emoji you pick lately come first in the picker on all of your devices
   (MSC4356).
 - Spaces: the rail at the window's edge holds Home and your spaces, in the order

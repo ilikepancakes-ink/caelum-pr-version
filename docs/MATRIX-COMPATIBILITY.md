@@ -100,7 +100,7 @@ for the event types and endpoints below.
 | MSC | Name | Status | Since | Notes |
 | --- | --- | --- | --- | --- |
 | [MSC4186](https://github.com/matrix-org/matrix-spec-proposals/pull/4186) | Simplified Sliding Sync | ✅ | 0.1.0 | `SyncService` and `RoomListService` in matrix-sdk-ui. Needs a homeserver with native support, such as current Synapse or the Conduit family. |
-| [MSC2676](https://github.com/matrix-org/matrix-spec-proposals/pull/2676) | Message editing | ✅ | 0.1.0 | Edits are applied and the message is marked "edited". Own text messages can be edited from their actions; the new text is sent as Markdown. |
+| [MSC2676](https://github.com/matrix-org/matrix-spec-proposals/pull/2676) | Message editing | ✅ | 0.1.0 | Edits are applied and the message is marked "edited". Clicking the mark, or **Edit history** in the message's menu, shows what it said before: the original and its latest 200 edits, asked of the server each time. Own text messages can be edited from their actions; the new text is sent as Markdown. |
 | [MSC3575](https://github.com/matrix-org/matrix-spec-proposals/pull/3575) | Sliding Sync (proxy) | ❌ | | Replaced by MSC4186. |
 | [MSC2241](https://github.com/matrix-org/matrix-spec-proposals/pull/2241) | Key verification in DMs | ✅ | 0.1.0 | Requests to verify another person go into the direct chat with them, which is created if needed; their requests show as a dialog and as a notice in the chat. The room is synced in full while a verification runs in it. |
 | [MSC3967](https://github.com/matrix-org/matrix-spec-proposals/pull/3967) | No password prompt for the first cross-signing key upload | ✅ | 0.1.0 | Automatic cross-signing setup relies on it. On servers without it, set up cross-signing in another client first. |

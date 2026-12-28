@@ -314,6 +314,18 @@ impl CaelumApp {
                 self.menu_action(cx, move |this, _, cx| this.copy_link(&link, cx)),
             ));
         }
+        if self.chat.read(cx).has_history(&message) {
+            let message = message.clone();
+            items.push(MenuItem::action(
+                format!("history-{}", message.id),
+                Icon::ClockArrowLeft,
+                "Edit history",
+                self.menu_action(cx, move |this, _, cx| {
+                    this.chat
+                        .update(cx, |chat, cx| chat.show_revisions(message.clone(), cx))
+                }),
+            ));
+        }
         if self.chat.read(cx).hides_emoji_of(&message) {
             let message = message.clone();
             items.push(MenuItem::action(

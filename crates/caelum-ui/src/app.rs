@@ -198,6 +198,7 @@ mod panes;
 mod past;
 mod poll;
 mod preview;
+mod revisions;
 mod room_form;
 mod room_settings;
 mod rooms;
@@ -822,6 +823,7 @@ impl CaelumApp {
                     .children(self.render_room_form(&palette, window, cx))
                     .children(self.render_room_preview(&palette, cx))
                     .children(self.render_person_preview(&palette, cx))
+                    .children(self.render_revisions(&palette, cx))
                     .children(self.render_add_box(&palette, window, cx))
             })
             .child(self.about.clone())

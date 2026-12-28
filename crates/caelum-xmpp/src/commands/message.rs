@@ -116,6 +116,7 @@ impl Session {
             // Matrix polls and the like.
             command @ (MessageCommand::StartLiveLocation { .. }
             | MessageCommand::StopLiveLocation(_)
+            | MessageCommand::ListRevisions { .. }
             | MessageCommand::SendFiles { .. }
             | MessageCommand::CreatePoll { .. }
             | MessageCommand::EditPoll { .. }
