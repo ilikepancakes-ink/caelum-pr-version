@@ -228,9 +228,7 @@ impl CaelumApp {
             items.push(MenuItem::Element(row.into_any_element()));
             items.push(MenuItem::Separator);
         }
-        // While messages from a day on show, there is nowhere to write.
-        let writes = !self.messages.past;
-        if features.replies && writes {
+        if self.answers(cx) {
             let message = message.clone();
             items.push(MenuItem::action(
                 format!("reply-{}", message.id),
@@ -241,29 +239,13 @@ impl CaelumApp {
                 }),
             ));
         }
-        let sent = matches!(
-            message.state,
-            MessageState::Sent | MessageState::Delivered | MessageState::Read
-        );
-        if features.threads
-            && sent
-            && self.chat.read(cx).thread.is_none()
-            && message.kind != MessageKind::Redacted
-            // Those not in the room start none.
-            && (!visits || message.in_thread.is_some() || message.thread.is_some())
-        {
-            let root = super::message::thread_root(&message);
+        if let Some((root, label)) = self.thread_from(&message, cx) {
             items.push(MenuItem::action(
                 format!("reply-in-thread-{}", message.id),
                 Icon::MessagesSquare,
-                match visits || message.in_thread.is_some() {
-                    true => "Open thread",
-                    false => "Reply in a thread",
-                },
+                label,
                 self.menu_action(cx, move |this, window, cx| {
-                    this.open_thread(root.clone(), window, cx);
-                    this.composer
-                        .update(cx, |composer, cx| composer.focus(window, cx));
+                    this.answer_in_thread(root.clone(), window, cx)
                 }),
             ));
         }
@@ -272,7 +254,7 @@ impl CaelumApp {
             && message.poll.is_none()
             && message.place().is_none()
             && message.state != MessageState::Sending;
-        if message.own && features.edits && editable && writes {
+        if message.own && features.edits && editable && !self.messages.past {
             let message = message.clone();
             items.push(MenuItem::action(
                 format!("edit-{}", message.id),
@@ -406,6 +388,10 @@ impl CaelumApp {
                 room.is_some_and(|r| r.can_delete_others()),
             )
         };
+        let sent = matches!(
+            message.state,
+            MessageState::Sent | MessageState::Delivered | MessageState::Read
+        );
         if let Some(event_id) = message.event_id.clone().filter(|_| can_pin && sent) {
             items.push(MenuItem::action(
                 format!("pin-{}", message.id),

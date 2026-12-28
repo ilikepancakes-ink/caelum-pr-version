@@ -208,6 +208,11 @@ impl CaelumApp {
         self.toggle_menu(MenuKind::Room, at, cx);
     }
 
+    /// Shows the buttons of a message, as with the pointer over it.
+    pub fn demo_point_at(&mut self, id: &str, window: &Window, cx: &mut Context<Self>) {
+        self.point_at(id, true, window, cx);
+    }
+
     /// Opens the menu of the shown message `id`, as if it were right
     /// clicked at `at`.
     pub fn demo_message_menu(&mut self, id: &str, at: gpui::Point<Pixels>, cx: &mut Context<Self>) {

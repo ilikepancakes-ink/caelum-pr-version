@@ -422,6 +422,9 @@ impl CaelumApp {
             let away = event.is_scrolled && event.visible_range.end < event.count;
             weak_app
                 .update(cx, |this, cx| {
+                    if event.is_scrolled {
+                        this.point_at_none(cx);
+                    }
                     if this.messages.away_from_end != away {
                         this.messages.away_from_end = away;
                         if !away {

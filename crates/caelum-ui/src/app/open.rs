@@ -16,6 +16,7 @@ use super::MenuKind;
 use super::emoji::EmojiTarget;
 use super::files::SpoilerDraft;
 use super::location::LocationDraft;
+use super::message_actions::{Pointed, Pulled};
 use super::poll::PollDraft;
 use super::room_settings::RoomPage;
 use super::rooms::Confirm;
@@ -132,6 +133,11 @@ pub(super) struct OpenConversation {
     pub decryption_help: Option<String>,
     /// Searches again once older messages have loaded.
     pub search_reload: bool,
+
+    /// The message whose buttons show, by where the pointer is.
+    pub pointed: Pointed,
+    /// The message a finger pulls aside to answer.
+    pub pulled: Option<Pulled>,
 
     /// The message menu asks to confirm deleting its message.
     pub confirm_delete: bool,

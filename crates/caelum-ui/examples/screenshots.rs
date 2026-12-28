@@ -72,6 +72,8 @@ enum Security {
     AccountMenu,
     /// Not a prompt: a message's menu, as from a right click.
     MessageMenu,
+    /// Not a prompt: the buttons of the message under the pointer.
+    Pointed,
     /// Not a prompt: an XMPP chat with a delivered and a read message.
     XmppChat,
     Numbers,
@@ -177,6 +179,15 @@ const SHOTS: &[Shot] = &[
         demo: true,
         open: true,
         security: Security::MessageMenu,
+    },
+    Shot {
+        name: "message-buttons",
+        width: 1100.,
+        height: 700.,
+        dark: false,
+        demo: true,
+        open: true,
+        security: Security::Pointed,
     },
     Shot {
         name: "xmpp-receipts",
@@ -1217,6 +1228,7 @@ fn security_events(security: Security) -> Vec<BackendEvent> {
     match security {
         Security::AccountMenu
         | Security::Viewer
+        | Security::Pointed
         | Security::MessageMenu
         | Security::XmppChat
         | Security::ContactRequest
@@ -1346,6 +1358,7 @@ fn open_late(
     };
     match security {
         Security::ReadOnly => event(caelum_ui::demo::read_only(), cx),
+        Security::Pointed => view.update(cx, |view, cx| view.demo_point_at("5b", window, cx)),
         Security::Unread => {
             for told in caelum_ui::demo::unread() {
                 event(told, cx);
@@ -1394,8 +1407,8 @@ fn is_of(shot: &Shot, protocol: Protocol) -> bool {
     use Security::*;
     match shot.security {
         SettingsPage("Notifications" | "Sessions") => protocol == Protocol::Matrix,
-        None | AccountMenu | MessageMenu | Switcher | Viewer | Reply | Leave | About | Licenses
-        | License | SettingsPage(_) | Members | RowMenu | NewChat | Create => true,
+        None | AccountMenu | MessageMenu | Pointed | Switcher | Viewer | Reply | Leave | About
+        | Licenses | License | SettingsPage(_) | Members | RowMenu | NewChat | Create => true,
         Omemo | XmppChat | Stickers | PackEditor | ContactRequest => protocol == Protocol::Xmpp,
         _ => protocol == Protocol::Matrix,
     }

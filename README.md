@@ -45,6 +45,9 @@ What both apps do is below. Their READMEs say what each does besides:
   ones is out of sight, a button over the timeline says how many there are and
   goes to it. A press on the quote above a reply goes to the message it
   answers, and messages that mention you stand out.
+- With the pointer over a message, buttons beside it react to it, reply to it
+  or answer in a thread; a right click or a long press opens the menu with all
+  its actions. On a touch screen, pull a message to the right to reply to it.
 - Text you write and do not send stays with its conversation, or thread, as a
   draft, also across restarts.
 - **Forward** a message, its text, file or poll, to another conversation of the

@@ -247,13 +247,15 @@ impl CaelumApp {
             );
         let jumped = self.open.jumped.as_ref() == Some(&message.id);
         let selected = (actionable && self.menu_open_for(&message.id)) || jumped;
+        // The pointer may be on its buttons, over the message above.
+        let pointed = actionable && self.points_at(&message.id);
         let group = SharedString::from(format!("msg-row-{}", message.id));
         let (_, gap) = self.message_columns();
         // At the row's end: who read up to here, or that it arrived.
         let receipts = self.render_receipts(ix, message, selected, &group, palette, cx);
         let hover = row_fill(message, false, palette).blend(palette.fill_hover);
         let message_id = message.id.clone();
-        div()
+        let row = div()
             .id(gpui::ElementId::Name(format!("msg-{}", message.id).into()))
             .group(group.clone())
             .flex()
@@ -261,7 +263,10 @@ impl CaelumApp {
             .gap(px(gap))
             .px_4()
             .py(px(2.))
-            .bg(row_fill(message, selected, palette))
+            .bg(match pointed && !selected {
+                true => hover,
+                false => row_fill(message, selected, palette),
+            })
             .when(!selected, |d| d.hover(move |s| s.bg(hover)))
             .relative()
             .when(message.mentions_user, |d| {
@@ -288,9 +293,26 @@ impl CaelumApp {
             .child(self.render_message_lead(message, first, selected, group, palette, cx))
             .child(self.render_message_content(ix, message, first, palette, cx))
             .children(receipts.map(|r| div().flex_none().self_end().child(r)))
+            .when(actionable && !selected && pointed, |d| {
+                d.child(self.render_message_buttons(message, palette, cx))
+            })
             .when(actionable, |d| {
                 let id = message_id.clone();
                 let app = cx.entity().downgrade();
+                let [over, left] = [message_id.clone(), message_id.clone()];
+                let pulled = message.clone();
+                let d = d
+                    .on_mouse_move(cx.listener(move |this, _, window, cx| {
+                        this.point_at(&over, true, window, cx)
+                    }))
+                    .on_hover(cx.listener(move |this, over: &bool, window, cx| {
+                        if !over {
+                            this.point_at(&left, false, window, cx);
+                        }
+                    }))
+                    .on_scroll(cx.listener(move |this, event, window, cx| {
+                        this.pull_message(&pulled, event, window, cx)
+                    }));
                 d.on_mouse_down(
                     gpui::MouseButton::Right,
                     cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
@@ -304,7 +326,8 @@ impl CaelumApp {
                     })
                     .ok();
                 }))
-            })
+            });
+        self.render_pulled(message, row, palette)
     }
 
     fn message_features(&self, cx: &gpui::App) -> Features {

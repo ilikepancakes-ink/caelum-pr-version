@@ -5770,3 +5770,106 @@ fn a_quote_leads_to_the_message_it_is_of(cx: &mut TestAppContext) {
         assert!(app.open.seeking.is_none());
     });
 }
+
+/// Moves the pointer over the shown text of a message.
+fn point_at_message(cx: &mut VisualTestContext, id: &str) {
+    draw(cx);
+    let content = format!("msg-content-{id}");
+    let at = shown(cx, &content).expect("the message shows").center();
+    cx.simulate_mouse_move(at, None, gpui::Modifiers::default());
+    draw(cx);
+}
+
+#[gpui::test]
+fn the_message_under_the_pointer_has_buttons(cx: &mut TestAppContext) {
+    let (mut cx, app, chat, _rx, _dir, id) = chat_fixture(cx);
+    unread_room(&app, &chat, &id, (4, 0), &mut cx);
+    assert!(shown(&mut cx, "bar-reply-m2").is_none());
+    point_at_message(&mut cx, "m2");
+    let bar = shown(&mut cx, "bar-reply-m2").expect("its buttons show");
+    assert!(shown(&mut cx, "bar-reply-m1").is_none());
+    // They reach over the message above, and stay while the pointer is there.
+    let row = shown(&mut cx, "msg-content-m2").unwrap();
+    let at = gpui::point(bar.center().x, bar.top() + px(2.));
+    assert!(at.y < row.top(), "{at:?} {row:?}");
+    cx.simulate_mouse_move(at, None, gpui::Modifiers::default());
+    draw(&mut cx);
+    press(&mut cx, "bar-reply-m2");
+    let answers = app.read_with(&cx, |app, _| {
+        app.open.replying_to.as_ref().map(|(id, _)| id.clone())
+    });
+    assert_eq!(answers.as_deref(), Some("m2"));
+    assert!(shown(&mut cx, "bar-reply-m2").is_none());
+
+    point_at_message(&mut cx, "m1");
+    press(&mut cx, "bar-more-m1");
+    app.read_with(&cx, |app, _| assert!(app.menu_open_for("m1")));
+    assert!(
+        shown(&mut cx, "bar-more-m1").is_none(),
+        "the menu has them all"
+    );
+}
+
+#[gpui::test]
+fn the_buttons_of_the_top_message_are_in_sight(cx: &mut TestAppContext) {
+    let (mut cx, app, chat, _rx, _dir, id) = chat_fixture(cx);
+    unread_room(&app, &chat, &id, (60, 0), &mut cx);
+    app.update(&mut cx, |app, cx| {
+        app.messages.list.scroll_to(gpui::ListOffset {
+            item_ix: 20,
+            offset_in_item: px(20.),
+        });
+        cx.notify();
+    });
+    point_at_message(&mut cx, "m20");
+    let bar = shown(&mut cx, "bar-reply-m20").expect("its buttons show");
+    let list = app.read_with(&cx, |app, _| app.messages.list.viewport_bounds());
+    assert!(bar.top() >= list.top(), "{bar:?} {list:?}");
+}
+
+#[gpui::test]
+fn pulling_a_message_aside_answers_it(cx: &mut TestAppContext) {
+    use gpui::TouchPhase::{Ended, Moved, Started};
+    let (mut cx, app, chat, _rx, _dir, id) = chat_fixture(cx);
+    unread_room(&app, &chat, &id, (4, 0), &mut cx);
+    let answers = |cx: &VisualTestContext| {
+        app.read_with(cx, |app, _| {
+            app.open.replying_to.as_ref().map(|(id, _)| id.clone())
+        })
+    };
+    let at = shown(&mut cx, "msg-content-m2").unwrap().center();
+    let pull = |cx: &mut VisualTestContext, phase, x: f32, y: f32| {
+        cx.simulate_event(gpui::ScrollEvent {
+            position: at,
+            delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(x), gpui::px(y))),
+            touch_phase: phase,
+            source: gpui::ScrollSource::Touch,
+            ..Default::default()
+        });
+        draw(cx);
+    };
+    // Not far enough, up, and back again.
+    for by in [&[(20., 0.)][..], &[(0., 80.)], &[(90., 0.), (-80., 0.)]] {
+        for (ix, &(x, y)) in by.iter().enumerate() {
+            pull(&mut cx, if ix == 0 { Started } else { Moved }, x, y);
+        }
+        pull(&mut cx, Ended, 0., 0.);
+        assert_eq!(answers(&cx), None);
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+    }
+    let place = shown(&mut cx, "msg-content-m2").unwrap().left();
+    pull(&mut cx, Started, 20., 0.);
+    pull(&mut cx, Moved, 40., 0.);
+    assert!(shown(&mut cx, "pulled-to-answer").is_some());
+    assert!(shown(&mut cx, "msg-content-m2").unwrap().left() > place);
+    pull(&mut cx, Ended, 0., 0.);
+    assert_eq!(answers(&cx).as_deref(), Some("m2"));
+    // The rest of its speed moves nothing, and it goes back to its place.
+    pull(&mut cx, Moved, 50., 0.);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    draw(&mut cx);
+    assert!(app.read_with(&cx, |app, _| app.open.pulled.is_none()));
+    assert_eq!(shown(&mut cx, "msg-content-m2").unwrap().left(), place);
+}
