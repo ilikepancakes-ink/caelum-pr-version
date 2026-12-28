@@ -2971,6 +2971,128 @@ async fn forwarding_messages() {
     anemo.stop().await;
 }
 
+/// Stickers and polls go on as what they are: a sticker with the picture of
+/// its sender's pack, and a poll without the votes it got.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs CAELUM_TEST_HOMESERVER"]
+async fn forwarding_stickers_and_polls() {
+    use matrix_sdk::ruma::events::sticker::StickerEventContent;
+
+    let hs = homeserver();
+    let me = unique("me");
+    let friend = unique("friend");
+    register(&hs, &me).await;
+    register(&hs, &friend).await;
+    let other = OtherDevice::sign_in(&hs, &friend).await;
+    let my_id = format!("@{me}:{}", other.client.user_id().unwrap().server_name());
+    let mut create = create_room::v3::Request::new();
+    create.name = Some("From here".into());
+    create.invite = vec![my_id.as_str().try_into().unwrap()];
+    let room = other.client.create_room(create).await.unwrap();
+    let from = ConversationId(room.room_id().to_string());
+    let anemo = Anemo::sign_in(&hs, &me);
+    anemo.handle.send(RoomCommand::Join {
+        target: from.0.clone(),
+        via: Vec::new(),
+    });
+    assert_eq!(anemo.ready("joined").await, from);
+    anemo.handle.send(RoomCommand::CreateRoom {
+        name: "To there".into(),
+        private: true,
+        invite: Vec::new(),
+        space: None,
+    });
+    let to = anemo.ready("a room").await;
+    anemo
+        .handle
+        .send(ConversationCommand::OpenConversation(from.clone()));
+
+    let uploaded = other.client.media();
+    let uploaded = uploaded
+        .upload(&"image/png".parse().unwrap(), PIXEL_PNG.to_vec(), None)
+        .await
+        .unwrap();
+    let mut info = matrix_sdk::ruma::events::room::ImageInfo::new();
+    info.mimetype = Some("image/png".into());
+    let sticker = StickerEventContent::new("A wave".into(), info, uploaded.content_uri);
+    room.send(sticker).await.unwrap();
+    anemo.handle.send(MessageCommand::CreatePoll {
+        conversation: from.clone(),
+        poll: caelum_core::NewPoll {
+            question: "Lunch?".into(),
+            answers: vec!["Soup".into(), "Bread".into()],
+            max_selections: 2,
+            disclosed: true,
+        },
+        thread: None,
+    });
+    let is_sticker = |m: &&Message| m.attachment.as_ref().is_some_and(|a| a.sticker);
+    let (sticker, poll) = expect_timeline(&anemo, "both", &from, |messages| {
+        let sent = |m: &&Message| m.state == MessageState::Sent && m.poll.is_some();
+        Some((
+            messages.iter().find(is_sticker)?.id.clone(),
+            messages.iter().find(sent)?.clone(),
+        ))
+    })
+    .await;
+    let answer = poll.poll.as_ref().unwrap().answers[0].id.clone();
+    anemo.handle.send(MessageCommand::VotePoll {
+        conversation: from.clone(),
+        message_id: poll.id.clone(),
+        answers: vec![answer],
+    });
+    expect_timeline(&anemo, "the vote", &from, |messages| {
+        let mut polls = messages.iter().filter_map(|m| m.poll.as_ref());
+        polls.any(|p| p.voters == 1).then_some(())
+    })
+    .await;
+
+    for message_id in [sticker, poll.id] {
+        anemo.handle.send(MessageCommand::Forward {
+            conversation: from.clone(),
+            message_id,
+            to: to.clone(),
+        });
+    }
+    anemo
+        .handle
+        .send(ConversationCommand::OpenConversation(to.clone()));
+    let (sticker, poll) = expect_timeline(&anemo, "both forwarded", &to, |messages| {
+        let mut sent = messages
+            .iter()
+            .filter(|m| m.own && m.state == MessageState::Sent && m.encrypted);
+        Some((
+            sent.clone().find(is_sticker)?.clone(),
+            sent.find_map(|m| m.poll.clone())?,
+        ))
+    })
+    .await;
+    assert_eq!(sticker.attachment.unwrap().name, "A wave");
+    let texts: Vec<_> = poll.answers.iter().map(|a| a.text.as_str()).collect();
+    assert_eq!(
+        (poll.question.as_str(), texts),
+        ("Lunch?", vec!["Soup", "Bread"])
+    );
+    assert_eq!((poll.max_selections, poll.disclosed), (2, true));
+    assert_eq!(poll.voters, 0);
+    anemo.handle.send(MediaCommand::FetchMedia {
+        conversation: to.clone(),
+        message_id: sticker.id.clone(),
+        thumbnail: false,
+    });
+    let bytes = anemo
+        .expect("the sticker's picture", |e| match e {
+            BackendEvent::Media(MediaEvent::Media {
+                message_id, result, ..
+            }) if *message_id == sticker.id => Some(result.clone()),
+            _ => None,
+        })
+        .await
+        .expect("download");
+    assert_eq!(bytes.as_slice(), PIXEL_PNG);
+    anemo.stop().await;
+}
+
 /// The name of a file its sender hides may give away what it shows, so
 /// nothing that cannot hide it says it.
 #[tokio::test(flavor = "multi_thread")]

@@ -43,7 +43,7 @@ What both apps do is below. Their READMEs say what each does besides:
   their picture and name; the time of the others shows on hover.
 - Text you write and do not send stays with its conversation, or thread, as a
   draft, also across restarts.
-- **Forward** a message, its text or its file, to another conversation of the
+- **Forward** a message, its text, file or poll, to another conversation of the
   same account from the message's actions.
 - Search the open conversation from the magnifier in its header, and tap a
   result to see it in the timeline, which loads back to it.

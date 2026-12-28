@@ -9,7 +9,7 @@ use std::sync::Arc;
 use caelum_core::markup::Rich;
 use caelum_core::{
     Attachment, AttachmentKind, CallRecord, Conversation, ConversationKind, Doubt, IdentityTrust,
-    Invite, Location, Message, MessageKind, MessageState, PeerIdentity, Poll, PollAnswer,
+    Invite, Location, Message, MessageKind, MessageState, NewPoll, PeerIdentity, Poll, PollAnswer,
     PreviewedLink, Reaction, Reader, ReplyPreview, ShowPictures, ThreadSummary, WAVEFORM_MAX,
 };
 use matrix_sdk::encryption::identities::UserIdentity;
@@ -18,6 +18,7 @@ use matrix_sdk::ruma::events::location::AssetType;
 use matrix_sdk::ruma::events::poll::start::PollKind;
 use matrix_sdk::ruma::events::room::message::MessageType;
 use matrix_sdk::ruma::events::room::{ImageInfo, MediaSource};
+use matrix_sdk::ruma::events::sticker::StickerEventContent;
 use matrix_sdk::ruma::media::Method;
 use matrix_sdk::ruma::{
     MilliSecondsSinceUnixEpoch, OwnedDeviceId, OwnedEventId, OwnedMxcUri, OwnedRoomId, OwnedUserId,
@@ -836,27 +837,50 @@ fn send_state(event: &EventTimelineItem) -> MessageState {
 
 type Content = (MessageKind, String, bool, Option<Attachment>);
 
-/// What a copy of a message sends: its latest text, or its file, which
-/// keeps pointing at the same media (and, in encrypted rooms, carries the
-/// key to it). Only messages have one; stickers, polls and the like do
-/// not.
-pub fn forwardable(content: &TimelineItemContent) -> Option<MessageType> {
+/// What a copy of something in a room sends.
+pub enum Copied {
+    /// A message: its latest text, or its file, which keeps pointing at the
+    /// same media (and, in encrypted rooms, carries the key to it).
+    Message(MessageType),
+    /// A sticker, likewise.
+    Sticker(Box<StickerEventContent>),
+    /// A poll that asks the same, without its votes.
+    Poll(NewPoll),
+}
+
+pub fn forwardable(content: &TimelineItemContent) -> Option<Copied> {
     let TimelineItemContent::MsgLike(msg_like) = content else {
         return None;
     };
-    match &msg_like.kind {
+    let message = match &msg_like.kind {
         MsgLikeKind::Message(message) => match message.msgtype() {
-            MessageType::VerificationRequest(_) => None,
+            MessageType::VerificationRequest(_) => return None,
             // The user is no server.
-            MessageType::ServerNotice(notice) => Some(MessageType::text_plain(&notice.body)),
+            MessageType::ServerNotice(notice) => MessageType::text_plain(&notice.body),
             // It says where its sender was, not where the user is.
-            MessageType::Location(place) => Some(MessageType::Location(
-                place.clone().with_asset_type(AssetType::Pin),
-            )),
-            other => Some(other.clone()),
+            MessageType::Location(place) => {
+                MessageType::Location(place.clone().with_asset_type(AssetType::Pin))
+            }
+            other => other.clone(),
         },
-        _ => None,
-    }
+        MsgLikeKind::Sticker(sticker) => {
+            let sticker = sticker.content().clone();
+            // Without what it answered.
+            let copy = StickerEventContent::with_source(sticker.body, sticker.info, sticker.source);
+            return Some(Copied::Sticker(copy.into()));
+        }
+        MsgLikeKind::Poll(state) => {
+            let asked = state.results();
+            return Some(Copied::Poll(NewPoll {
+                question: asked.question,
+                answers: asked.answers.into_iter().map(|a| a.text).collect(),
+                max_selections: u32::try_from(asked.max_selections).unwrap_or(u32::MAX),
+                disclosed: matches!(asked.kind, PollKind::Disclosed),
+            }));
+        }
+        _ => return None,
+    };
+    Some(Copied::Message(message))
 }
 
 fn content(content: &TimelineItemContent) -> Option<Content> {

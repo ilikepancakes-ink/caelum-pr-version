@@ -3540,6 +3540,66 @@ fn a_moderator_says_why_a_message_is_deleted(cx: &mut TestAppContext) {
     }
 }
 
+/// A poll goes on as a poll. A sticker does where the protocol can send one
+/// that is in none of the user's packs.
+#[gpui::test]
+fn stickers_and_polls_are_forwarded(cx: &mut TestAppContext) {
+    let (mut cx, app, chat, _rx, _dir, _id) = chat_fixture(cx);
+    let mut sticker = Message::text("sticker", "ana@example.net", "", 1);
+    sticker.attachment = Some(Attachment {
+        kind: AttachmentKind::Image,
+        name: "A wave".into(),
+        sticker: true,
+        ..Default::default()
+    });
+    let mut poll = Message::text("poll", "ana@example.net", "Lunch?", 2);
+    poll.poll = Some(caelum_core::Poll {
+        question: "Lunch?".into(),
+        answers: Vec::new(),
+        max_selections: 1,
+        disclosed: true,
+        ended: false,
+        voters: 0,
+    });
+    for (protocol, user, forwarded) in [
+        (
+            Protocol::Matrix,
+            "@you:example.net",
+            &["sticker", "poll"][..],
+        ),
+        (Protocol::Xmpp, "you@example.net", &["poll"][..]),
+    ] {
+        let room = Conversation::new("ana@example.net", "Ana", ConversationKind::Direct);
+        let conversation = room.id.clone();
+        let account = chat.update(&mut cx, |chat, cx| {
+            let events = vec![BackendEvent::Room(RoomEvent::ConversationUpserted(room))];
+            let (account, _rx) = chat.add_offline_account(protocol, user, events, cx);
+            chat.select_account(account.clone(), cx);
+            account
+        });
+        app.update(&mut cx, |app, cx| {
+            app.open_conversation(conversation.clone(), cx)
+        });
+        let messages = vec![sticker.clone(), poll.clone()];
+        let event = TimelineEvent::MessagesUpserted {
+            conversation,
+            messages,
+        };
+        chat.update(&mut cx, |chat, cx| {
+            chat.apply_test_event(account, BackendEvent::Timeline(event), cx)
+        });
+        draw(&mut cx);
+        for id in ["sticker", "poll"] {
+            app.update(&mut cx, |app, cx| {
+                app.open_message_menu(id.into(), gpui::Point::default(), cx)
+            });
+            let offered = menu_labels(&app, &mut cx).contains(&"Forward".to_owned());
+            assert_eq!(offered, forwarded.contains(&id), "{id} in {protocol:?}");
+            app.update(&mut cx, |app, cx| app.close_message_menu(cx));
+        }
+    }
+}
+
 /// The labels of the open message menu.
 fn menu_labels(app: &Entity<CaelumApp>, cx: &mut VisualTestContext) -> Vec<String> {
     app.update(cx, |app, cx| labels(app.message_menu(cx)))

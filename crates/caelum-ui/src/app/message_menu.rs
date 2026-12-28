@@ -313,15 +313,16 @@ impl CaelumApp {
                 self.menu_action(cx, move |this, _, cx| this.show_pictures_of(&message, cx)),
             ));
         }
-        // A copy of a sent message, text or file, to another conversation.
+        // A copy of a sent message, text, file or poll, to another
+        // conversation.
         let forwardable = matches!(
             message.kind,
             MessageKind::Text | MessageKind::Notice | MessageKind::Emote
-        ) && message.poll.is_none()
-            && message
-                .place()
-                .is_none_or(|place| place.live_until.is_none())
-            && !message.attachment.as_ref().is_some_and(|a| a.sticker)
+        ) && message
+            .place()
+            .is_none_or(|place| place.live_until.is_none())
+            && (self.chat.read(cx).capabilities().forwards_stickers
+                || !message.attachment.as_ref().is_some_and(|a| a.sticker))
             && (message.attachment.is_some() || !message.body.trim().is_empty())
             && !matches!(message.state, MessageState::Sending | MessageState::Failed);
         if forwardable {

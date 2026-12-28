@@ -2207,8 +2207,8 @@ impl Session {
         Ok(Arc::new(build(timeline).await?))
     }
 
-    /// Sends a copy of a message to another room: its latest text, or its
-    /// file, as a new message of the user's.
+    /// Sends a copy of a message, sticker or poll to another room, as a new
+    /// one of the user's.
     async fn forward(
         &mut self,
         conversation: ConversationId,
@@ -2216,8 +2216,18 @@ impl Session {
         to: ConversationId,
     ) -> Result<()> {
         let (_, event) = self.find_message(&conversation, &message_id).await?;
-        let mut message = convert::forwardable(event.content())
+        let copied = convert::forwardable(event.content())
             .ok_or_else(|| anyhow!("that message cannot be forwarded"))?;
+        let timeline = self.notified_timeline(&to, None).await?;
+        let mut message = match copied {
+            convert::Copied::Message(message) => message,
+            convert::Copied::Sticker(sticker) => {
+                return send_copy(&timeline, (*sticker).into(), None).await;
+            }
+            convert::Copied::Poll(poll) => {
+                return send_copy(&timeline, poll::start(&poll)?.into(), None).await;
+            }
+        };
         let mut reasons = spoiler::of_event(&event);
         // A further file of a gallery goes on its own.
         let (_, file) = caelum_core::file_of(&message_id);
@@ -2227,7 +2237,6 @@ impl Session {
         }
         // What is hidden here stays so there.
         let mut extra = spoiler::copied(&message, reasons);
-        let timeline = self.notified_timeline(&to, None).await?;
         if timeline.room().encryption_state().is_encrypted()
             && let MessageType::Text(text) = &message
         {
@@ -2238,10 +2247,7 @@ impl Session {
         let content = RoomMessageEventContentWithoutRelation::new(message)
             .add_mentions(matrix_sdk::ruma::events::Mentions::new())
             .with_relation(None);
-        until_joined(timeline.room()).await;
-        send_event(&timeline, content.into(), extra)
-            .await
-            .context("forwarding the message")
+        send_copy(&timeline, content.into(), extra).await
     }
 
     /// A message of the room's timeline, of its open thread, of those from a
@@ -2722,6 +2728,19 @@ async fn send_event(
     let sending = Box::pin(timeline.send_with_extra_content(content, extra));
     sending.await.into_anyhow()?;
     Ok(())
+}
+
+/// Sends what a message, sticker or poll was copied to, to the room of
+/// `timeline`.
+async fn send_copy(
+    timeline: &Timeline,
+    content: AnyMessageLikeEventContent,
+    extra: Option<serde_json::Map<String, serde_json::Value>>,
+) -> Result<()> {
+    until_joined(timeline.room()).await;
+    send_event(timeline, content, extra)
+        .await
+        .context("forwarding the message")
 }
 
 /// Builds a timeline, on the heap for the reason [`send_event`] gives.

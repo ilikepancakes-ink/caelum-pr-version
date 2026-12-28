@@ -47,6 +47,7 @@ impl Protocol {
                 mutual_rooms: true,
                 image_packs: true,
                 own_stickers: false,
+                forwards_stickers: true,
                 organize: true,
                 groups_rooms: true,
                 room_settings: true,
@@ -93,6 +94,7 @@ impl Protocol {
                 mutual_rooms: false,
                 image_packs: true,
                 own_stickers: true,
+                forwards_stickers: false,
                 organize: false,
                 groups_rooms: false,
                 room_settings: false,
@@ -149,6 +151,8 @@ pub struct Capabilities {
     /// The sticker packs are the account's own: it can add those of others
     /// to them, and put them in order.
     pub own_stickers: bool,
+    /// A sticker can be forwarded as one, whichever pack it is from.
+    pub forwards_stickers: bool,
     /// Conversations can be favourites, low priority or marked unread.
     pub organize: bool,
     /// The user's own groups can hold any conversation, rather than only
@@ -246,6 +250,7 @@ impl Capabilities {
         mutual_rooms: false,
         image_packs: false,
         own_stickers: false,
+        forwards_stickers: false,
         organize: false,
         groups_rooms: false,
         room_settings: false,
