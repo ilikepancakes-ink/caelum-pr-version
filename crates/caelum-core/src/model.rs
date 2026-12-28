@@ -1837,11 +1837,35 @@ pub enum PackUsage {
     Stickers,
 }
 
+/// A picture being put in an [`ImagePack`], with the name the user gave
+/// it: what it is written as between colons, and searched by. Without a
+/// name, its file's name is used.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PackPicture {
+    pub path: std::path::PathBuf,
+    pub name: Option<String>,
+}
+
+impl PackPicture {
+    pub fn named(path: std::path::PathBuf, name: Option<String>) -> Self {
+        Self {
+            path,
+            name: name.filter(|name| !name.trim().is_empty()),
+        }
+    }
+}
+
+impl From<std::path::PathBuf> for PackPicture {
+    fn from(path: std::path::PathBuf) -> Self {
+        Self { path, name: None }
+    }
+}
+
 /// A change to an [`ImagePack`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PackChange {
     Rename(String),
-    AddPictures(Vec<std::path::PathBuf>),
+    AddPictures(Vec<PackPicture>),
     /// Take a picture out, by its shortcode. A pack goes with its last one.
     RemovePicture(String),
     /// Give a picture another shortcode.

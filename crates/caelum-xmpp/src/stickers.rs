@@ -27,7 +27,7 @@ use base64::prelude::BASE64_STANDARD;
 use caelum_core::media::LocalFile;
 use caelum_core::{
     Attachment, AttachmentKind, ConversationId, ImagePack, MediaEvent, Message, MessageState,
-    PackChange, PackImage,
+    PackChange, PackImage, PackPicture,
 };
 use tokio_xmpp::jid::{BareJid, Jid};
 use tokio_xmpp::minidom::Element;
@@ -109,13 +109,14 @@ struct Adding {
     into: Destination,
     /// Not uploaded yet.
     waiting: usize,
-    uploaded: Vec<Share>,
+    /// Uploaded, with the name the user gave each, if any.
+    uploaded: Vec<(Share, Option<String>)>,
 }
 
 /// Something the user asked to do to their packs.
 #[derive(Debug)]
 enum Edit {
-    Create(String, Vec<PathBuf>),
+    Create(String, Vec<PackPicture>),
     Change(String, PackChange),
 }
 
@@ -134,7 +135,7 @@ pub struct StickerSession {
     /// The packs in the order the user put them, by id.
     order: Vec<String>,
     /// Pictures waiting for their upload slot.
-    pub slots: HashMap<String, LocalFile>,
+    pub slots: HashMap<String, (LocalFile, Option<String>)>,
     adding: Option<Adding>,
     /// Where the pictures of custom emoji others sent can be loaded from,
     /// by key, for messages that show them again after a restart.
@@ -934,7 +935,11 @@ impl Session {
     }
 
     /// Makes a pack of pictures, once they are uploaded.
-    pub(crate) async fn create_pack(&mut self, name: String, pictures: Vec<PathBuf>) -> Result<()> {
+    pub(crate) async fn create_pack(
+        &mut self,
+        name: String,
+        pictures: Vec<PackPicture>,
+    ) -> Result<()> {
         self.edit_packs(Edit::Create(name, pictures)).await
     }
 
@@ -1028,27 +1033,27 @@ impl Session {
     }
 
     /// Uploads pictures, which then go into a pack together.
-    async fn add_pictures(&mut self, into: Destination, paths: Vec<PathBuf>) -> Result<()> {
+    async fn add_pictures(&mut self, into: Destination, pictures: Vec<PackPicture>) -> Result<()> {
         let service = self
             .upload
             .clone()
             .ok_or_else(|| anyhow!("your server does not offer file upload (XEP-0363)"))?;
         let mut files = Vec::new();
-        for path in paths {
-            let file = LocalFile::read(&path)?;
+        for picture in pictures {
+            let file = LocalFile::read(&picture.path)?;
             if file.kind != AttachmentKind::Image {
                 bail!("{} is not a picture", file.name);
             }
             if file.size > MAX_SIZE.min(service.max_size.unwrap_or(MAX_SIZE)) {
                 bail!("{} is too large for a sticker", file.name);
             }
-            files.push(file);
+            files.push((file, picture.name));
         }
         if files.is_empty() {
             bail!("a sticker pack needs a picture");
         }
         let mut waiting = 0;
-        for file in files {
+        for (file, name) in files {
             let request = SlotRequest {
                 filename: file.name.clone(),
                 size: file.size,
@@ -1061,7 +1066,7 @@ impl Session {
                     .into(),
             )
             .await?;
-            self.stickers.slots.insert(id, file);
+            self.stickers.slots.insert(id, (file, name));
             waiting += 1;
         }
         self.stickers.adding = Some(Adding {
@@ -1075,7 +1080,7 @@ impl Session {
     /// The server gave a picture its upload slot, or did not.
     pub(crate) fn on_sticker_slot(
         &self,
-        file: LocalFile,
+        (file, name): (LocalFile, Option<String>),
         result: Result<Option<Element>, StanzaError>,
     ) {
         let slot = match result {
@@ -1109,7 +1114,7 @@ impl Session {
                 };
                 crate::media::upload(&http, &slot.put.url, &headers, bytes, &file.mime, None)
                     .await?;
-                anyhow::Ok(share)
+                anyhow::Ok((share, name))
             };
             let result = result
                 .await
@@ -1119,7 +1124,10 @@ impl Session {
     }
 
     /// A picture for a pack is uploaded, or is not to be.
-    pub(crate) async fn on_sticker_uploaded(&mut self, result: Result<Box<Share>>) {
+    pub(crate) async fn on_sticker_uploaded(
+        &mut self,
+        result: Result<Box<(Share, Option<String>)>>,
+    ) {
         // The stream it was for may be gone.
         let Some(adding) = &mut self.stickers.adding else {
             return;
@@ -1127,7 +1135,7 @@ impl Session {
         adding.waiting = adding.waiting.saturating_sub(1);
         let mut failed = None;
         match result {
-            Ok(share) => adding.uploaded.push(*share),
+            Ok(uploaded) => adding.uploaded.push(*uploaded),
             Err(e) => failed = Some(format!("{e:#}")),
         }
         let done = adding.waiting == 0;
@@ -1150,8 +1158,11 @@ impl Session {
         let items = adding
             .uploaded
             .iter()
-            .map(|share| {
-                let (file, sources) = share.described(&text_for(&share.name));
+            .map(|(share, name)| {
+                // As the user named it, or as its file is: the name is
+                // what it is written and searched as.
+                let text = name.clone().unwrap_or_else(|| text_for(&share.name));
+                let (file, sources) = share.described(&text);
                 Element::builder("item", NS_STICKERS)
                     .append(file)
                     .append(sources)

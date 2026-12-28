@@ -39,8 +39,8 @@ use caelum_core::{
     ContactStatus, Conversation, ConversationCommand, ConversationDetails, ConversationId,
     ConversationSecurity, EncryptionCommand, EncryptionEvent, ImagePack, KeyTrust, LoginRequest,
     MediaCommand, MediaEvent, Message, MessageCommand, MessageKind, MessageState, Notification,
-    NotifyLevel, PackChange, Presence, Protocol, PushEndpoint, PushKeys, RoomCommand, RoomEvent,
-    SettingsForm, SettingsInput, StartMode, Storage, ThreadCommand, TimelineEvent,
+    NotifyLevel, PackChange, PackUsage, Presence, Protocol, PushEndpoint, PushKeys, RoomCommand,
+    RoomEvent, SettingsForm, SettingsInput, StartMode, Storage, ThreadCommand, TimelineEvent,
     account_channels,
 };
 
@@ -1847,7 +1847,11 @@ async fn sticker_packs_are_made_sent_and_passed_on() {
     alice.send(MediaCommand::CreatePack {
         conversation: conversation(&bob_jid),
         name: "Drawn".into(),
-        pictures: vec![picture("cat_wave.png", b""), picture("tea.png", b"2")],
+        pictures: vec![
+            picture("cat_wave.png", b"").into(),
+            picture("tea.png", b"2").into(),
+        ],
+        usage: PackUsage::Emoji,
     });
     let first = sticker_packs(&alice, "two stickers", |p| {
         p.iter().any(|p| p.images.len() == 2)
@@ -1857,7 +1861,10 @@ async fn sticker_packs_are_made_sent_and_passed_on() {
     // though all name the pack as it was.
     let first = first[0].id.clone();
     for change_to in [
-        PackChange::AddPictures(vec![picture("rain.png", b"3"), picture("x.png", b"4")]),
+        PackChange::AddPictures(vec![
+            picture("rain.png", b"3").into(),
+            picture("x.png", b"4").into(),
+        ]),
         PackChange::Rename("Mine".into()),
         PackChange::RemovePicture("x".into()),
     ] {
@@ -1869,7 +1876,7 @@ async fn sticker_packs_are_made_sent_and_passed_on() {
     .await;
     let pack = packs[0].clone();
     assert_ne!(pack.id, first);
-    assert!(pack.images.iter().all(|i| i.sticker && !i.emoticon));
+    assert!(pack.images.iter().all(|i| i.sticker && i.emoticon));
 
     let mut added = Vec::new();
     for (encrypted, shortcode) in [(true, "cat wave"), (false, "rain")] {
@@ -1952,7 +1959,8 @@ async fn sticker_packs_are_made_sent_and_passed_on() {
     alice.send(MediaCommand::CreatePack {
         conversation: conversation(&bob_jid),
         name: "Later".into(),
-        pictures: vec![picture("sun.png", b"5")],
+        pictures: vec![picture("sun.png", b"5").into()],
+        usage: PackUsage::Both,
     });
     let two = sticker_packs(&alice, "two packs", |p| p.len() == 2).await;
     assert_eq!(two[1].name, "Later");

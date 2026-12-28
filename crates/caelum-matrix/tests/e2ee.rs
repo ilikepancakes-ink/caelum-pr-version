@@ -2533,7 +2533,8 @@ async fn image_packs_are_made_changed_and_removed() {
     anemo.handle.send(MediaCommand::CreatePack {
         conversation: studio.clone(),
         name: "Our cats".into(),
-        pictures: vec![picture("cat wave.png"), picture("tea.png")],
+        pictures: vec![picture("cat wave.png").into(), picture("tea.png").into()],
+        usage: PackUsage::Emoji,
     });
     let (packs, can_create) = listed(studio).await;
     assert!(can_create);
@@ -2554,7 +2555,7 @@ async fn image_packs_are_made_changed_and_removed() {
     };
     for next in [
         PackChange::Rename("Cats".into()),
-        PackChange::AddPictures(vec![picture("tea.png")]),
+        PackChange::AddPictures(vec![picture("tea.png").into()]),
         PackChange::RemovePicture("tea".into()),
         PackChange::RenamePicture {
             shortcode: "tea-2".into(),

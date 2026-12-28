@@ -454,7 +454,10 @@ pub enum MediaCommand {
     CreatePack {
         conversation: ConversationId,
         name: String,
-        pictures: Vec<std::path::PathBuf>,
+        pictures: Vec<PackPicture>,
+        /// What the pictures are for, where that is chosen (Matrix); on
+        /// XMPP they are emoji and stickers alike either way.
+        usage: PackUsage,
     },
     /// Change a pack of the conversation, by its id.
     ChangePack {

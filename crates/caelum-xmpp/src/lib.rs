@@ -315,7 +315,7 @@ enum Internal {
         caption: String,
     },
     /// A picture for the user's own sticker pack was uploaded.
-    StickerUploaded(Result<Box<Share>>),
+    StickerUploaded(Result<Box<(Share, Option<String>)>>),
 }
 
 struct Session {

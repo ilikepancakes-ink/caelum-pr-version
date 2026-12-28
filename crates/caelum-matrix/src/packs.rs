@@ -10,13 +10,14 @@
 //! user's power level lets them, and are read back once they synced.
 
 use std::collections::{HashMap, VecDeque};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, anyhow, bail};
 use caelum_core::{
-    AttachmentKind, ConversationId, ImagePack, LocalFile, PackChange, PackImage, PackUsage,
+    AttachmentKind, ConversationId, ImagePack, LocalFile, PackChange, PackImage, PackPicture,
+    PackUsage,
 };
 use matrix_sdk::Room;
 use matrix_sdk::ruma::events::StateEventType;
@@ -130,7 +131,8 @@ fn pack_id(pack: &RoomPack) -> String {
 pub enum Edit {
     Create {
         name: String,
-        pictures: Vec<PathBuf>,
+        pictures: Vec<PackPicture>,
+        usage: PackUsage,
     },
     Change {
         /// The pack's id.
@@ -170,14 +172,22 @@ impl Edits {
 
 pub async fn edit(room: &Room, spaces: &SpaceService, edit: Edit) -> Result<()> {
     match edit {
-        Edit::Create { name, pictures } => create(room, &name, pictures).await,
+        Edit::Create {
+            name,
+            pictures,
+            usage,
+        } => create(room, &name, pictures, usage).await,
         Edit::Change { pack, change } => self::change(room, spaces, &pack, change).await,
     }
 }
 
-/// Makes a pack of these pictures in `room`, for custom emoji and stickers
-/// alike.
-async fn create(room: &Room, name: &str, pictures: Vec<PathBuf>) -> Result<()> {
+/// Makes a pack of these pictures in `room`, for what `usage` says.
+async fn create(
+    room: &Room,
+    name: &str,
+    pictures: Vec<PackPicture>,
+    usage: PackUsage,
+) -> Result<()> {
     let name = pack_name(name)?;
     let taken: Vec<String> = image_packs::room_image_packs(room)
         .await
@@ -192,7 +202,11 @@ async fn create(room: &Room, name: &str, pictures: Vec<PathBuf>) -> Result<()> {
     });
     let mut images = Map::new();
     add_pictures(room, &mut images, pictures).await?;
-    let content = json!({"images": images, "pack": {"display_name": name}});
+    let mut pack = json!({"display_name": name});
+    if let Some(usage) = usage_name(usage) {
+        pack["usage"] = json!([usage]);
+    }
+    let content = json!({"images": images, "pack": pack});
     set_state(room, &key, content).await
 }
 
@@ -262,12 +276,7 @@ async fn change(
             };
         }
         PackChange::SetUsage(usage) => {
-            let usage = match usage {
-                // One that names none is for everything.
-                PackUsage::Both => None,
-                PackUsage::Emoji => Some("emoticon"),
-                PackUsage::Stickers => Some("sticker"),
-            };
+            let usage = usage_name(usage);
             let meta = object(&mut content, "pack");
             match usage {
                 Some(usage) => meta.insert("usage".into(), json!([usage])),
@@ -356,28 +365,43 @@ fn object<'a>(content: &'a mut Map<String, Value>, key: &str) -> &'a mut Map<Str
     value.as_object_mut().expect("just made one")
 }
 
-/// Uploads pictures and puts them with a pack's `images`, called as their
-/// files are.
+/// What a pack's pictures are for, as the pack says it; one that names
+/// none is for everything.
+fn usage_name(usage: PackUsage) -> Option<&'static str> {
+    match usage {
+        PackUsage::Both => None,
+        PackUsage::Emoji => Some("emoticon"),
+        PackUsage::Stickers => Some("sticker"),
+    }
+}
+
+/// Uploads pictures and puts them with a pack's `images`, called as the
+/// user named them, or as their files are.
 async fn add_pictures(
     room: &Room,
     images: &mut Map<String, Value>,
-    pictures: Vec<PathBuf>,
+    pictures: Vec<PackPicture>,
 ) -> Result<()> {
     let files = pictures
         .iter()
-        .map(|path| picture_file(path))
+        .map(|picture| Ok((picture_file(&picture.path)?, picture.name.clone())))
         .collect::<Result<Vec<_>>>()?;
     if files.is_empty() {
         bail!("a pack needs a picture");
     }
-    for file in files {
+    for (file, name) in files {
         let (url, info) = upload(room, &file).await?;
         let stem = file
             .name
             .rsplit_once('.')
             .map_or(file.name.as_str(), |(stem, _)| stem);
-        let code = unused(&shortcode_from(stem), |code| images.contains_key(code));
-        images.insert(code, json!({"url": url, "info": info}));
+        let called = name.as_deref().unwrap_or(stem);
+        let code = unused(&shortcode_from(called), |code| images.contains_key(code));
+        let mut image = json!({"url": url, "info": info});
+        if let Some(name) = name {
+            image["body"] = name.into();
+        }
+        images.insert(code, image);
     }
     Ok(())
 }

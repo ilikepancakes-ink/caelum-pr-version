@@ -17,11 +17,11 @@ use caelum_core::{
     ConversationId, ConversationList, ConversationSecurity, Device, EncryptionCommand,
     EncryptionStatus, Features, IdentityChange, ImagePack, InviteFilter, InviteRules, KeyTrust,
     LinkedAddress, LoginRequest, MediaCommand, MediaPreviews, Member, Message, MessageCommand,
-    MessageKind, MessageState, Notification, NotifyLevel, OwnPresence, PackChange, PolicyList,
-    PreviewSource, PreviewedLink, Protocol, PushEndpoint, ResetAuth, Revision, RoomCommand,
-    Runtime, ServerSupport, SessionEnd, SignInCode, SignInQr, Space, SpaceChild, Standing,
-    StartMode, Storage, ThreadCommand, Timeline, Timelines, VerificationPeer, VerificationStage,
-    account_channels,
+    MessageKind, MessageState, Notification, NotifyLevel, OwnPresence, PackChange, PackPicture,
+    PackUsage, PolicyList, PreviewSource, PreviewedLink, Protocol, PushEndpoint, ResetAuth,
+    Revision, RoomCommand, Runtime, ServerSupport, SessionEnd, SignInCode, SignInQr, Space,
+    SpaceChild, Standing, StartMode, Storage, ThreadCommand, Timeline, Timelines, VerificationPeer,
+    VerificationStage, account_channels,
 };
 use gpui::{Context, EventEmitter, Task};
 
@@ -3083,11 +3083,12 @@ impl ChatState {
 
     /// Makes a pack of custom emoji or stickers from pictures: in the open
     /// room (Matrix) or for the account (XMPP).
-    pub fn create_pack(&mut self, name: String, pictures: Vec<PathBuf>) {
+    pub fn create_pack(&mut self, name: String, pictures: Vec<PackPicture>, usage: PackUsage) {
         self.send_to_open(|conversation| MediaCommand::CreatePack {
             conversation,
             name,
             pictures,
+            usage,
         });
     }
 
