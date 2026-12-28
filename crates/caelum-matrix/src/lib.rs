@@ -2712,11 +2712,12 @@ async fn until_joined(room: &Room) {
 /// invitation, and may have changed since: until the next sync, the SDK would
 /// send messages in the clear. Now it asks the server first.
 async fn forget_not_encrypted(room: &Room) {
-    if room.encryption_state().is_encrypted() {
-        return;
-    }
     let forget = room.update_and_save_room_info(|mut info| {
-        info.mark_encryption_state_missing();
+        // Asked here, where no sync can come in between: one that says that
+        // the room is encrypted does so only once.
+        if !info.encryption_state().is_encrypted() {
+            info.mark_encryption_state_missing();
+        }
         (info, RoomInfoNotableUpdateReasons::empty())
     });
     if let Err(e) = forget.await {
