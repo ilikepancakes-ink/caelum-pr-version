@@ -26,7 +26,7 @@ use crate::state::{Account, SpaceEdit, SpaceRooms};
 use crate::theme::space;
 use crate::theme::{Palette, Type as _};
 use crate::widgets::{
-    ButtonKind, avatar_or_image, button, icon_button, icon_button_in, target_size,
+    ButtonKind, Face, avatar_or_image, button, icon_button, icon_button_in, target_size,
 };
 use crate::zoom::px;
 
@@ -92,7 +92,7 @@ impl CaelumApp {
                     }))
                     .child(avatar_or_image(
                         account.avatar_image(room.avatar.as_deref()),
-                        &room.id.0,
+                        Face::Room(&room.id.0),
                         &room.name,
                         36.,
                         palette,
@@ -492,7 +492,7 @@ impl CaelumApp {
             .gap_2()
             .child(avatar_or_image(
                 image,
-                &space.id.0,
+                Face::Room(&space.id.0),
                 &space.name,
                 48.,
                 palette,

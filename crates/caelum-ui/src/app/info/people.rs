@@ -17,7 +17,7 @@ use super::{CaelumApp, Detail, Info, SideTab};
 use crate::app::WIDE_LAYOUT;
 use crate::layout::Edge as _;
 use crate::theme::{Palette, Type as _};
-use crate::widgets::{RowsInSight, avatar_or_image, rows_in_sight, tag};
+use crate::widgets::{Face, RowsInSight, avatar_or_image, rows_in_sight, tag};
 use crate::zoom::px;
 
 /// The height of a member's row: their picture, or their name and the line
@@ -198,7 +198,7 @@ impl CaelumApp {
                                 .is_some_and(|c| a.hides_people(c));
                         a.shown_avatar(member.avatar.as_deref().filter(|_| !hidden))
                     }),
-                    &member.id,
+                    Face::Person(&member.id),
                     &member.name,
                     32.,
                     palette,

@@ -27,7 +27,7 @@ use crate::motion::{HoverFade, HoverFadeExt as _};
 use crate::state::{Account, Connection, ListFilter, Listing};
 use crate::theme::{Palette, Type as _};
 use crate::widgets::{
-    Anchor, Button, avatar_or_image, badge, button_inset, icon_button_in, on_long_press,
+    Anchor, Button, Face, avatar_or_image, badge, button_inset, icon_button_in, on_long_press,
     selectable, sidebar_question, target_size, with_status_dot, with_tooltip,
 };
 use crate::words::words;
@@ -1436,7 +1436,7 @@ impl CaelumApp {
             with_status_dot(
                 avatar_or_image(
                     picture,
-                    &conversation.id.0,
+                    Face::of(conversation),
                     &conversation.name,
                     32.,
                     palette,
@@ -1461,7 +1461,7 @@ impl CaelumApp {
                     .justify_center()
                     .size(px(32.))
                     .rounded_full()
-                    .bg(palette.avatar(&conversation.id.0))
+                    .bg(palette.avatar)
                     .child(icon(glyph, 16., palette.muted_foreground))
                     .into_any_element(),
             }

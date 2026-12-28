@@ -286,7 +286,7 @@ impl CaelumApp {
                 .hover_fade(gpui::transparent_black(), palette.accent)
                 .child(crate::widgets::avatar_or_image(
                     account.shown_avatar(member.avatar.as_deref()),
-                    &member.id,
+                    crate::widgets::Face::Person(&member.id),
                     &member.name,
                     28.,
                     palette,

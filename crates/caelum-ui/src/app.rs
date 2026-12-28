@@ -30,7 +30,7 @@ use crate::security::SecurityPanel;
 use crate::settings::SettingsPanel;
 use crate::state::ChatState;
 use crate::theme::{Palette, Type as _};
-use crate::widgets::{avatar_or_image, selectable, target_size};
+use crate::widgets::{Face, avatar_or_image, selectable, target_size};
 
 gpui::actions!(
     caelum,
@@ -113,7 +113,7 @@ fn account_avatar(
     }
     avatar_or_image(
         account.avatar_image(account.avatar.as_deref()),
-        &account.user_id,
+        Face::Person(&account.user_id),
         account.name(),
         size,
         palette,

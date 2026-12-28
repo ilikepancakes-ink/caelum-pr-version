@@ -25,8 +25,8 @@ use crate::motion::HoverFadeExt as _;
 use crate::state::Search;
 use crate::theme::{Palette, Type as _};
 use crate::widgets::{
-    ButtonKind, avatar_or_image, button, button_inset, empty_state, icon_button, icon_button_in,
-    target_size,
+    ButtonKind, Face, avatar_or_image, button, button_inset, empty_state, icon_button,
+    icon_button_in, target_size,
 };
 
 /// How long after the last keystroke the search runs.
@@ -370,7 +370,7 @@ impl CaelumApp {
                     .on_click(cx.listener(move |this, _, _, cx| this.show_found(&tap, cx)))
                     .child(avatar_or_image(
                         image,
-                        &message.sender_id,
+                        Face::Person(&message.sender_id),
                         &message.sender_name,
                         32.,
                         palette,
@@ -394,7 +394,7 @@ impl CaelumApp {
                                             .truncate()
                                             .t_small()
                                             .font_weight(FontWeight::MEDIUM)
-                                            .text_color(palette.sender(&message.sender_id))
+                                            .text_color(palette.foreground)
                                             .child(message.sender_name.clone()),
                                     )
                                     .child(

@@ -26,8 +26,8 @@ use crate::state::Preview;
 use crate::theme::space;
 use crate::theme::{Palette, Type as _};
 use crate::widgets::{
-    Button, ButtonKind, avatar_or_image, button, on_long_press, selectable_in_order, target_size,
-    with_tooltip,
+    Button, ButtonKind, Face, avatar_or_image, button, on_long_press, selectable_in_order,
+    target_size, with_tooltip,
 };
 use crate::zoom::px;
 
@@ -361,7 +361,7 @@ impl CaelumApp {
                 .debug_selector(|| format!("msg-picture-{}", message.id))
                 .child(avatar_or_image(
                     self.chat.read(cx).sender_picture(message),
-                    &message.sender_id,
+                    Face::Person(&message.sender_id),
                     &message.sender_name,
                     gutter,
                     palette,
@@ -888,7 +888,7 @@ impl CaelumApp {
         let pictures = readers.iter().take(SHOWN).enumerate().map(|(i, reader)| {
             let image = chat.person_picture(&reader.id, reader.avatar.as_deref());
             ringed(
-                avatar_or_image(image, &reader.id, &reader.name, SIDE, palette),
+                avatar_or_image(image, Face::Person(&reader.id), &reader.name, SIDE, palette),
                 i == 0,
             )
             .into_any_element()
@@ -1748,7 +1748,7 @@ fn sender_line(message: &Message, order: u64, palette: &Palette) -> gpui::Div {
             .t_name()
             .line_height(px(20.))
             .font_weight(FontWeight::MEDIUM)
-            .text_color(palette.sender(&message.sender_id)),
+            .text_color(palette.foreground),
         )
         .child(
             div()

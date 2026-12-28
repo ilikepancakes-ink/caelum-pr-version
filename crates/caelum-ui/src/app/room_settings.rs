@@ -21,7 +21,9 @@ use crate::icons::{Icon, icon};
 use crate::layout::{Edge as _, chip_row, form_row};
 use crate::pages::{Entry, Group, Pages, section};
 use crate::theme::{Palette, Type as _};
-use crate::widgets::{ButtonKind, avatar_or_image, button, radio_list, radio_row, selectable};
+use crate::widgets::{
+    ButtonKind, Face, avatar_or_image, button, radio_list, radio_row, selectable,
+};
 use crate::words::words;
 
 /// What of the room they are about.
@@ -292,7 +294,7 @@ impl CaelumApp {
             .gap_2()
             .child(avatar_or_image(
                 image,
-                &conversation.id.0,
+                Face::of(conversation),
                 &conversation.name,
                 48.,
                 palette,

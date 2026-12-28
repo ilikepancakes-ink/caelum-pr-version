@@ -1024,7 +1024,7 @@ impl SettingsPanel {
             .gap_3()
             .child(crate::widgets::avatar_or_image(
                 image,
-                &account.user_id,
+                crate::widgets::Face::Person(&account.user_id),
                 account.name(),
                 56.,
                 palette,
@@ -2714,7 +2714,12 @@ impl SettingsPanel {
                     .items_center()
                     .gap_3()
                     .py_1()
-                    .child(crate::widgets::avatar(user, user, 28., palette))
+                    .child(crate::widgets::avatar(
+                        crate::widgets::Face::Person(user),
+                        user,
+                        28.,
+                        palette,
+                    ))
                     .child(
                         selectable(
                             gpui::ElementId::Name(format!("ignored-{user}").into()),

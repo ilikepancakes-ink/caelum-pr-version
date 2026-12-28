@@ -26,7 +26,7 @@ use crate::motion::HoverFadeExt as _;
 use crate::settings::{presence_chip, presence_choices};
 use crate::state::Account;
 use crate::theme::{Palette, Type as _};
-use crate::widgets::{MenuItem, avatar_or_image, menu};
+use crate::widgets::{Face, MenuItem, avatar_or_image, menu};
 use crate::words::words;
 
 /// The most matches the quick switcher lists.
@@ -49,7 +49,18 @@ struct Match {
     name: String,
     detail: String,
     avatar: Option<crate::images::Picture>,
+    /// Whom it is with, if it is with one person.
+    person: Option<String>,
     unread: u64,
+}
+
+impl Match {
+    fn face(&self) -> Face<'_> {
+        match &self.person {
+            Some(person) => Face::Person(person),
+            None => Face::Room(&self.conversation.0),
+        }
+    }
 }
 
 /// The quick switcher.
@@ -693,6 +704,10 @@ impl CaelumApp {
                         name: c.name.clone(),
                         detail: account.user_id.clone(),
                         avatar: account.avatar_image(c.avatar.as_deref()),
+                        person: match Face::of(c) {
+                            Face::Person(address) => Some(address.to_owned()),
+                            Face::Room(_) => None,
+                        },
                         unread: c.unread,
                     },
                 ));
@@ -793,7 +808,7 @@ impl CaelumApp {
                 )
                 .child(avatar_or_image(
                     m.avatar.clone(),
-                    &m.conversation.0,
+                    m.face(),
                     &m.name,
                     28.,
                     palette,

@@ -6,6 +6,8 @@
 use std::ops::Range;
 use std::rc::Rc;
 
+use caelum_core::{Conversation, ConversationKind};
+
 use crate::magnifier::Loupe;
 use crate::zoom::px;
 use gpui::{
@@ -1408,9 +1410,37 @@ pub fn composer_field(
         )
 }
 
+/// Whom or what an avatar stands for, by their address.
+#[derive(Clone, Copy)]
+pub enum Face<'a> {
+    Person(&'a str),
+    Room(&'a str),
+}
+
+impl<'a> Face<'a> {
+    /// The one of a conversation: of a direct one, the person it is with.
+    pub fn of(conversation: &'a Conversation) -> Self {
+        match (conversation.kind, &conversation.peer) {
+            (ConversationKind::Group, _) => Self::Room(&conversation.id.0),
+            (ConversationKind::Direct, Some(peer)) => Self::Person(&peer.user_id),
+            (ConversationKind::Direct, None) => Self::Person(&conversation.id.0),
+        }
+    }
+
+    fn address(self) -> &'a str {
+        match self {
+            Self::Person(address) | Self::Room(address) => address,
+        }
+    }
+}
+
 /// A round avatar with initials.
-pub fn avatar(seed: &str, name: &str, size: f32, palette: &Palette) -> impl IntoElement {
-    inked_avatar(name, size, palette.avatar(seed), palette.foreground)
+pub fn avatar(face: Face, name: &str, size: f32, palette: &Palette) -> impl IntoElement {
+    let fill = match face {
+        Face::Person(address) => palette.person(address),
+        Face::Room(_) => palette.avatar,
+    };
+    inked_avatar(name, size, fill, palette.foreground)
 }
 
 /// Initials on a color the user chose, in black or white to read on it.
@@ -1443,7 +1473,7 @@ fn inked_avatar(name: &str, size: f32, fill: Hsla, ink: Hsla) -> impl IntoElemen
 /// A round avatar: the picture when there is one, else initials.
 pub fn avatar_or_image(
     image: Option<crate::images::Picture>,
-    seed: &str,
+    face: Face,
     name: &str,
     size: f32,
     palette: &Palette,
@@ -1451,11 +1481,11 @@ pub fn avatar_or_image(
     match image {
         Some(image) => image
             .cover(size, size)
-            .id(ElementId::Name(format!("avatar-{seed}").into()))
+            .id(ElementId::Name(format!("avatar-{}", face.address()).into()))
             .flex_none()
             .rounded_full()
             .into_any_element(),
-        None => avatar(seed, name, size, palette).into_any_element(),
+        None => avatar(face, name, size, palette).into_any_element(),
     }
 }
 

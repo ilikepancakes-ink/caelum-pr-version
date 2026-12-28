@@ -626,7 +626,12 @@ impl CaelumApp {
                     .rounded(px(6.))
                     .cursor_pointer()
                     .hover_fade(rest, palette.fill_hover)
-                    .child(avatar(&member.id, &member.name, 24., palette))
+                    .child(avatar(
+                        crate::widgets::Face::Person(&member.id),
+                        &member.name,
+                        24.,
+                        palette,
+                    ))
                     .child(
                         div()
                             .flex()

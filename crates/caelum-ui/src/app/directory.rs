@@ -16,7 +16,7 @@ use crate::icons::{Icon, icon};
 use crate::motion::HoverFadeExt as _;
 use crate::state::{Account, Directory};
 use crate::theme::{Palette, Type as _};
-use crate::widgets::{ButtonKind, avatar_or_image, button, target_size, text_field};
+use crate::widgets::{ButtonKind, Face, avatar_or_image, button, target_size, text_field};
 use crate::words::words;
 use crate::zoom::px;
 
@@ -118,7 +118,7 @@ impl CaelumApp {
                     })
                     .child(avatar_or_image(
                         account.avatar_image(room.avatar.as_deref()),
-                        &room.id.0,
+                        Face::Room(&room.id.0),
                         &room.name,
                         36.,
                         palette,

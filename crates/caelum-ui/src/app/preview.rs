@@ -13,7 +13,7 @@ use gpui::{
 use super::CaelumApp;
 use crate::icons::{Icon, icon};
 use crate::theme::{Palette, Type as _};
-use crate::widgets::{ButtonKind, avatar_or_image, button, selectable};
+use crate::widgets::{ButtonKind, Face, avatar_or_image, button, selectable};
 use crate::zoom::px;
 
 /// Who may join a room, to someone who is not in it.
@@ -91,7 +91,7 @@ impl CaelumApp {
                             .gap_3()
                             .child(avatar_or_image(
                                 account.avatar_image(room.avatar.as_deref()),
-                                &room.id.0,
+                                Face::Room(&room.id.0),
                                 &room.name,
                                 48.,
                                 palette,
@@ -233,7 +233,7 @@ impl CaelumApp {
             .gap_3()
             .child(avatar_or_image(
                 account.shown_avatar(avatar.as_deref()),
-                &id,
+                Face::Person(&id),
                 &name,
                 48.,
                 palette,

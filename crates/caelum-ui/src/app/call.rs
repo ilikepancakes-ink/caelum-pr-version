@@ -27,7 +27,7 @@ use crate::state::ChatState;
 use crate::state::calls::{Current, Person, Phase, Ringing, Shows, warning};
 use crate::theme::{Palette, Type as _};
 use crate::widgets::{
-    ButtonKind, Tone, avatar_or_image, button, icon_button_in, icon_label_button, notice,
+    ButtonKind, Face, Tone, avatar_or_image, button, icon_button_in, icon_label_button, notice,
 };
 use crate::zoom::px;
 
@@ -571,7 +571,7 @@ impl CallView {
                     .p_2()
                     .child(avatar_or_image(
                         account.and_then(|a| a.avatar_image(person.avatar.as_deref())),
-                        &person.address,
+                        Face::Person(&person.address),
                         &person.name,
                         face,
                         palette,
@@ -1004,7 +1004,7 @@ impl CaelumApp {
                     .gap_3()
                     .child(avatar_or_image(
                         picture,
-                        &call.conversation.0,
+                        conversation.map_or(Face::Person(&call.conversation.0), Face::of),
                         &call.from,
                         44.,
                         palette,

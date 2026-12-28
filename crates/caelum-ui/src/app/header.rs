@@ -18,7 +18,7 @@ use crate::motion::HoverFadeExt as _;
 use crate::theme::space;
 use crate::theme::{Palette, Type as _};
 use crate::widgets::{
-    Button, avatar_or_image, button_inset, icon_button_in, selectable, with_status_dot,
+    Button, Face, avatar_or_image, button_inset, icon_button_in, selectable, with_status_dot,
 };
 use crate::zoom;
 use crate::zoom::px;
@@ -281,7 +281,7 @@ impl CaelumApp {
                         .read(cx)
                         .active()
                         .and_then(|a| a.avatar_image(conversation.avatar.as_deref())),
-                    &conversation.id.0,
+                    Face::of(conversation),
                     &conversation.name,
                     24.,
                     palette,

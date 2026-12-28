@@ -36,7 +36,7 @@ use crate::motion::HoverFade;
 use crate::state::Preview;
 use crate::theme::space;
 use crate::theme::{Palette, Type as _};
-use crate::widgets::{avatar_or_image, icon_button_in};
+use crate::widgets::{Face, avatar_or_image, icon_button_in};
 use crate::zoom::{self, px};
 
 gpui::actions!(
@@ -1558,7 +1558,7 @@ impl CaelumApp {
             })
             .child(div().px_1().child(avatar_or_image(
                 image,
-                &message.sender_id,
+                Face::Person(&message.sender_id),
                 &message.sender_name,
                 32.,
                 palette,

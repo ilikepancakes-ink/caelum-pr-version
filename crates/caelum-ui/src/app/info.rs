@@ -28,7 +28,7 @@ use crate::motion::HoverFadeExt as _;
 use crate::rich::{Clicks, Pictures, RichColors};
 use crate::theme::{Palette, Type as _};
 use crate::widgets::{
-    ButtonKind, avatar_or_image, button, button_inset, icon_button, radio_list, radio_row,
+    ButtonKind, Face, avatar_or_image, button, button_inset, icon_button, radio_list, radio_row,
     selectable,
 };
 use crate::words::words;
@@ -476,7 +476,7 @@ impl CaelumApp {
             .pb_4()
             .child(avatar_or_image(
                 image,
-                &conversation.id.0,
+                Face::of(conversation),
                 &conversation.name,
                 80.,
                 palette,
@@ -655,7 +655,7 @@ impl CaelumApp {
                                 }))
                                 .child(avatar_or_image(
                                     account.and_then(|a| a.avatar_image(room.avatar.as_deref())),
-                                    &room.id.0,
+                                    Face::Room(&room.id.0),
                                     &room.name,
                                     32.,
                                     palette,

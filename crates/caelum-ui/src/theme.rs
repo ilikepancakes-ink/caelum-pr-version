@@ -3,7 +3,7 @@
 
 //! Colors and the light/dark switch, built on gpui-base's semantic tokens.
 
-use gpui::{App, Hsla, SharedString, WindowAppearance};
+use gpui::{App, Hsla, SharedString, WindowAppearance, hsla};
 use gpui_base::{ColorTokens, Theme, ThemeAppearance};
 
 /// The tokens: a neutral gray ramp, and the app's one accent (see
@@ -489,7 +489,8 @@ pub struct Palette {
     pub border_control: Hsla,
     pub fill_hover: Hsla,
     pub fill_selected: Hsla,
-    pub fill_avatar: Hsla,
+    /// Behind the initials of a room.
+    pub avatar: Hsla,
     pub accent_subtle: Hsla,
     pub danger_subtle: Hsla,
     pub warning_subtle: Hsla,
@@ -508,6 +509,24 @@ fn luminance(color: Hsla) -> f32 {
     let rgb = color.to_rgb();
     0.2126 * linear(rgb.r) + 0.7152 * linear(rgb.g) + 0.0722 * linear(rgb.b)
 }
+
+/// `color`, lighter or darker until its luminance is `light`: hues of one
+/// lightness are not as light as each other to the eye.
+fn as_light_as(light: f32, color: Hsla) -> Hsla {
+    let (mut low, mut high) = (0., 1.);
+    for _ in 0..8 {
+        let l = (low + high) / 2.;
+        if luminance(Hsla { l, ..color }) < light {
+            low = l;
+        } else {
+            high = l;
+        }
+    }
+    Hsla { l: high, ..color }
+}
+
+/// How many tints there are for the avatars of people.
+const HUES: u32 = 12;
 
 /// `ink`, as much lighter or darker as it takes to read text of it on `fill`.
 pub fn legible(ink: Hsla, fill: Hsla) -> Hsla {
@@ -581,7 +600,7 @@ impl Palette {
             border_control: color(s.border_control),
             fill_hover: color(s.fill_hover),
             fill_selected: color(s.fill_selected),
-            fill_avatar: color(s.fill_avatar),
+            avatar: color(s.fill_avatar),
             accent_subtle: color(s.accent_subtle),
             danger_subtle: color(s.danger_subtle),
             warning_subtle: color(s.warning_subtle),
@@ -590,15 +609,21 @@ impl Palette {
         }
     }
 
-    /// The fill behind someone's initials. Neutral for everyone: a name,
-    /// not a color, says who wrote.
-    pub fn avatar(&self, _id: &str) -> Hsla {
-        self.fill_avatar
-    }
-
-    /// The color of a sender's name.
-    pub fn sender(&self, _id: &str) -> Hsla {
-        self.foreground
+    /// The fill behind the initials of the person at `address`: a soft tint,
+    /// the same wherever they show, which tells people without a picture
+    /// apart at a glance. Their name says who they are.
+    pub fn person(&self, address: &str) -> Hsla {
+        // FNV-1a: any that spreads addresses over the hues does.
+        let hash = address.bytes().fold(0x811C_9DC5_u32, |hash, byte| {
+            (hash ^ u32::from(byte.to_ascii_lowercase())).wrapping_mul(0x0100_0193)
+        });
+        let hue = ((hash >> 16) ^ hash) % HUES;
+        let (saturation, light) = if self.dark {
+            (0.30, 0.07)
+        } else {
+            (0.48, 0.70)
+        };
+        as_light_as(light, hsla(hue as f32 / HUES as f32, saturation, 0.5, 1.))
     }
 
     /// The dot color for a contact's availability.
@@ -740,7 +765,17 @@ mod tests {
                 // WCAG 2 asks for less of what is not text.
                 assert!(ratio(p.border_control, surface) >= 3., "dark={dark}");
             }
-            assert!(ratio(p.foreground, p.fill_avatar) >= 4.5, "dark={dark}");
+            assert!(ratio(p.foreground, p.avatar) >= 4.5, "dark={dark}");
+            // Enough addresses for each tint.
+            let tints: std::collections::HashSet<_> = (0..200)
+                .map(|n| p.person(&format!("@{n}:example.org")))
+                .map(|tint| {
+                    assert!(ratio(p.foreground, tint) >= 4.5, "dark={dark}");
+                    (tint.h * 360.) as u32
+                })
+                .collect();
+            assert_eq!(tints.len(), HUES as usize);
+            assert_eq!(p.person("Bo@example.org"), p.person("bo@example.org"));
             for ink in [p.foreground, p.muted_foreground, p.faint] {
                 assert!(ratio(ink, p.fill_selected) >= 4.5, "dark={dark}");
             }
