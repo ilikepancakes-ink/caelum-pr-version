@@ -279,6 +279,8 @@ impl Pack {
             id: self.id.clone(),
             name: self.name.clone(),
             avatar: None,
+            own_avatar: false,
+            usage: None,
             images: self
                 .stickers
                 .iter()
@@ -873,7 +875,10 @@ impl Session {
                 redescribed(pack, sticker(&shortcode)?, to)
             }
             // They are the account's.
-            PackChange::UseEverywhere(_) => return Ok(()),
+            // A sticker pack has none of these.
+            PackChange::UseEverywhere(_) | PackChange::SetAvatar(_) | PackChange::SetUsage(_) => {
+                return Ok(());
+            }
         };
         let (new, element) = changed.ok_or_else(|| anyhow!("the pack has no hash"))?;
         if new == id {

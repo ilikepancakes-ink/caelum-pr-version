@@ -10,11 +10,11 @@
 //! user's power level lets them, and are read back once they synced.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, anyhow, bail};
-use caelum_core::{AttachmentKind, ImagePack, LocalFile, PackChange, PackImage};
+use caelum_core::{AttachmentKind, ImagePack, LocalFile, PackChange, PackImage, PackUsage};
 use matrix_sdk::Room;
 use matrix_sdk::ruma::events::StateEventType;
 use matrix_sdk::ruma::events::room::ImageInfo;
@@ -52,11 +52,23 @@ pub async fn list(room: &Room, spaces: &SpaceService) -> Result<Vec<ImagePack>> 
         .into_anyhow()?;
     let mut listed = Vec::with_capacity(packs.len());
     for pack in &packs {
-        let can_edit = match room.client().get_room(&pack.room_id) {
-            Some(home) => can_edit(&home).await,
-            None => false,
-        };
-        listed.push(convert(pack, can_edit));
+        let home = room.client().get_room(&pack.room_id);
+        let mut can_edit = false;
+        let mut own_avatar = false;
+        if let Some(home) = home {
+            can_edit = self::can_edit(&home).await;
+            // `pack` has the room's picture where it has none.
+            let content = state(&home, &pack.state_key).await?;
+            own_avatar = content
+                .as_ref()
+                .and_then(|content| content.get("pack")?.get("avatar_url"))
+                .is_some_and(Value::is_string);
+        }
+        listed.push(ImagePack {
+            can_edit,
+            own_avatar,
+            ..convert(pack)
+        });
     }
     Ok(listed)
 }
@@ -70,8 +82,8 @@ pub async fn can_edit(room: &Room) -> bool {
     levels.user_can_send_state(room.own_user_id(), event)
 }
 
-/// A pack as the UI shows it.
-fn convert(pack: &RoomPack, can_edit: bool) -> ImagePack {
+/// A pack as the UI shows it, but for what the room it is from tells.
+fn convert(pack: &RoomPack) -> ImagePack {
     let meta = &pack.content.pack;
     let (emoticon, sticker) = (pack.is_emoticon_pack(), pack.is_sticker_pack());
     ImagePack {
@@ -82,6 +94,12 @@ fn convert(pack: &RoomPack, can_edit: bool) -> ImagePack {
             .filter(|name| !name.trim().is_empty())
             .unwrap_or_else(|| "Custom emoji".to_owned()),
         avatar: meta.avatar_url.as_ref().map(ToString::to_string),
+        own_avatar: false,
+        usage: Some(match (emoticon, sticker) {
+            (true, false) => PackUsage::Emoji,
+            (false, true) => PackUsage::Stickers,
+            _ => PackUsage::Both,
+        }),
         images: pack
             .content
             .images
@@ -94,7 +112,7 @@ fn convert(pack: &RoomPack, can_edit: bool) -> ImagePack {
                 sticker,
             })
             .collect(),
-        can_edit,
+        can_edit: false,
         everywhere: Some(pack.is_enabled_globally),
     }
 }
@@ -199,6 +217,30 @@ async fn change(
                 .ok_or_else(|| anyhow!("that picture is no longer in the pack"))?;
             images.insert(to, image);
         }
+        PackChange::SetAvatar(picture) => {
+            let url = match picture {
+                Some(path) => Some(upload(room, &picture_file(&path)?).await?.0),
+                None => None,
+            };
+            let meta = object(&mut content, "pack");
+            match url {
+                Some(url) => meta.insert("avatar_url".into(), url.into()),
+                None => meta.remove("avatar_url"),
+            };
+        }
+        PackChange::SetUsage(usage) => {
+            let usage = match usage {
+                // One that names none is for everything.
+                PackUsage::Both => None,
+                PackUsage::Emoji => Some("emoticon"),
+                PackUsage::Stickers => Some("sticker"),
+            };
+            let meta = object(&mut content, "pack");
+            match usage {
+                Some(usage) => meta.insert("usage".into(), json!([usage])),
+                None => meta.remove("usage"),
+            };
+        }
         // An event cannot be taken back; one without images is no pack.
         PackChange::Remove => {}
         // The spec orders packs by where they are from.
@@ -290,43 +332,52 @@ async fn add_pictures(
 ) -> Result<()> {
     let files = pictures
         .iter()
-        .map(|path| {
-            let file = LocalFile::read(path)?;
-            if file.kind != AttachmentKind::Image {
-                bail!("{} is not a picture", file.name);
-            }
-            if file.size > MAX_SIZE {
-                bail!("{} is too large for a custom emoji or sticker", file.name);
-            }
-            Ok(file)
-        })
+        .map(|path| picture_file(path))
         .collect::<Result<Vec<_>>>()?;
     if files.is_empty() {
         bail!("a pack needs a picture");
     }
-    let client = room.client();
     for file in files {
-        let bytes = caelum_core::fs::read(&file.path)?;
-        let mime: mime::Mime = file.mime.parse()?;
-        let mut info = json!({"mimetype": file.mime, "size": bytes.len()});
-        if let Some((width, height)) = file.dimensions {
-            info["w"] = width.into();
-            info["h"] = height.into();
-        }
-        let uploaded = client
-            .media()
-            .upload(&mime, bytes, None)
-            .await
-            .into_anyhow()
-            .with_context(|| format!("uploading {}", file.name))?;
+        let (url, info) = upload(room, &file).await?;
         let stem = file
             .name
             .rsplit_once('.')
             .map_or(file.name.as_str(), |(stem, _)| stem);
         let code = unused(&shortcode_from(stem), |code| images.contains_key(code));
-        images.insert(code, json!({"url": uploaded.content_uri, "info": info}));
+        images.insert(code, json!({"url": url, "info": info}));
     }
     Ok(())
+}
+
+/// A picture for a pack, unless it is something else or too large.
+fn picture_file(path: &Path) -> Result<LocalFile> {
+    let file = LocalFile::read(path)?;
+    if file.kind != AttachmentKind::Image {
+        bail!("{} is not a picture", file.name);
+    }
+    if file.size > MAX_SIZE {
+        bail!("{} is too large for a custom emoji or sticker", file.name);
+    }
+    Ok(file)
+}
+
+/// Uploads a picture: its address, and what the pack says about it.
+async fn upload(room: &Room, file: &LocalFile) -> Result<(String, Value)> {
+    let bytes = caelum_core::fs::read(&file.path)?;
+    let mime: mime::Mime = file.mime.parse()?;
+    let mut info = json!({"mimetype": file.mime, "size": bytes.len()});
+    if let Some((width, height)) = file.dimensions {
+        info["w"] = width.into();
+        info["h"] = height.into();
+    }
+    let uploaded = room
+        .client()
+        .media()
+        .upload(&mime, bytes, None)
+        .await
+        .into_anyhow()
+        .with_context(|| format!("uploading {}", file.name))?;
+    Ok((uploaded.content_uri.to_string(), info))
 }
 
 /// A shortcode from a file's name or what the user typed: letters, digits,

@@ -67,7 +67,9 @@ impl<B: OutgoingBody> OutgoingBody for Body<B> {
 
 #[cfg(test)]
 mod tests {
-    use ruma::{assign, events::StateEventType, owned_room_id};
+    use std::borrow::Cow;
+
+    use ruma::{api::SupportedVersions, assign, events::StateEventType, owned_room_id};
 
     use super::*;
 
@@ -83,8 +85,9 @@ mod tests {
                 ],
             }),
         );
+        let versions = SupportedVersions::from_parts(&["v1.11".to_owned()], &Default::default());
         let request = Request(request)
-            .try_into_http_request_inner("https://example.org", Default::default())
+            .try_into_http_request_inner("https://example.org", Cow::Owned(versions))
             .unwrap();
         let body: Vec<u8> = request.into_body().try_into_buf().unwrap_or_default();
         let body: serde_json::Value = serde_json::from_slice(&body).unwrap();

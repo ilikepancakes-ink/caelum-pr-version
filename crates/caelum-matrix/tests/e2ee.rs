@@ -25,7 +25,7 @@ use caelum_core::{
     ConversationCommand, ConversationId, DeviceTrust, Doubt, EncryptionCommand, EncryptionEvent,
     IdentityChange, IdentityTrust, ImagePack, InviteFilter, InviteRules, KeysWhileAway,
     LoginRequest, MediaCommand, MediaEvent, MediaPreviews, Message, MessageCommand, MessageKind,
-    MessageState, Notification, NotifyAbout, NotifyDefaults, NotifyLevel, PackChange,
+    MessageState, Notification, NotifyAbout, NotifyDefaults, NotifyLevel, PackChange, PackUsage,
     PasswordReset, Protocol, PushEndpoint, Reaction, RecoveryStatus, ResetAuth, RoomCommand,
     RoomEvent, SessionEnd, ShowPictures, Standing, StartMode, ThreadCommand, TimelineEvent,
     VerificationPeer, VerificationStage,
@@ -2534,17 +2534,32 @@ async fn image_packs_are_made_changed_and_removed() {
             to: ":green tea:".into(),
         },
         PackChange::UseEverywhere(true),
+        PackChange::SetAvatar(Some(picture("cats.png"))),
+        PackChange::SetUsage(PackUsage::Stickers),
     ] {
         anemo.handle.send(change(next));
     }
     let mut packs = Vec::new();
-    for _ in 0..5 {
+    for _ in 0..7 {
         packs = listed(studio).await.0;
     }
     assert_eq!(packs.len(), 1, "{packs:?}");
     assert_eq!(packs[0].name, "Cats");
     assert_eq!(codes(&packs[0]), ["cat_wave", "green_tea"]);
     assert_eq!(packs[0].everywhere, Some(true));
+    assert!(packs[0].own_avatar && packs[0].avatar.is_some());
+    assert_eq!(packs[0].usage, Some(PackUsage::Stickers));
+    assert!(packs[0].images.iter().all(|i| i.sticker && !i.emoticon));
+    // And both taken back.
+    anemo.handle.send(change(PackChange::SetAvatar(None)));
+    let (bare, _) = listed(studio).await;
+    assert!(!bare[0].own_avatar && bare[0].avatar.is_none());
+    anemo
+        .handle
+        .send(change(PackChange::SetUsage(PackUsage::Both)));
+    let (both, _) = listed(studio).await;
+    assert_eq!(both[0].usage, Some(PackUsage::Both));
+    assert!(both[0].images.iter().all(|i| i.sticker && i.emoticon));
 
     // The other room has it now, until it is removed.
     let list = MediaCommand::ListImagePacks(elsewhere.clone());

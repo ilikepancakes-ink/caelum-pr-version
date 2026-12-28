@@ -3660,6 +3660,88 @@ fn the_call_button_offers_what_works_there(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_rooms_pack_gets_a_picture_and_a_use(cx: &mut TestAppContext) {
+    use caelum_core::{ImagePack, PackImage, PackUsage};
+    let (mut cx, app, chat, rx, dir, id) = chat_fixture(cx);
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(900.)));
+    let picture = dir.path().join("cats.png");
+    let picked = picture.clone();
+    let pick: crate::FilePicker = std::sync::Arc::new(move || {
+        let (tx, rx) = async_channel::bounded(1);
+        let _ = tx.try_send(Ok(picked.clone()));
+        rx
+    });
+    app.update(&mut cx, |app, _| app.hooks.pick_file = Some(pick));
+    let list = |cx: &mut VisualTestContext, own_avatar: bool, usage| {
+        let pack = ImagePack {
+            id: "p".into(),
+            name: "Cats".into(),
+            avatar: own_avatar.then(|| "mxc://example.org/cats".to_owned()),
+            own_avatar,
+            usage,
+            images: vec![PackImage {
+                shortcode: "wave".into(),
+                body: "wave".into(),
+                key: "mxc://example.org/wave".into(),
+                emoticon: true,
+                sticker: true,
+            }],
+            can_edit: true,
+            everywhere: Some(false),
+        };
+        let event = BackendEvent::Media(MediaEvent::ImagePacks {
+            conversation: ConversationId("!a:example.org".into()),
+            packs: vec![pack],
+            can_create: true,
+        });
+        chat.update(cx, |chat, cx| chat.apply_test_event(id.clone(), event, cx));
+        draw(cx);
+    };
+    app.update_in(&mut cx, |app, window, cx| {
+        app.toggle_emoji(super::emoji::EmojiTarget::Composer, window, cx)
+    });
+    list(&mut cx, false, Some(PackUsage::Both));
+    app.update_in(&mut cx, |app, window, cx| {
+        let packs = app.picker.packs.clone();
+        app.edit_pack(packs.first(), window, cx);
+    });
+    draw(&mut cx);
+    let press = |cx: &mut VisualTestContext, button: &'static str| {
+        let at = cx.debug_bounds(button).expect(button).center();
+        cx.simulate_click(at, gpui::Modifiers::default());
+        draw(cx);
+        std::iter::from_fn(|| rx.try_recv().ok())
+            .filter_map(|command| match command {
+                BackendCommand::Media(MediaCommand::ChangePack { change, .. }) => Some(change),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    // The picture it shows is the room's, which is not to remove.
+    assert!(cx.debug_bounds("pack-avatar-remove").is_none());
+    assert_eq!(
+        press(&mut cx, "pack-avatar"),
+        [PackChange::SetAvatar(Some(picture))]
+    );
+    // It is for both now.
+    assert_eq!(press(&mut cx, "pack-usage-0"), []);
+    assert_eq!(
+        press(&mut cx, "pack-usage-2"),
+        [PackChange::SetUsage(PackUsage::Stickers)]
+    );
+    list(&mut cx, true, Some(PackUsage::Stickers));
+    assert_eq!(
+        press(&mut cx, "pack-avatar-remove"),
+        [PackChange::SetAvatar(None)]
+    );
+    // XMPP's packs have neither.
+    list(&mut cx, false, None);
+    assert!(cx.debug_bounds("pack-add").is_some());
+    assert!(cx.debug_bounds("pack-avatar").is_none());
+    assert!(cx.debug_bounds("pack-usage-0").is_none());
+}
+
+#[gpui::test]
 fn own_sticker_packs_are_added_sent_and_removed(cx: &mut TestAppContext) {
     let (mut cx, app, chat, _rx, _dir, _id) = chat_fixture(cx);
     let ana = Conversation::new("ana@example.net", "Ana", ConversationKind::Direct);
@@ -3711,6 +3793,8 @@ fn own_sticker_packs_are_added_sent_and_removed(cx: &mut TestAppContext) {
         id: "p1".into(),
         name: "Cats".into(),
         avatar: None,
+        own_avatar: false,
+        usage: None,
         images: vec![caelum_core::PackImage {
             shortcode: "👋".into(),
             body: "👋".into(),

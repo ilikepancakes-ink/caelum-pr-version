@@ -621,10 +621,10 @@ index 888bbcf..fe55fc7 100644
          // Send the request and get a response with end-to-end encryption
 diff --git b/src/sliding_sync/retention.rs b/src/sliding_sync/retention.rs
 new file mode 100644
-index 0000000..5088c7b
+index 0000000..81723ab
 --- /dev/null
 +++ b/src/sliding_sync/retention.rs
-@@ -0,0 +1,100 @@
+@@ -0,0 +1,103 @@
 +//! Caelum patch: asks for message retention (MSC1763) by both of its names.
 +//!
 +//! Synapse knows the state event as `m.room.retention` only. A
@@ -694,7 +694,9 @@ index 0000000..5088c7b
 +
 +#[cfg(test)]
 +mod tests {
-+    use ruma::{assign, events::StateEventType, owned_room_id};
++    use std::borrow::Cow;
++
++    use ruma::{api::SupportedVersions, assign, events::StateEventType, owned_room_id};
 +
 +    use super::*;
 +
@@ -710,8 +712,9 @@ index 0000000..5088c7b
 +                ],
 +            }),
 +        );
++        let versions = SupportedVersions::from_parts(&["v1.11".to_owned()], &Default::default());
 +        let request = Request(request)
-+            .try_into_http_request_inner("https://example.org", Default::default())
++            .try_into_http_request_inner("https://example.org", Cow::Owned(versions))
 +            .unwrap();
 +        let body: Vec<u8> = request.into_body().try_into_buf().unwrap_or_default();
 +        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();

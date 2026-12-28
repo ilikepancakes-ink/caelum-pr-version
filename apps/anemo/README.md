@@ -107,8 +107,8 @@ spec features and MSCs one by one.
   switches to the stickers, sent with a tap. A message of custom emoji alone
   shows their pictures large; among words they show a line tall, and copy as
   their shortcodes. In rooms where you may, the picker's + makes a pack and
-  the pencil beside one changes it; the globe beside a pack offers it in all
-  your rooms.
+  the pencil beside one changes it, its picture and whether it is for emoji,
+  stickers or both; the globe beside a pack offers it in all your rooms.
 - Search, on the device, of about the last three months of your rooms and
   whatever else it has loaded, encrypted rooms included, and with **Search
   older messages** back to the start of the room. A setting loads the whole

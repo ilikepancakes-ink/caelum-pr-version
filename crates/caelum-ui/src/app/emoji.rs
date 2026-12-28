@@ -960,6 +960,8 @@ impl CaelumApp {
 
 #[cfg(test)]
 mod tests {
+    use caelum_core::PackUsage;
+
     use super::*;
 
     fn emojis_in(rows: Vec<EmojiRow>) -> Vec<&'static str> {
@@ -1005,6 +1007,8 @@ mod tests {
                 id: "!a:example.org/".into(),
                 name: "Blobs".into(),
                 avatar: None,
+                own_avatar: false,
+                usage: Some(PackUsage::Both),
                 images: vec![
                     image("blob", true, true),
                     image("blobcat", true, true),
@@ -1017,6 +1021,8 @@ mod tests {
                 id: "!b:example.org/stickers".into(),
                 name: "Cats".into(),
                 avatar: None,
+                own_avatar: false,
+                usage: None,
                 images: vec![image("catjam", false, true)],
                 can_edit: false,
                 everywhere: None,

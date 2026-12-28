@@ -1753,13 +1753,27 @@ pub struct ImagePack {
     pub name: String,
     /// The pack's picture, by its key, as for avatars.
     pub avatar: Option<String>,
+    /// That picture is its own, and not that of the room it is from.
+    pub own_avatar: bool,
     pub images: Vec<PackImage>,
+    /// What its pictures are for; `None` where they can only be stickers
+    /// (XMPP).
+    pub usage: Option<PackUsage>,
     /// The user may change what is in it.
     pub can_edit: bool,
     /// Whether the user can use it in every conversation, or only where it
     /// belongs; `None` where there is no such choice (XMPP, whose packs are
     /// the account's).
     pub everywhere: Option<bool>,
+}
+
+/// What the pictures of an [`ImagePack`] are for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PackUsage {
+    #[default]
+    Both,
+    Emoji,
+    Stickers,
 }
 
 /// A change to an [`ImagePack`].
@@ -1780,6 +1794,10 @@ pub enum PackChange {
     UseEverywhere(bool),
     /// List it before the pack it is after now (XMPP).
     MoveUp,
+    /// Give it a picture of its own, or none (Matrix).
+    SetAvatar(Option<std::path::PathBuf>),
+    /// Where [`ImagePack::usage`] is known.
+    SetUsage(PackUsage),
 }
 
 /// One custom emoji or sticker of an [`ImagePack`].

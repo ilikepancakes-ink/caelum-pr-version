@@ -4,7 +4,9 @@
 //! Making and changing packs of custom emoji and stickers, in place of what
 //! the emoji picker lists.
 
-use caelum_core::{ImagePack, PackChange, PackImage};
+use std::path::PathBuf;
+
+use caelum_core::{ImagePack, PackChange, PackImage, PackUsage};
 use gpui::{
     AnyElement, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
     SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
@@ -12,10 +14,11 @@ use gpui::{
 };
 use gpui_base::input::InputState;
 
-use super::CaelumApp;
 use super::setup::{new_field, on_enter};
+use super::{CaelumApp, choice_chip};
 use crate::icons::{Icon, icon};
 use crate::ime::Field;
+use crate::layout::chip_row;
 use crate::theme::{Palette, Type as _};
 use crate::widgets::{
     ButtonKind, bare_text_field, button, icon_button_in, target_size, text_field_with,
@@ -122,14 +125,60 @@ impl CaelumApp {
     /// Lets the user pick a picture to add to the pack, or to make a new
     /// pack of.
     fn pick_pack_picture(&mut self, cx: &mut Context<Self>) {
+        let pack = self.edited_pack().map(|pack| pack.id.clone());
+        let name = self.new_pack_name(cx);
+        self.pick_for_pack("Add", cx, move |this, path, cx| {
+            this.chat.update(cx, |chat, cx| {
+                match (pack, name) {
+                    (Some(pack), _) => {
+                        chat.change_pack(pack, PackChange::AddPictures(vec![path]));
+                        chat.set_notice("Adding the picture…".into(), cx);
+                    }
+                    (None, Some(name)) => {
+                        chat.create_pack(name, vec![path]);
+                        chat.set_notice("Making the pack…".into(), cx);
+                    }
+                    (None, None) => {}
+                };
+            });
+            if this
+                .picker
+                .editor
+                .as_ref()
+                .is_some_and(|e| e.pack.is_none())
+            {
+                this.close_pack_editor(cx);
+            }
+        });
+    }
+
+    /// Lets the user pick what the pack itself shows as.
+    fn pick_pack_avatar(&mut self, cx: &mut Context<Self>) {
+        let Some(pack) = self.edited_pack().map(|pack| pack.id.clone()) else {
+            return;
+        };
+        self.pick_for_pack("Use as picture", cx, move |this, path, cx| {
+            this.chat.update(cx, |chat, cx| {
+                chat.change_pack(pack, PackChange::SetAvatar(Some(path)));
+                chat.set_notice("Changing the picture…".into(), cx);
+            });
+        });
+    }
+
+    /// Has the user pick a file, for `picked` unless they went elsewhere
+    /// meanwhile.
+    fn pick_for_pack(
+        &mut self,
+        verb: &'static str,
+        cx: &mut Context<Self>,
+        done: impl FnOnce(&mut Self, PathBuf, &mut Context<Self>) + 'static,
+    ) {
         let chat = self.chat.read(cx);
         let open = (
             chat.active_account.clone(),
             chat.active_conversation.clone(),
         );
-        let pack = self.edited_pack().map(|pack| pack.id.clone());
-        let name = self.new_pack_name(cx);
-        let picked = crate::pick_file(&self.hooks, "Add", cx);
+        let picked = crate::pick_file(&self.hooks, verb, cx);
         cx.spawn(async move |this, cx| {
             let picked = picked.await;
             let _ = this.update(cx, |this, cx| {
@@ -145,29 +194,8 @@ impl CaelumApp {
                 };
                 let chat = this.chat.read(cx);
                 let now = (&chat.active_account, &chat.active_conversation);
-                if now != (&open.0, &open.1) {
-                    return;
-                }
-                this.chat.update(cx, |chat, cx| {
-                    match (pack, name) {
-                        (Some(pack), _) => {
-                            chat.change_pack(pack, PackChange::AddPictures(vec![path]));
-                            chat.set_notice("Adding the picture…".into(), cx);
-                        }
-                        (None, Some(name)) => {
-                            chat.create_pack(name, vec![path]);
-                            chat.set_notice("Making the pack…".into(), cx);
-                        }
-                        (None, None) => {}
-                    };
-                });
-                if this
-                    .picker
-                    .editor
-                    .as_ref()
-                    .is_some_and(|e| e.pack.is_none())
-                {
-                    this.close_pack_editor(cx);
+                if now == (&open.0, &open.1) {
+                    done(this, path, cx);
                 }
             });
         })
@@ -410,10 +438,93 @@ impl CaelumApp {
                 cx,
             ))
             .children(hint)
+            .children(pack.and_then(|pack| self.render_pack_look(pack, palette, cx)))
             .child(actions)
             .children(confirm)
             .child(div().flex().flex_col().gap_1().children(pictures))
             .into_any_element()
+    }
+
+    /// What the pack shows as and what its pictures are for, where it has
+    /// that.
+    fn render_pack_look(
+        &self,
+        pack: &ImagePack,
+        palette: &Palette,
+        cx: &Context<Self>,
+    ) -> Option<gpui::Div> {
+        let usage = pack.usage?;
+        let shown = self
+            .chat
+            .read(cx)
+            .active()
+            .and_then(|account| account.avatar_image(pack.avatar.as_deref()))
+            .map_or_else(
+                || icon(Icon::Image, 16., palette.muted_foreground).into_any_element(),
+                |picture| picture.contain(PICTURE, PICTURE).into_any_element(),
+            );
+        let look = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(PICTURE))
+                    .child(shown),
+            )
+            .child(
+                button(
+                    "pack-avatar",
+                    if pack.own_avatar {
+                        "Change picture"
+                    } else {
+                        "Set picture"
+                    },
+                    ButtonKind::Outline,
+                    palette,
+                    cx.listener(|this, _, _, cx| this.pick_pack_avatar(cx)),
+                )
+                .flex_none(),
+            )
+            .when(pack.own_avatar, |d| {
+                d.child(
+                    button(
+                        "pack-avatar-remove",
+                        "Remove picture",
+                        ButtonKind::Outline,
+                        palette,
+                        cx.listener(|this, _, _, cx| {
+                            this.change_edited_pack(PackChange::SetAvatar(None), cx)
+                        }),
+                    )
+                    .flex_none(),
+                )
+            });
+        let uses = [
+            (PackUsage::Both, "Emoji and stickers"),
+            (PackUsage::Emoji, "Emoji"),
+            (PackUsage::Stickers, "Stickers"),
+        ];
+        let uses = chip_row().children(uses.into_iter().enumerate().map(|(ix, (to, label))| {
+            choice_chip(
+                format!("pack-usage-{ix}"),
+                label,
+                None,
+                to == usage,
+                palette,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if to != usage {
+                    this.change_edited_pack(PackChange::SetUsage(to), cx);
+                }
+            }))
+        }));
+        Some(div().flex().flex_col().gap_3().child(look).child(uses))
     }
 
     /// A picture of the pack with its name, to rename or remove.

@@ -2270,6 +2270,8 @@ impl ChatState {
             id: name.to_owned(),
             name: name.to_owned(),
             avatar: None,
+            own_avatar: false,
+            usage: None,
             can_edit: true,
             everywhere: None,
             images: (0..count)

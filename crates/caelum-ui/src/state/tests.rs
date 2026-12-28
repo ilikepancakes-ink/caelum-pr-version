@@ -811,6 +811,8 @@ fn custom_emoji_are_fetched_for_the_picker_messages_and_reactions(cx: &mut TestA
             id: "!room:example.org/".into(),
             name: "Blobs".into(),
             avatar: Some("mxc://example.org/pack".into()),
+            own_avatar: true,
+            usage: Some(caelum_core::PackUsage::Both),
             images: vec![caelum_core::PackImage {
                 shortcode: "blob".into(),
                 body: "blob".into(),
