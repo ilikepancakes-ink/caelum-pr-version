@@ -263,17 +263,7 @@ pub fn ui_font(cx: &App) -> gpui::Font {
 /// font comes first: otherwise Linux finds monochrome smileys in DejaVu Sans
 /// and other text fonts before it, and the picker mixes outlines with color.
 fn font_fallbacks() -> gpui::FontFallbacks {
-    gpui::FontFallbacks::from_fonts(
-        [
-            "Noto Color Emoji",
-            "Apple Color Emoji",
-            "Segoe UI Emoji",
-            "Twemoji",
-            "JoyPixels",
-        ]
-        .map(String::from)
-        .to_vec(),
-    )
+    gpui::FontFallbacks::from_fonts(crate::emoji_fonts::FAMILIES.map(String::from).to_vec())
 }
 
 /// The distances that repeat, in logical pixels. [`crate::layout`] has what

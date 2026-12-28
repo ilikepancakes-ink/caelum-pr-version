@@ -1413,6 +1413,8 @@ fn main() -> anyhow::Result<()> {
         caelum_ui::set_touch(shot.name.starts_with("touch-"));
         cx.update(|cx| {
             caelum_ui::init(cx);
+            #[cfg(target_os = "linux")]
+            caelum_ui::load_emoji_font(cx);
             // One frame is taken: animations show where they end.
             cx.set_reduce_motion(true);
             caelum_ui::set_appearance(

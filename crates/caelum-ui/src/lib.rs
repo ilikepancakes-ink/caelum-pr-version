@@ -43,6 +43,8 @@ use caelum_core::{Notification, PushEndpoint};
 use gpui::App;
 
 pub use app::CaelumApp;
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+pub use emoji_fonts::load_emoji_font;
 pub use icons::Assets;
 pub(crate) use main_window::set_runs_on;
 pub use main_window::{open_main_window, prepare_main_window, show_main_window};

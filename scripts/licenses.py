@@ -56,7 +56,7 @@ EXTRA = [
         ROOT / "crates/caelum-ui/assets/inter/LICENSE.txt",
     ),
     (
-        "Noto Color Emoji (Android)",
+        "Noto Color Emoji (Android and Linux)",
         "2.057",
         "OFL-1.1",
         "https://github.com/googlefonts/noto-emoji",

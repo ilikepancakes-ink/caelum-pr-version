@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Additional permission under AGPLv3 section 7: see LICENSE-EXCEPTION.md.
 
-//! Which emojis the device draws. New ones come every year, and the fonts
+//! The emoji fonts, and which emojis the device draws with them. New ones come every year, and the fonts
 //! of a system follow later or never. One that a font lacks shows as an
 //! empty box, or as the emojis it is joined from, so the newer ones are
 //! offered only where they turn out to be drawn. In the browser that goes for
@@ -11,6 +11,62 @@ use std::collections::HashSet;
 
 use emojis::{Emoji, EmojiVersion, SkinTone};
 use gpui::{App, LineLayout, Pixels, TextRun, Window, px};
+
+/// The color emoji fonts of the platforms the apps run on.
+pub(crate) const FAMILIES: [&str; 5] = [
+    "Noto Color Emoji",
+    "Apple Color Emoji",
+    "Segoe UI Emoji",
+    "Twemoji",
+    "JoyPixels",
+];
+
+/// Loads the emoji font that Linux builds bring, where the system has none
+/// that can be drawn: Fedora's is in a format that GPUI's renderer leaves
+/// out. Call before opening windows.
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+pub fn load_emoji_font(cx: &App) {
+    let fonts = cx.text_system();
+    if fonts
+        .all_font_names()
+        .iter()
+        .any(|name| FAMILIES.contains(&name.as_str()))
+    {
+        return;
+    }
+    let found = places().into_iter().find_map(|path| {
+        let font = std::fs::read(&path).ok()?;
+        Some((path, font))
+    });
+    let Some((path, font)) = found else {
+        log::warn!("no color emoji font: scripts/install-linux.sh installs one");
+        return;
+    };
+    match fonts.add_fonts(vec![font.into()]) {
+        Ok(()) => log::info!("Emoji font: {}", path.display()),
+        Err(e) => log::error!("cannot load {}: {e:#}", path.display()),
+    }
+}
+
+/// Where that font may be: beside the program, wherever its archive was
+/// unpacked, and where programs keep their data.
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+fn places() -> Vec<std::path::PathBuf> {
+    use std::path::PathBuf;
+    let var = |name| std::env::var_os(name).filter(|value| !value.is_empty());
+    let beside = std::env::current_exe().ok();
+    let beside = beside.and_then(|program| Some(program.parent()?.parent()?.join("share")));
+    let home = var("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .or_else(|| Some(PathBuf::from(var("HOME")?).join(".local/share")));
+    let system = var("XDG_DATA_DIRS").unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+    beside
+        .into_iter()
+        .chain(home)
+        .chain(std::env::split_paths(&system))
+        .map(|share| share.join("caelum/NotoColorEmoji.ttf"))
+        .collect()
+}
 
 /// The emojis up to this version need no asking: the fonts of every platform
 /// the apps run on draw them.
@@ -120,6 +176,39 @@ mod tests {
             }],
             ..Default::default()
         }
+    }
+
+    /// Says something where the system has one that is left out (Fedora).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_emoji_fonts_of_the_system_leave_a_mark() -> anyhow::Result<()> {
+        use gpui::{Font, FontFallbacks, FontRun, PlatformTextSystem as _, RenderGlyphParams};
+
+        let fonts = gpui_wgpu::CosmicTextSystem::new("Inter");
+        let inter = include_bytes!("../assets/inter/Inter-Regular.ttf");
+        fonts.add_fonts(vec![inter.as_slice().into()])?;
+        let installed = fonts.all_font_names();
+        for family in installed.into_iter().filter(|name| name.contains("moji")) {
+            let font_id = fonts.font_id(&Font {
+                fallbacks: Some(FontFallbacks::from_fonts(vec![family.clone()])),
+                ..gpui::font("Inter")
+            })?;
+            let len = "😀".len();
+            let line = fonts.layout_line("😀", SIZE, &[FontRun { len, font_id }]);
+            let run = &line.runs[0];
+            let bounds = fonts.glyph_raster_bounds(&RenderGlyphParams {
+                font_id: run.font_id,
+                glyph_id: run.glyphs[0].id,
+                font_size: SIZE,
+                subpixel_variant: point(0, 0),
+                scale_factor: 1.,
+                is_emoji: run.glyphs[0].is_emoji,
+                subpixel_rendering: false,
+                dilation: 0,
+            })?;
+            assert!(bounds.size.width.0 > 0, "{family}");
+        }
+        Ok(())
     }
 
     #[test]

@@ -172,6 +172,13 @@ installs the entry and icons into `~/.local/share`; with `--bin` it also
 installs the program into `~/.local/bin`.
 X11 shows the icon the window sets either way.
 
+The script also installs a bitmap Noto Color Emoji (about 10 MB, the one the
+Android apps bring) as `~/.local/share/caelum/NotoColorEmoji.ttf`. The apps
+load it only where the system has no colour emoji font that they can draw, as
+on Fedora, whose font is in the COLR v1 format. Without it, emoji there are
+plain outlines. It is also looked for in `../share/caelum` beside the program's
+directory and in `$XDG_DATA_DIRS`.
+
 ### macOS
 
 Install the Xcode Command Line Tools (`xcode-select --install`), then build
@@ -245,7 +252,7 @@ means reinstalling and signing in again.
 Android 13 and later ship a colour emoji font that gpui-mobile's text
 renderer cannot draw. The script therefore downloads a bitmap Noto Color Emoji
 (about 10 MB) from a pinned commit of the Noto project into the APK's assets
-and checks its SHA-256. Its licence (SIL OFL 1.1) is committed next to it in
+and checks its SHA-256 (`scripts/emoji-font.sh`). Its licence (SIL OFL 1.1) is committed next to it in
 `android/app/src/main/assets/fonts/`.
 
 Both apps come from the one Gradle project, as the product flavors `anemo`
@@ -734,7 +741,7 @@ Icons are from [Lucide](https://lucide.dev) (ISC licence), embedded through
 [gpui-icons](https://github.com/karyalabs/gpui-icons) (MIT).
 All builds bundle [Inter 4.1](https://github.com/rsms/inter/releases/tag/v4.1)
 ([SIL Open Font License 1.1](crates/caelum-ui/assets/inter/LICENSE.txt))
-for the interface. The Android apps
+for the interface. The Android apps and the Linux archives
 bundle [Noto Color Emoji](https://github.com/googlefonts/noto-emoji) (SIL
 Open Font License 1.1). The web build serves
 [Noto Sans and Noto Sans Mono](https://github.com/notofonts) (SIL Open Font

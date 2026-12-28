@@ -445,7 +445,7 @@
 {"name": "nom", "version": "7.1.3", "license": "MIT", "page": "https://github.com/Geal/nom", "texts": [100]},
 {"name": "nom", "version": "8.0.0", "license": "MIT", "page": "https://github.com/rust-bakery/nom", "texts": [100]},
 {"name": "notify-rust", "version": "4.19.0", "license": "Apache-2.0", "page": "https://github.com/hoodie/notify-rust", "texts": [0]},
-{"name": "Noto Color Emoji (Android)", "version": "2.057", "license": "OFL-1.1", "page": "https://github.com/googlefonts/noto-emoji", "texts": [101]},
+{"name": "Noto Color Emoji (Android and Linux)", "version": "2.057", "license": "OFL-1.1", "page": "https://github.com/googlefonts/noto-emoji", "texts": [101]},
 {"name": "Noto Sans and Noto Sans Mono (web)", "version": "", "license": "OFL-1.1", "page": "https://github.com/notofonts", "texts": [102]},
 {"name": "nu-ansi-term", "version": "0.50.3", "license": "MIT", "page": "https://github.com/nushell/nu-ansi-term", "texts": [103]},
 {"name": "num", "version": "0.4.3", "license": "Apache-2.0", "page": "https://github.com/rust-num/num", "texts": [0]},

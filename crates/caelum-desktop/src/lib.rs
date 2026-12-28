@@ -66,6 +66,8 @@ pub fn main() -> anyhow::Result<()> {
     });
     app.run(move |cx| {
         caelum_ui::init(cx);
+        #[cfg(target_os = "linux")]
+        caelum_ui::load_emoji_font(cx);
         cx.on_action(|_: &Quit, cx| cx.quit());
         cx.bind_keys([gpui::KeyBinding::new("ctrl-q", Quit, None)]);
         if cfg!(target_os = "macos") {

@@ -1,5 +1,5 @@
 diff --git a/Cargo.toml b/Cargo.toml
-index 6d39194..2bb0ae3 100644
+index 6d39194..2ad03d6 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
 @@ -135,6 +135,12 @@ default-features = false
@@ -16,10 +16,28 @@ index 6d39194..2bb0ae3 100644
  version = "0.8.2"
  features = ["html_reports"]
 diff --git a/src/cosmic_text_system.rs b/src/cosmic_text_system.rs
-index cbd6475..8ba530a 100644
+index cbd6475..f6df8b2 100644
 --- a/src/cosmic_text_system.rs
 +++ b/src/cosmic_text_system.rs
-@@ -198,7 +198,7 @@ impl PlatformTextSystem for CosmicTextSystem {
+@@ -129,12 +129,15 @@ impl CosmicTextSystem {
+     }
+ 
+     pub fn new(system_font_fallback: &str) -> Self {
+-        let font_system = FontSystem::new();
++        let mut font_system = FontSystem::new();
++        let mut swash_scale_context = ScaleContext::new();
++        // Caelum: else they stand in for every emoji, and nothing shows.
++        remove_blank_emoji_fonts(font_system.db_mut(), &mut swash_scale_context);
+ 
+         Self(RwLock::new(CosmicTextSystemState {
+             font_system,
+             scratch: ShapeBuffer::default(),
+-            swash_scale_context: ScaleContext::new(),
++            swash_scale_context,
+             pending_glyph_images: FxHashMap::default(),
+             loaded_fonts: Vec::new(),
+             loaded_font_ids_by_key: FxHashMap::default(),
+@@ -198,7 +201,7 @@ impl PlatformTextSystem for CosmicTextSystem {
              font_ids.as_slice()
          } else {
              let font_ids =
@@ -28,7 +46,7 @@ index cbd6475..8ba530a 100644
              state.font_ids_by_family_cache.insert(key.clone(), font_ids);
              state.font_ids_by_family_cache[&key].as_ref()
          };
-@@ -341,6 +341,7 @@ impl CosmicTextSystemState {
+@@ -341,6 +344,7 @@ impl CosmicTextSystemState {
          name: &str,
          features: &FontFeatures,
          fallbacks: Option<&FontFallbacks>,
@@ -36,7 +54,7 @@ index cbd6475..8ba530a 100644
      ) -> Result<SmallVec<[FontId; 4]>> {
          let loaded_font_key = FontKey::new(
              SharedString::from(name.to_owned()),
-@@ -363,7 +364,9 @@ impl CosmicTextSystemState {
+@@ -363,7 +367,9 @@ impl CosmicTextSystemState {
                      let fb_ids = if let Some(cached) = self.font_ids_by_family_cache.get(&fb_key) {
                          cached.clone()
                      } else {
@@ -47,7 +65,7 @@ index cbd6475..8ba530a 100644
                          self.font_ids_by_family_cache.insert(fb_key, loaded.clone());
                          loaded
                      };
-@@ -425,7 +428,8 @@ impl CosmicTextSystemState {
+@@ -425,7 +431,8 @@ impl CosmicTextSystemState {
              // and emoji fonts often have no Latin glyphs, and they are exactly
              // what cosmic-text falls back to when the primary font lacks a
              // glyph.
@@ -57,7 +75,20 @@ index cbd6475..8ba530a 100644
                  && !allowed_bad_font_names.contains(&postscript_name.as_str())
              {
                  continue;
-@@ -713,13 +717,19 @@ impl CosmicTextSystemState {
+@@ -534,11 +541,7 @@ impl CosmicTextSystemState {
+             .build();
+ 
+         let sources: &[Source] = if params.is_emoji {
+-            &[
+-                Source::ColorOutline(0),
+-                Source::ColorBitmap(StrikeWith::BestFit),
+-                Source::Outline,
+-            ]
++            &EMOJI_SOURCES
+         } else {
+             &[Source::Bitmap(StrikeWith::ExactSize), Source::Outline]
+         };
+@@ -713,13 +716,19 @@ impl CosmicTextSystemState {
              } else {
                  let loaded_fonts = &self.loaded_fonts;
                  let covers = |id: FontId, ch: char| charmap_covers(loaded_fonts, id, ch);
@@ -78,7 +109,7 @@ index cbd6475..8ba530a 100644
                  )
              };
  
-@@ -1033,6 +1043,7 @@ struct RunSpan {
+@@ -1033,6 +1042,7 @@ struct RunSpan {
  /// walks `text[run_offset..run_offset + run_len]` and groups codepoints into
  /// spans. inheriting codepoints stay in the current span so shaping clusters
  /// like emoji zwj sequences and combining marks are not torn apart.
@@ -86,7 +117,7 @@ index cbd6475..8ba530a 100644
  fn compute_run_spans(
      text: &str,
      run_offset: usize,
-@@ -1040,6 +1051,30 @@ fn compute_run_spans(
+@@ -1040,6 +1050,30 @@ fn compute_run_spans(
      primary: FontId,
      fallback_chain: &[(FontId, SharedString)],
      covers: &impl Fn(FontId, char) -> bool,
@@ -117,7 +148,7 @@ index cbd6475..8ba530a 100644
  ) -> SmallVec<[RunSpan; 4]> {
      let mut spans = SmallVec::new();
      let run_end = run_offset + run_len;
-@@ -1062,7 +1097,16 @@ fn compute_run_spans(
+@@ -1062,7 +1096,16 @@ fn compute_run_spans(
      for (grapheme_idx, grapheme) in run_text.grapheme_indices(true) {
          let abs = run_offset + grapheme_idx;
          let ch = grapheme.chars().next().unwrap_or('\0');
@@ -135,7 +166,7 @@ index cbd6475..8ba530a 100644
          if next_slot == span_slot {
              continue;
          }
-@@ -1089,6 +1133,34 @@ fn compute_run_spans(
+@@ -1089,6 +1132,34 @@ fn compute_run_spans(
      spans
  }
  
@@ -170,3 +201,56 @@ index cbd6475..8ba530a 100644
  fn slot_font_id(
      slot: Option<usize>,
      primary: FontId,
+@@ -1183,6 +1254,52 @@ fn face_info_into_properties(
+     }
+ }
+ 
++/// What an emoji is drawn from, the first that its font has.
++const EMOJI_SOURCES: [Source; 3] = [
++    Source::ColorOutline(0),
++    Source::ColorBitmap(StrikeWith::BestFit),
++    Source::Outline,
++];
++
++/// Caelum: removes the emoji fonts that lay out fine and are then drawn as
++/// nothing, as swash does not know their format (COLR version 1, which
++/// Fedora's Noto Color Emoji has). Another font can then stand in.
++///
++/// Only fonts that are called emoji fonts are tried: a system can have
++/// thousands of fonts, and to look into each would take a while.
++fn remove_blank_emoji_fonts(db: &mut cosmic_text::fontdb::Database, context: &mut ScaleContext) {
++    let blank = db
++        .faces()
++        .filter(|face| face.families.iter().any(|(name, _)| name.contains("moji")))
++        .filter(|face| {
++            db.with_face_data(face.id, |data, index| {
++                draws_blank_emoji(data, index, context)
++            })
++            .unwrap_or(false)
++        })
++        .map(|face| (face.id, face.post_script_name.clone()))
++        .collect::<Vec<_>>();
++    for (id, name) in blank {
++        log::info!("leaving out the font {name}: cannot draw its emoji");
++        db.remove_face(id);
++    }
++}
++
++/// Whether a font has 😀 and nothing shows when it is drawn.
++fn draws_blank_emoji(data: &[u8], index: u32, context: &mut ScaleContext) -> bool {
++    let Some(font) = swash::FontRef::from_index(data, index as usize) else {
++        return false;
++    };
++    let glyph = font.charmap().map('😀');
++    if glyph == 0 {
++        return false;
++    }
++    let mut scaler = context.builder(font).size(16.0).build();
++    Render::new(&EMOJI_SOURCES)
++        .render(&mut scaler, glyph)
++        .is_none_or(|image| image.data.iter().all(|byte| *byte == 0))
++}
++
+ fn has_color_glyphs(db: &cosmic_text::fontdb::Database, id: cosmic_text::fontdb::ID) -> bool {
+     db.with_face_data(id, |data, face_index| {
+         ttf_parser::Face::parse(data, face_index)

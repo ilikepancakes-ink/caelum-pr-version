@@ -129,12 +129,15 @@ impl CosmicTextSystem {
     }
 
     pub fn new(system_font_fallback: &str) -> Self {
-        let font_system = FontSystem::new();
+        let mut font_system = FontSystem::new();
+        let mut swash_scale_context = ScaleContext::new();
+        // Caelum: else they stand in for every emoji, and nothing shows.
+        remove_blank_emoji_fonts(font_system.db_mut(), &mut swash_scale_context);
 
         Self(RwLock::new(CosmicTextSystemState {
             font_system,
             scratch: ShapeBuffer::default(),
-            swash_scale_context: ScaleContext::new(),
+            swash_scale_context,
             pending_glyph_images: FxHashMap::default(),
             loaded_fonts: Vec::new(),
             loaded_font_ids_by_key: FxHashMap::default(),
@@ -538,11 +541,7 @@ impl CosmicTextSystemState {
             .build();
 
         let sources: &[Source] = if params.is_emoji {
-            &[
-                Source::ColorOutline(0),
-                Source::ColorBitmap(StrikeWith::BestFit),
-                Source::Outline,
-            ]
+            &EMOJI_SOURCES
         } else {
             &[Source::Bitmap(StrikeWith::ExactSize), Source::Outline]
         };
@@ -1253,6 +1252,52 @@ fn face_info_into_properties(
             cosmic_text::Stretch::UltraExpanded => font_kit::properties::Stretch::ULTRA_EXPANDED,
         },
     }
+}
+
+/// What an emoji is drawn from, the first that its font has.
+const EMOJI_SOURCES: [Source; 3] = [
+    Source::ColorOutline(0),
+    Source::ColorBitmap(StrikeWith::BestFit),
+    Source::Outline,
+];
+
+/// Caelum: removes the emoji fonts that lay out fine and are then drawn as
+/// nothing, as swash does not know their format (COLR version 1, which
+/// Fedora's Noto Color Emoji has). Another font can then stand in.
+///
+/// Only fonts that are called emoji fonts are tried: a system can have
+/// thousands of fonts, and to look into each would take a while.
+fn remove_blank_emoji_fonts(db: &mut cosmic_text::fontdb::Database, context: &mut ScaleContext) {
+    let blank = db
+        .faces()
+        .filter(|face| face.families.iter().any(|(name, _)| name.contains("moji")))
+        .filter(|face| {
+            db.with_face_data(face.id, |data, index| {
+                draws_blank_emoji(data, index, context)
+            })
+            .unwrap_or(false)
+        })
+        .map(|face| (face.id, face.post_script_name.clone()))
+        .collect::<Vec<_>>();
+    for (id, name) in blank {
+        log::info!("leaving out the font {name}: cannot draw its emoji");
+        db.remove_face(id);
+    }
+}
+
+/// Whether a font has 😀 and nothing shows when it is drawn.
+fn draws_blank_emoji(data: &[u8], index: u32, context: &mut ScaleContext) -> bool {
+    let Some(font) = swash::FontRef::from_index(data, index as usize) else {
+        return false;
+    };
+    let glyph = font.charmap().map('😀');
+    if glyph == 0 {
+        return false;
+    }
+    let mut scaler = context.builder(font).size(16.0).build();
+    Render::new(&EMOJI_SOURCES)
+        .render(&mut scaler, glyph)
+        .is_none_or(|image| image.data.iter().all(|byte| *byte == 0))
 }
 
 fn has_color_glyphs(db: &cosmic_text::fontdb::Database, id: cosmic_text::fontdb::ID) -> bool {

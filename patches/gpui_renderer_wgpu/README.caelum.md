@@ -22,3 +22,12 @@ goes to the first fallback with color glyphs that has it, even when the primary
 font has a plain glyph for it. Inter draws ❤ (U+2764), so ❤️ was a black heart
 (`compute_run_spans_with_emoji` and `wants_emoji_presentation` in
 `cosmic_text_system.rs`). Text-style hearts without U+FE0F stay text.
+
+A third patch leaves out emoji fonts that would be drawn as nothing. swash does
+not know COLR version 1, the format of Fedora's Noto Color Emoji: such a font
+has every emoji, so it was chosen, and all of them were blank. `new` now draws
+one emoji with each system font that is called an emoji font, and removes those
+that leave no mark (`remove_blank_emoji_fonts` in `cosmic_text_system.rs`).
+Another font can then stand in, such as the one that
+`crates/caelum-ui/src/emoji_fonts.rs` loads. Drop this when swash draws COLR
+version 1; the check lets such fonts through by itself then.
