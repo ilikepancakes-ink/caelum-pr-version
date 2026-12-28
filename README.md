@@ -515,6 +515,7 @@ scripts/check-split.sh          # neither app has the other's protocol in it
 scripts/check-android-java.py   # Java and Rust agree on the native methods
 scripts/check-layout.py         # the interface uses the shared sizes and edges
 scripts/licenses.py check       # the licenses screen lists what the apps are built from
+scripts/check-signoff.py        # the branch's commits are signed off (see CONTRIBUTING.md)
 cargo deny check advisories sources  # no crate has a known vulnerability
 # The tests against real servers, which it starts in Podman or Docker:
 scripts/test-live.sh            # or some of: matrix oauth xmpp omemo livekit

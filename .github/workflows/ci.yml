@@ -49,6 +49,24 @@ jobs:
         if: ${{ !cancelled() }}
         run: scripts/check-layout.py --self-test && scripts/check-layout.py
 
+  # Only pull requests are checked, but the job runs on main too, since
+  # "CI passed" takes a skipped job for a failed one.
+  signoff:
+    name: Sign-offs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      # All of the history, to tell the pull request's commits from main's.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 0
+      # What is checked out is the pull request merged into its base. Dependabot
+      # signs off with another address than it commits with.
+      - name: Every commit is signed off
+        if: github.event_name == 'pull_request' && github.event.pull_request.user.login != 'dependabot[bot]'
+        run: scripts/check-signoff.py HEAD^1..HEAD^2
+
   clippy:
     name: Clippy
     # The arm64 runners are the faster ones.
@@ -211,7 +229,7 @@ jobs:
   passed:
     name: CI passed
     if: always()
-    needs: [checks, clippy, test, web, windows, android]
+    needs: [checks, signoff, clippy, test, web, windows, android]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
