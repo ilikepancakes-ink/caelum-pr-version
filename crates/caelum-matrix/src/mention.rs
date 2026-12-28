@@ -4,6 +4,7 @@
 //! Mentioning room members: finding them by name, and marking them in a
 //! message so their clients notify them.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -31,6 +32,7 @@ impl Session {
     ) -> Result<()> {
         let room = self.room(&conversation)?;
         let own = self.client.user_id();
+        let serving = room.service_members().unwrap_or_default();
         let members = room
             .members(RoomMemberships::JOIN | RoomMemberships::INVITE)
             .await
@@ -38,7 +40,7 @@ impl Session {
             .context("listing the room's members")?
             .into_iter()
             .filter(|m| Some(m.user_id()) != own)
-            .map(|m| member(&m))
+            .map(|m| member(&m, &serving))
             .chain(call_everyone(&room).await.then(Member::everyone))
             .collect();
         self.ctx.events.send(RoomEvent::MemberMatches {
@@ -71,9 +73,10 @@ async fn call_everyone(room: &matrix_sdk::Room) -> bool {
 
 /// Lists an open room's members again whenever sync changes them: someone
 /// joins, leaves, is invited, asks to join or is banned, a power level
-/// changes, or a member changes their name or picture. Until the UI asks
-/// for the list (`listed`), only a change in who asks to join is sent,
-/// which the room shows without the list.
+/// changes, a member changes their name or picture, or the room says
+/// otherwise who is there to serve it. Until the UI asks for the list
+/// (`listed`), only a change in who asks to join is sent, which the room
+/// shows without the list.
 pub(crate) fn follow_members(
     room: matrix_sdk::Room,
     conversation: ConversationId,
@@ -83,10 +86,23 @@ pub(crate) fn follow_members(
     use tokio::sync::broadcast::error::{RecvError, TryRecvError};
     caelum_core::rt::spawn(async move {
         let mut updates = room.room_member_updates_sender.subscribe();
+        let mut info = room.subscribe_info();
         let mut asking = knocking(&room).await;
+        let mut serving = room.service_members();
         loop {
-            if let Err(RecvError::Closed) = updates.recv().await {
-                return;
+            tokio::select! {
+                update = updates.recv() => {
+                    if let Err(RecvError::Closed) = update {
+                        return;
+                    }
+                }
+                // Most of what changes about a room is not about them.
+                Some(info) = info.next() => {
+                    if info.service_members() == serving.as_ref() {
+                        continue;
+                    }
+                    serving = info.service_members().cloned();
+                }
             }
             // A sync brings changes to many members at once, as when
             // someone with many rooms changes their name.
@@ -118,8 +134,9 @@ async fn knocking(room: &matrix_sdk::Room) -> Vec<OwnedUserId> {
         .unwrap_or_default()
 }
 
-/// A room member as the UI lists them.
-fn member(m: &matrix_sdk::room::RoomMember) -> Member {
+/// A room member as the UI lists them, where `serving` are those who are
+/// there to serve the room.
+fn member(m: &matrix_sdk::room::RoomMember, serving: &BTreeSet<OwnedUserId>) -> Member {
     use matrix_sdk::ruma::events::room::member::MembershipState;
     Member {
         id: m.user_id().to_string(),
@@ -133,6 +150,7 @@ fn member(m: &matrix_sdk::room::RoomMember) -> Member {
             _ => Membership::Joined,
         },
         only_reads: false,
+        serves: serving.contains(m.user_id()),
     }
 }
 
@@ -144,6 +162,7 @@ pub(crate) async fn send_members(
     events: &caelum_core::EventSink,
 ) -> Result<()> {
     let own = room.own_user_id();
+    let serving = room.service_members().unwrap_or_default();
     let mut members: Vec<(u8, bool, String, Member)> = room
         .members(
             RoomMemberships::JOIN
@@ -156,7 +175,7 @@ pub(crate) async fn send_members(
         .context("listing the room's members")?
         .into_iter()
         .map(|m| {
-            let member = member(&m);
+            let member = member(&m, &serving);
             (
                 match member.membership {
                     Membership::Knocking => 0,

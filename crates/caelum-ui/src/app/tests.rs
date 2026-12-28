@@ -6677,6 +6677,7 @@ fn what_goes_along_with_a_draft_waits_with_it(cx: &mut TestAppContext) {
         power: 0,
         membership: caelum_core::Membership::Joined,
         only_reads: false,
+        serves: false,
     };
     app.update_in(&mut cx, |app, window, cx| {
         app.attach_paths(std::slice::from_ref(&file), cx);

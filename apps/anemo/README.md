@@ -61,8 +61,9 @@ spec features and MSCs one by one.
   ran, unless another app has them. **Copy link** makes one to a message, a
   room, a space or a person.
 - Create group rooms, private and encrypted or public, and invite people. The
-  panel beside a room says what it is about and who is in it, and invites
-  someone where your power level allows.
+  panel beside a room says what it is about and who is in it, with the bots
+  and bridges apart where the room names them (MSC4171), and invites someone
+  where your power level allows.
 - Markdown sending.
 - Mention people in a group chat by typing @ and picking them from its
   members; their clients notify them (`m.mentions`). `@room` mentions

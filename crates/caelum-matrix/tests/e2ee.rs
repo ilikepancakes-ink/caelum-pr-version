@@ -8720,6 +8720,32 @@ async fn moderators_manage_members_addresses_and_access() {
         })
         .await;
 
+    // One the room has for its service, as a bridge says of its bot, is set
+    // apart in the open list, until it no longer is.
+    let other = OtherDevice::sign_in(&hs, &alice).await.client;
+    other.sync_once(Default::default()).await.unwrap();
+    let theirs = other.get_room(room.0.as_str().try_into().unwrap()).unwrap();
+    for (serving, what) in [
+        (serde_json::json!([bob_id]), "Bob there to serve"),
+        (serde_json::json!([]), "Bob there to talk"),
+    ] {
+        let serves = serving != serde_json::json!([]);
+        theirs
+            .send_state_event_raw(
+                "io.element.functional_members",
+                "",
+                serde_json::json!({ "service_members": serving }),
+            )
+            .await
+            .unwrap();
+        alice_anemo
+            .members(what, &room, |m| {
+                m.iter().any(|m| m.id == bob_id && m.serves == serves)
+                    && m.iter().all(|m| m.id == bob_id || !m.serves)
+            })
+            .await;
+    }
+
     // A new name shows in the open member list without asking again.
     bob_anemo
         .handle

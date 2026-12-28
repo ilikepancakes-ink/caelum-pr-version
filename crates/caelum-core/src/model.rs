@@ -871,6 +871,9 @@ pub struct Member {
     /// They may only read, in a room where writing takes leave (XMPP
     /// visitors).
     pub only_reads: bool,
+    /// The room says that they are there to serve it, as bots and bridges
+    /// are, rather than to talk (Matrix, MSC4171).
+    pub serves: bool,
 }
 
 impl Member {

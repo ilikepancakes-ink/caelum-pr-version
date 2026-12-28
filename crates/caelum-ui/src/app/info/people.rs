@@ -158,7 +158,7 @@ impl CaelumApp {
         // What the heading over them does not say.
         let role = member
             .role()
-            .filter(|role| !matches!(*role, "Admin" | "Moderator"));
+            .filter(|role| member.serves || !matches!(*role, "Admin" | "Moderator"));
         let name = match account.is_some_and(|a| a.user_id == member.id) {
             true => format!("{} (you)", member.name),
             false => member.name.clone(),
@@ -310,12 +310,13 @@ struct Run<'a> {
 
 /// The groups members are listed in, in their order: first those who wait
 /// for an answer.
-const GROUPS: [&str; 7] = [
+const GROUPS: [&str; 8] = [
     "Requests to join",
     "Requests to write",
     "Admins",
     "Moderators",
     "Members",
+    "Bots and bridges",
     "Invited",
     "Banned",
 ];
@@ -325,11 +326,13 @@ fn group_of(member: &Member) -> usize {
     match member.membership {
         Membership::Knocking => 0,
         Membership::AsksToWrite => 1,
+        // Whatever they may do, they are nobody to talk to.
+        Membership::Joined if member.serves => 5,
         Membership::Joined if member.power >= 100 => 2,
         Membership::Joined if member.power >= 50 => 3,
         Membership::Joined => 4,
-        Membership::Invited => 5,
-        Membership::Banned => 6,
+        Membership::Invited => 6,
+        Membership::Banned => 7,
     }
 }
 
@@ -472,6 +475,15 @@ mod tests {
             [
                 run(heading("Admins", 1, true), &[2], None),
                 run(heading("Members", 2, false), &[0, 1], None),
+            ]
+        );
+        // One there for the room's service is no admin to turn to.
+        all[2].serves = true;
+        assert_eq!(
+            runs(&all[..3], None),
+            [
+                run(heading("Members", 2, true), &[0, 1], None),
+                run(heading("Bots and bridges", 1, false), &[2], None),
             ]
         );
     }
