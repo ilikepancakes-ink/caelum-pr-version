@@ -1077,10 +1077,7 @@ impl CaelumApp {
             Connection::Offline(_) => palette.destructive,
         };
         let offline = matches!(account.connection, Connection::Offline(_));
-        let name = account
-            .display_name
-            .clone()
-            .unwrap_or_else(|| account.user_id.clone());
+        let name = account.name().to_owned();
         // Something waits in another account.
         let elsewhere = chat.signed_in().any(|other| {
             other.id != account.id && other.conversations.items().iter().any(|c| c.unread > 0)

@@ -1017,10 +1017,6 @@ impl SettingsPanel {
         cx: &Context<Self>,
     ) -> gpui::Div {
         let image = account.avatar_image(account.avatar.as_deref());
-        let name = account
-            .display_name
-            .clone()
-            .unwrap_or_else(|| account.user_id.clone());
         let has = account.avatar.is_some();
         div()
             .flex()
@@ -1029,7 +1025,7 @@ impl SettingsPanel {
             .child(crate::widgets::avatar_or_image(
                 image,
                 &account.user_id,
-                &name,
+                account.name(),
                 56.,
                 palette,
             ))

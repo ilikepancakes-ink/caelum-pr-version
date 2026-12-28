@@ -2467,3 +2467,22 @@ fn an_empty_list_says_why_it_is_empty(cx: &mut TestAppContext) {
         }
     });
 }
+
+#[gpui::test]
+fn an_account_goes_by_its_name_once_it_has_one(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let storage = Storage::new(dir.path(), false).unwrap();
+    let chat = cx.new(|cx| ChatState::new(storage, cx));
+    chat.update(cx, |chat, cx| {
+        let id = chat.add_demo_account(Protocol::Matrix, "@x1:example.org", vec![], cx);
+        for (name, shown) in [
+            (Some("Mira"), "Mira"),
+            (Some(" "), "@x1:example.org"),
+            (None, "@x1:example.org"),
+        ] {
+            let event = AccountEvent::OwnName(name.map(str::to_owned));
+            chat.apply(id.clone(), BackendEvent::Account(event), cx);
+            assert_eq!(chat.account(&id).unwrap().name(), shown);
+        }
+    });
+}

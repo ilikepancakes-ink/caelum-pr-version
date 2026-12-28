@@ -282,6 +282,11 @@ pub enum Listing {
 }
 
 impl Account {
+    /// What the user goes by: their name, else their address.
+    pub fn name(&self) -> &str {
+        self.display_name.as_deref().unwrap_or(&self.user_id)
+    }
+
     /// How the account is connected, in a few words.
     pub fn connection_line(&self) -> String {
         match &self.connection {

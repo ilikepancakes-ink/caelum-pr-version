@@ -108,13 +108,13 @@ fn account_avatar(
     palette: &Palette,
 ) -> AnyElement {
     if let Some(color) = chat.account_color(&account.id) {
-        return crate::widgets::initials_avatar(&account.user_id, size, gpui::rgb(color).into())
+        return crate::widgets::initials_avatar(account.name(), size, gpui::rgb(color).into())
             .into_any_element();
     }
     avatar_or_image(
         account.avatar_image(account.avatar.as_deref()),
-        &account.id.0,
         &account.user_id,
+        account.name(),
         size,
         palette,
     )
