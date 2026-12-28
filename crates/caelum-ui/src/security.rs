@@ -132,7 +132,13 @@ impl SecurityPanel {
                     .open
                     .as_ref()
                     .and_then(|id| chat.account(id))
-                    .is_some_and(|a| matches!(a.recovery, RecoveryTask::ResetPassword { .. }));
+                    .is_some_and(|a| {
+                        matches!(
+                            a.recovery,
+                            RecoveryTask::ResetPassword { .. }
+                                | RecoveryTask::Grant(LoginGrant::Password { .. })
+                        )
+                    });
                 if let Some(url) = url
                     && this.approval_opened.as_ref() != Some(&url)
                 {
@@ -438,7 +444,8 @@ impl SecurityPanel {
             .into_any_element()
     }
 
-    /// Continues the reset with the password it asked for.
+    /// Continues the reset, or signing in another device, with the password
+    /// it asked for.
     fn send_password(&mut self, cx: &mut Context<Self>) {
         let Some(account) = self.open.clone() else {
             return;
@@ -448,8 +455,49 @@ impl SecurityPanel {
             return;
         }
         self.chat.update(cx, |chat, cx| {
-            chat.reset_recovery(&account, Some(password), None, cx)
+            let granting = chat
+                .account(&account)
+                .is_some_and(|a| matches!(a.recovery, RecoveryTask::Grant(_)));
+            match granting {
+                true => chat.login_grant(&account, GrantAction::Password(password), cx),
+                false => chat.reset_recovery(&account, Some(password), None, cx),
+            }
         });
+    }
+
+    /// The field for the password the server wants; `retry` when it did not
+    /// take the last one.
+    fn render_password(
+        &self,
+        retry: bool,
+        palette: &Palette,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(text_field_with(
+                "reset-password",
+                "Password",
+                &self.password_input,
+                None,
+                retry,
+                palette,
+                window,
+                cx,
+            ))
+            .when(retry, |d| {
+                d.child(
+                    div()
+                        .mt(px(-4.))
+                        .t_small()
+                        .text_color(palette.destructive)
+                        .child("That password was not accepted."),
+                )
+            })
+            .into_any_element()
     }
 
     /// A running verification wins, then a key to save, then the dialog
@@ -987,8 +1035,14 @@ impl SecurityPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let finished = matches!(stage, LoginGrant::Done | LoginGrant::Failed(_));
-        let alone = !matches!(stage, LoginGrant::EnterCode | LoginGrant::Approve(_));
+        let finished = matches!(
+            stage,
+            LoginGrant::Done | LoginGrant::SignedIn | LoginGrant::Failed(_)
+        );
+        let alone = !matches!(
+            stage,
+            LoginGrant::Password { .. } | LoginGrant::EnterCode | LoginGrant::Approve(_)
+        );
         let mut buttons = vec![
             button(
                 "grant-close",
@@ -1004,6 +1058,24 @@ impl SecurityPanel {
         let mut body = None;
         let text = match stage {
             LoginGrant::Waiting => "Waiting for sign-in…".into(),
+            LoginGrant::Password { retry } => {
+                body = Some(self.render_password(retry, palette, window, cx));
+                buttons.push(
+                    button(
+                        "grant-password",
+                        "Continue",
+                        ButtonKind::Primary,
+                        palette,
+                        cx.listener(|this, _, _, cx| this.send_password(cx)),
+                    )
+                    .into_any_element(),
+                );
+                "Enter your account password to get a code for your new device.".into()
+            }
+            LoginGrant::ShowToken { width, modules } => {
+                body = Some(qr_code(width, modules));
+                "On your new device, open this app, choose “Scan a QR code” under “Other ways to sign in”, and scan this code. It works once, for a few minutes. Whoever scans it can sign in as you, so keep it to yourself.".into()
+            }
             LoginGrant::Show { width, modules } => {
                 body = Some(qr_code(width, modules));
                 "Scan this code on your new device. Anyone you approve can read your encrypted messages.".into()
@@ -1079,6 +1151,7 @@ impl SecurityPanel {
             }
             LoginGrant::Transferring => "Transferring encryption keys…".into(),
             LoginGrant::Done => "Your new device is signed in.".into(),
+            LoginGrant::SignedIn => "Your new device is signed in. To read your encrypted messages there, choose “Verify with another device” on it and go on here.".into(),
             LoginGrant::Failed(reason) => reason,
         };
         let stacked = self.narrow && buttons.len() > 2;
@@ -1120,30 +1193,7 @@ impl SecurityPanel {
                 );
             }
             RecoveryTask::ResetPassword { retry } => {
-                let body = div()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .child(text_field_with(
-                        "reset-password",
-                        "Password",
-                        &self.password_input,
-                        None,
-                        *retry,
-                        palette,
-                        window,
-                        cx,
-                    ))
-                    .when(*retry, |d| {
-                        d.child(
-                            div()
-                                .mt(px(-4.))
-                                .t_small()
-                                .text_color(palette.destructive)
-                                .child("That password was not accepted."),
-                        )
-                    })
-                    .into_any_element();
+                let body = self.render_password(*retry, palette, window, cx);
                 return card(
                     palette,
                     "Confirm with your password",
@@ -1433,62 +1483,65 @@ impl SecurityPanel {
                 .child(e)
                 .into_any_element()
         });
-        if recovery == RecoveryStatus::Enabled {
-            let ways = self.chat.read(cx).account(&id);
-            let ways = ways.map(|a| a.grant_ways).unwrap_or_default();
-            let scan = ways.scan && self.chat.read(cx).can_scan_qr();
-            let error = if ways.show || scan {
-                let shown = id.clone();
-                Some(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .children(error)
-                        .when(ways.show, |d| {
-                            d.child(button(
-                                "grant-start",
-                                "Sign in another device with a QR code",
-                                ButtonKind::Secondary,
-                                palette,
-                                cx.listener(move |this, _, window, cx| {
-                                    this.check_input
-                                        .update(cx, |input, cx| input.set_value("", window, cx));
-                                    this.chat.update(cx, |chat, cx| {
-                                        chat.login_grant(&shown, GrantAction::Start, cx)
-                                    });
-                                }),
-                            ))
-                        })
-                        .when(scan, |d| {
-                            d.child(button(
-                                "grant-scan",
-                                "Scan the code another device shows",
-                                ButtonKind::Secondary,
-                                palette,
-                                cx.listener(move |this, _, _, cx| {
-                                    this.scan_qr(
-                                        &id,
-                                        |chat, id, code, cx| {
-                                            chat.login_grant(id, GrantAction::Scanned(code), cx)
-                                        },
-                                        cx,
-                                    )
-                                }),
-                            ))
-                        })
-                        .into_any_element(),
-                )
-            } else {
-                error
-            };
+        let set_up = recovery == RecoveryStatus::Enabled;
+        let ways = self.chat.read(cx).account(&id);
+        let ways = ways.map(|a| a.grant_ways).unwrap_or_default();
+        // A token brings no keys along, so that needs none set up.
+        let show = ways.show && set_up || ways.token;
+        let scan = ways.scan && set_up && self.chat.read(cx).can_scan_qr();
+        let body = if show || scan {
+            let shown = id.clone();
+            Some(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .children(error)
+                    .when(show, |d| {
+                        d.child(button(
+                            "grant-start",
+                            "Sign in another device with a QR code",
+                            ButtonKind::Secondary,
+                            palette,
+                            cx.listener(move |this, _, window, cx| {
+                                this.check_input
+                                    .update(cx, |input, cx| input.set_value("", window, cx));
+                                this.chat.update(cx, |chat, cx| {
+                                    chat.login_grant(&shown, GrantAction::Start, cx)
+                                });
+                            }),
+                        ))
+                    })
+                    .when(scan, |d| {
+                        d.child(button(
+                            "grant-scan",
+                            "Scan the code another device shows",
+                            ButtonKind::Secondary,
+                            palette,
+                            cx.listener(move |this, _, _, cx| {
+                                this.scan_qr(
+                                    &id,
+                                    |chat, id, code, cx| {
+                                        chat.login_grant(id, GrantAction::Scanned(code), cx)
+                                    },
+                                    cx,
+                                )
+                            }),
+                        ))
+                    })
+                    .into_any_element(),
+            )
+        } else {
+            error
+        };
+        if set_up {
             return card(
                 palette,
                 "Encryption",
                 "This device is verified, and recovery is set up: your recovery key, or the \
                  passphrase if you chose one, lets a new device read your encrypted messages. \
                  If you lost them, make a new key.",
-                error,
+                body,
                 vec![
                     close,
                     button(
@@ -1507,7 +1560,7 @@ impl SecurityPanel {
             "Encryption",
             "This device is verified. Set up recovery so a new device can read your \
              encrypted messages.",
-            error,
+            body,
             vec![
                 close,
                 button(
@@ -1721,7 +1774,77 @@ fn card_with(
 
 #[cfg(test)]
 mod tests {
+    use caelum_core::{BackendCommand, BackendEvent, EncryptionCommand, EncryptionEvent};
+    use caelum_core::{Protocol, ResetAuth, Storage};
+    use gpui::{TestAppContext, VisualTestContext};
+
     use super::recovery_passphrase_problem as problem;
+    use super::*;
+
+    /// Both signing in another device and resetting the encryption ask for
+    /// it, in the same field.
+    #[gpui::test]
+    fn the_password_goes_to_what_asked_for_it(cx: &mut TestAppContext) {
+        cx.update(gpui_base::init);
+        let dir = tempfile::tempdir().unwrap();
+        let storage = Storage::new(dir.path(), false).unwrap();
+        let chat = cx.new(|cx| ChatState::new(storage, cx));
+        let mut panel = None;
+        let window = cx.add_window(|window, cx| {
+            let new = |cx: &mut Context<SecurityPanel>| {
+                SecurityPanel::new(chat.clone(), PlatformHooks::default(), window, cx)
+            };
+            let new = cx.new(new);
+            panel = Some(new.clone());
+            gpui_base::Root::new(new, window, cx)
+        });
+        let panel = panel.unwrap();
+        let mut cx = VisualTestContext::from_window(window.into(), cx);
+        let (account, commands) = chat.update(&mut cx, |chat, cx| {
+            chat.add_offline_account(Protocol::Matrix, "@me:example.org", Vec::new(), cx)
+        });
+        panel.update_in(&mut cx, |panel, window, cx| {
+            panel.open(&account, window, cx)
+        });
+        let answer = |cx: &mut VisualTestContext, asked: EncryptionEvent, password: &str| {
+            chat.update(cx, |chat, cx| {
+                chat.demo_event(Protocol::Matrix, BackendEvent::Encryption(asked), cx)
+            });
+            cx.run_until_parked();
+            panel.update_in(cx, |panel, window, cx| {
+                let input = panel.password_input.clone();
+                assert_eq!(input.read(cx).value(), "", "asked for again");
+                input.update(cx, |input, cx| input.set_value(password, window, cx));
+                panel.send_password(cx);
+            });
+            std::iter::from_fn(|| commands.try_recv().ok()).last()
+        };
+
+        chat.update(&mut cx, |chat, cx| {
+            chat.login_grant(&account, GrantAction::Start, cx)
+        });
+        for (retry, password) in [(false, "wrong"), (true, "right")] {
+            let asked = EncryptionEvent::LoginGrant(LoginGrant::Password { retry });
+            assert!(matches!(
+                answer(&mut cx, asked, password),
+                Some(BackendCommand::Encryption(EncryptionCommand::GrantLogin(
+                    GrantAction::Password(sent)
+                ))) if sent == password
+            ));
+        }
+
+        chat.update(&mut cx, |chat, cx| {
+            chat.reset_recovery(&account, None, None, cx)
+        });
+        let asked = EncryptionEvent::ResetNeeds(ResetAuth::Password { retry: false });
+        assert!(matches!(
+            answer(&mut cx, asked, "right"),
+            Some(BackendCommand::Encryption(EncryptionCommand::ResetRecovery {
+                password: Some(sent),
+                ..
+            })) if sent == "right"
+        ));
+    }
 
     #[test]
     fn a_recovery_passphrase_is_optional_but_not_short() {

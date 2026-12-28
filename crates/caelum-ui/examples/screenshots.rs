@@ -103,6 +103,8 @@ enum Security {
     Leave,
     /// Approving the sign-in of another device.
     Grant,
+    /// A code that signs in another device.
+    GrantToken,
     Camera,
     /// Not a prompt: a voice call in a direct chat.
     Call,
@@ -649,6 +651,15 @@ const SHOTS: &[Shot] = &[
         demo: true,
         open: true,
         security: Security::Grant,
+    },
+    Shot {
+        name: "phone-grant-token",
+        width: 390.,
+        height: 800.,
+        dark: false,
+        demo: true,
+        open: true,
+        security: Security::GrantToken,
     },
     Shot {
         name: "camera",
@@ -1344,6 +1355,7 @@ fn security_events(security: Security) -> Vec<BackendEvent> {
         | Security::Threads
         | Security::Reply
         | Security::Grant
+        | Security::GrantToken
         | Security::Camera
         | Security::Call
         | Security::VideoCall
@@ -1807,9 +1819,18 @@ fn main() -> anyhow::Result<()> {
                     view.demo_leave(cx)
                 });
             }
-            if shot.security == Security::Grant {
+            if matches!(shot.security, Security::Grant | Security::GrantToken) {
                 view.update(cx, |view, cx| view.demo_verify(cx));
-                let stage = LoginGrant::Approve("https://account.example.org/link".into());
+                let stage = match shot.security {
+                    Security::Grant => {
+                        LoginGrant::Approve("https://account.example.org/link".into())
+                    }
+                    // Not a code that any camera reads.
+                    _ => LoginGrant::ShowToken {
+                        width: 41,
+                        modules: (0..41 * 41).map(|i| i * i % 7 < 3).collect(),
+                    },
+                };
                 chat.update(cx, |chat, cx| {
                     if let Some(id) = chat.active_account.clone() {
                         chat.login_grant(&id, GrantAction::Start, cx);

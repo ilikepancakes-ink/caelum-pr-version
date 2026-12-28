@@ -31,6 +31,11 @@ spec features and MSCs one by one.
   needs to be verified, with recovery set up, and offers both in **Encryption
   and recovery** from the key button. Type the two digits one device shows on
   the other, and approve the sign-in in the browser.
+- On servers without OAuth 2.0 that give out sign-in tokens (MSC3882), a
+  device that is signed in and verified shows a QR code there too, for your
+  password. **Scan a QR code** in Anemo on the new device, which needs a camera
+  for it, then signs that in. No encryption keys go with it, so verify the new
+  device afterwards.
 - Signing in again when the server ends a session: as the same device, with its
   messages and keys, where the server kept it. Anemo says when the server's
   administrators suspended or locked your account, and whom to contact about it

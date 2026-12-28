@@ -66,6 +66,7 @@ mod tex;
 #[cfg(any(target_family = "wasm", test))]
 mod texts;
 mod threads;
+mod token_login;
 mod topic;
 mod uploads;
 mod visit;

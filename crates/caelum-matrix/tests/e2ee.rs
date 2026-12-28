@@ -23,14 +23,14 @@ use std::time::Duration;
 use caelum_core::{
     AccountCommand, AccountEvent, AccountId, Alert, AttachmentKind, BackendCommand, BackendEvent,
     ConversationCommand, ConversationId, DeviceTrust, Doubt, EncryptionCommand, EncryptionEvent,
-    IdentityChange, IdentityTrust, ImagePack, InviteFilter, InviteRules, KeysWhileAway,
-    LoginRequest, MediaCommand, MediaEvent, MediaPreviews, Message, MessageCommand, MessageKind,
-    MessageState, Notification, NotifyAbout, NotifyDefaults, NotifyLevel, PackChange, PackUsage,
-    PasswordReset, Protocol, PushEndpoint, Reaction, RecoveryStatus, ResetAuth, RoomCommand,
-    RoomEvent, SessionEnd, ShowPictures, Standing, StartMode, ThreadCommand, TimelineEvent,
-    VerificationPeer, VerificationStage,
+    GrantAction, IdentityChange, IdentityTrust, ImagePack, InviteFilter, InviteRules,
+    KeysWhileAway, LoginGrant, LoginRequest, MediaCommand, MediaEvent, MediaPreviews, Message,
+    MessageCommand, MessageKind, MessageState, Notification, NotifyAbout, NotifyDefaults,
+    NotifyLevel, PackChange, PackUsage, PasswordReset, Protocol, PushEndpoint, Reaction,
+    RecoveryStatus, ResetAuth, RoomCommand, RoomEvent, SessionEnd, ShowPictures, Standing,
+    StartMode, ThreadCommand, TimelineEvent, VerificationPeer, VerificationStage,
 };
-use common::{STEP, in_front_of, login, read_qr};
+use common::{STEP, grant_step, in_front_of, login, read_qr};
 use futures_util::StreamExt as _;
 use matrix_sdk::Client;
 use matrix_sdk::config::SyncSettings;
@@ -5377,6 +5377,104 @@ async fn an_account_hears_that_it_was_suspended_or_locked() {
     say("back");
     sent(&anemo, &room, "back").await;
     anemo.stop().await;
+}
+
+/// Where there is no OAuth 2.0, a code with a token of the server's signs in
+/// another device, for the password: once, and only until it expires.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs CAELUM_TEST_HOMESERVER"]
+async fn a_code_with_a_token_signs_in_another_device() {
+    let hs = homeserver();
+    let alice = unique("alice");
+    register(&hs, &alice).await;
+    let old = Anemo::sign_in(&hs, &alice);
+    let mut user_id = String::new();
+    old.expect("the offer to sign in others", |e| match e {
+        BackendEvent::LoggedIn { user_id: id } => {
+            user_id = id.clone();
+            None
+        }
+        BackendEvent::Encryption(EncryptionEvent::CanGrantLogin(ways)) => {
+            assert!(ways.token && !ways.show && !ways.scan, "{ways:?}");
+            Some(())
+        }
+        _ => None,
+    })
+    .await;
+    let grant = |action| old.handle.send(EncryptionCommand::GrantLogin(action));
+    grant(GrantAction::Start);
+    for (retry, password) in [(false, "not the password"), (true, PASSWORD)] {
+        grant_step(&old, "the password asked for", |stage| {
+            (*stage == LoginGrant::Password { retry }).then_some(())
+        })
+        .await;
+        grant(GrantAction::Password(password.into()));
+    }
+    let code = grant_step(&old, "the code", |stage| match stage {
+        LoginGrant::ShowToken { width, modules } => Some(read_qr(*width, modules)),
+        _ => None,
+    })
+    .await;
+
+    let scan = |code: &[u8]| {
+        let dir = tempfile::tempdir().unwrap();
+        let account = AccountId::generate(Protocol::Matrix);
+        let mode = StartMode::QrLogin(code.to_vec());
+        let backend = common::Anemo::start(dir.path(), account, mode, true);
+        Anemo { backend, dir }
+    };
+    let new = scan(&code);
+    let signed_in = new
+        .expect("the new device signed in", |e| match e {
+            BackendEvent::LoggedIn { user_id } => Some(user_id.clone()),
+            _ => None,
+        })
+        .await;
+    assert_eq!(signed_in, user_id);
+    grant_step(&old, "word of the new device", |stage| {
+        (*stage == LoginGrant::SignedIn).then_some(())
+    })
+    .await;
+
+    // The code is used up.
+    let reason = scan(&code)
+        .expect("the used code refused", |e| match e {
+            BackendEvent::LoginFailed(reason) => Some(reason.clone()),
+            _ => None,
+        })
+        .await;
+    assert!(reason.contains("used before"), "{reason}");
+    new.stop().await;
+    old.stop().await;
+
+    // Nobody scanned this one in time.
+    let hs = in_front_of(&hs, |_, path| {
+        path.ends_with("/login/get_token")
+            .then_some((200, r#"{"login_token":"token","expires_in_ms":500}"#))
+    })
+    .await;
+    let old = Anemo::sign_in(&hs, &alice);
+    old.expect("the offer to sign in others", |e| {
+        matches!(
+            e,
+            BackendEvent::Encryption(EncryptionEvent::CanGrantLogin(_))
+        )
+        .then_some(())
+    })
+    .await;
+    old.handle
+        .send(EncryptionCommand::GrantLogin(GrantAction::Start));
+    let mut shown = false;
+    let reason = grant_step(&old, "the code expired", |stage| {
+        shown |= matches!(stage, LoginGrant::ShowToken { .. });
+        match stage {
+            LoginGrant::Failed(reason) => Some(reason.clone()),
+            _ => None,
+        }
+    })
+    .await;
+    assert!(shown && reason.contains("expired"), "{reason}");
+    old.stop().await;
 }
 
 /// Whom to turn to about the server is asked where the homeserver is, as the

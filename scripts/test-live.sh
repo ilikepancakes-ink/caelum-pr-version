@@ -194,6 +194,8 @@ enable_registration_without_verification: true
 experimental_features: {msc4306_enabled: true, msc3814_enabled: true}
 # What people say they are up to comes with the sync.
 include_profile_updates_in_sync: true
+# A device that is signed in lets in another one, for the password.
+login_via_existing_session: {enabled: true, require_ui_auth: true}
 # The test that links an email address takes its mail.
 email: {smtp_host: 127.0.0.1, smtp_port: 8025, notif_from: "Synapse <synapse@example.org>"}
 turn_uris: ["turn:127.0.0.1:3478?transport=udp", "turn:127.0.0.1:3478?transport=tcp"]

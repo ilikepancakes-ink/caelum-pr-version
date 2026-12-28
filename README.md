@@ -523,7 +523,8 @@ scripts/test-live.sh            # or some of: matrix oauth xmpp omemo livekit
 # push test's gateway on this machine, ip_range_whitelist: ["127.0.0.0/8"],
 # for following threads and for messages from while signed out
 # experimental_features: {msc4306_enabled: true, msc3814_enabled: true}, and
-# for a status from another app include_profile_updates_in_sync: true).
+# for a status from another app include_profile_updates_in_sync: true, and for
+# signing in another device login_via_existing_session: {enabled: true}).
 # Some need its administrator's name in CAELUM_TEST_ADMIN, with the password
 # anemo-test-password, and mail sent to 127.0.0.1:8025:
 CAELUM_TEST_HOMESERVER=http://localhost:8008 cargo test -p caelum-matrix --test e2ee -- --ignored

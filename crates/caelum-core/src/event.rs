@@ -480,8 +480,7 @@ pub enum EncryptionEvent {
     Verification(VerificationStage),
     /// The existing device’s side of a Matrix QR sign-in.
     LoginGrant(LoginGrant),
-    /// The session uses Matrix OAuth and can sign in another device in
-    /// these ways.
+    /// The session can sign in another device in these ways (Matrix).
     CanGrantLogin(GrantWays),
     /// Recovery was set up. Show this key once so the user can save it.
     RecoveryKey(String),

@@ -1773,7 +1773,17 @@ impl Message {
 #[derive(Debug, Clone, PartialEq)]
 pub enum LoginGrant {
     Waiting,
+    /// The server wants the account's password first; `retry` when the last
+    /// one was wrong.
+    Password {
+        retry: bool,
+    },
     Show {
+        width: usize,
+        modules: Vec<bool>,
+    },
+    /// A code that signs in whoever scans it, once and for a few minutes.
+    ShowToken {
         width: usize,
         modules: Vec<bool>,
     },
@@ -1784,6 +1794,9 @@ pub enum LoginGrant {
     Approve(String),
     Transferring,
     Done,
+    /// The new device is signed in, but has no encryption keys and is yet to
+    /// be verified.
+    SignedIn,
     Failed(String),
 }
 
@@ -1794,6 +1807,8 @@ pub enum GrantAction {
     /// Go by the code the new device shows, as this device's camera read
     /// it.
     Scanned(Vec<u8>),
+    /// The password the server wants.
+    Password(String),
     Check(u8),
     Approved,
     Cancel,
@@ -1806,6 +1821,9 @@ pub struct GrantWays {
     pub show: bool,
     /// By scanning a code the new device shows.
     pub scan: bool,
+    /// By showing a code with a token that signs the new device in, without
+    /// its encryption keys.
+    pub token: bool,
 }
 
 /// Custom emoji and stickers that can be used in a conversation (Matrix
