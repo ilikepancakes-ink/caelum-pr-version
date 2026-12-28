@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::{Result, anyhow, bail};
-use caelum_core::{Arriving, ConversationId, Download, EventSink, MediaEvent, Pace};
+use caelum_core::{Arriving, ConversationId, Download, EventSink, MediaEvent};
 use caelum_omemo::payload::{FileKey, open_file};
 
 use crate::sharing::{self, Remote};
@@ -199,6 +199,7 @@ async fn fetch(
 }
 
 /// Whose file an upload is, to tell the UI how far it has come.
+#[cfg_attr(target_family = "wasm", expect(dead_code, reason = "see `watched`"))]
 pub struct Upload {
     pub events: EventSink,
     pub conversation: ConversationId,
@@ -255,7 +256,7 @@ fn watched(body: Vec<u8>, watch: Upload) -> reqwest::Body {
     const PART: usize = 16 * 1024;
     let total = body.len() as u64;
     let mut rest = bytes::Bytes::from(body);
-    let mut pace = Pace::default();
+    let mut pace = caelum_core::Pace::default();
     let parts = std::iter::from_fn(move || {
         if rest.is_empty() {
             return None;
