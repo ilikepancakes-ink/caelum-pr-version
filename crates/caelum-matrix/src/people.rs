@@ -15,7 +15,8 @@ use caelum_core::{AccountEvent, OwnPresence, Presence};
 use matrix_sdk::Client;
 use matrix_sdk::ruma::presence::PresenceState;
 use matrix_sdk::ruma::profile::{
-    Call, ProfileFieldName, ProfileFieldValue, Status, StatusProfileField, TimeZone, UserProfile,
+    Call, CallProfileField, ProfileFieldName, ProfileFieldValue, Status, StatusProfileField,
+    TimeZone, UserProfile,
 };
 use matrix_sdk::ruma::{OwnedUserId, UserId};
 use tokio::sync::mpsc::UnboundedSender;
@@ -27,6 +28,9 @@ use crate::error::SdkResult as _;
 /// The emoji of a status that has none: the profile's must have one. It does
 /// not show here.
 const NO_EMOJI: &str = "💬";
+
+/// Shows for people who are in a call and have no status.
+const IN_CALL: &str = "📞 In a call";
 
 /// How long the text and the emoji of a status can be, in bytes.
 const TEXT_LIMIT: usize = 256;
@@ -60,6 +64,7 @@ pub(crate) struct Availability {
 pub(crate) struct Profile {
     /// Starts with its emoji, if it has one.
     status: Option<String>,
+    in_call: bool,
     /// As the IANA names it.
     pub time_zone: Option<String>,
 }
@@ -75,10 +80,20 @@ pub(crate) enum Found {
 pub(crate) type FoundPeople = Vec<(OwnedUserId, Found)>;
 
 impl Person {
+    /// What they are up to: what they say, before what their app does.
+    pub(crate) fn status(&self) -> Option<&str> {
+        let call = self.profile.in_call.then_some(IN_CALL);
+        let status = self.profile.status.as_deref();
+        status.or(call).or(self.message())
+    }
+
     /// What they say they are up to.
-    pub(crate) fn status(&self) -> Option<&String> {
-        let message = self.availability.as_ref().and_then(|a| a.message.as_ref());
-        self.profile.status.as_ref().or(message)
+    fn said(&self) -> Option<&str> {
+        self.profile.status.as_deref().or(self.message())
+    }
+
+    fn message(&self) -> Option<&str> {
+        self.availability.as_ref()?.message.as_deref()
     }
 
     /// Takes in what was found. Says whether that was news.
@@ -95,16 +110,16 @@ impl Person {
 impl Profile {
     fn read(profile: &UserProfile) -> Self {
         let status = profile.get_static::<Status>().ok().flatten();
-        let call = || {
-            let call = profile.get_static::<Call>().ok().flatten()?;
-            let going_on = call.call_joined_ts.is_none_or(|joined| {
+        let call = profile.get_static::<Call>().ok().flatten();
+        let going_on = |call: CallProfileField| {
+            call.call_joined_ts.is_none_or(|joined| {
                 let joined = joined.to_system_time();
                 joined.is_none_or(|t| t.elapsed().is_ok_and(|passed| passed < LONGEST_CALL))
-            });
-            going_on.then(|| "📞 In a call".to_owned())
+            })
         };
         Self {
-            status: status.as_ref().and_then(shown).or_else(call),
+            status: status.as_ref().and_then(shown),
+            in_call: call.is_some_and(going_on),
             time_zone: profile.get_static::<TimeZone>().ok().flatten(),
         }
     }
@@ -181,6 +196,13 @@ async fn fetch_availability(client: &Client, user: &UserId) -> Option<Availabili
             None
         }
     }
+}
+
+/// Whether the user can set `field` in their profile.
+pub(crate) async fn can_set(client: &Client, field: ProfileFieldName) -> Result<bool> {
+    let fields = client.homeserver_capabilities();
+    let fields = fields.extended_profile_fields().await.into_anyhow()?;
+    Ok(fields.can_set_field(&field))
 }
 
 /// Whose profiles to ask for: none where the server has nothing more in them
@@ -308,11 +330,9 @@ impl Session {
         );
     }
 
-    /// Whether the user can set `field` in their profile.
+    /// [`can_set`], as far as is known.
     async fn can_set(&self, field: ProfileFieldName) -> bool {
-        let fields = self.client.homeserver_capabilities();
-        let fields = fields.extended_profile_fields().await;
-        fields.is_ok_and(|fields| fields.can_set_field(&field))
+        can_set(&self.client, field).await.unwrap_or(false)
     }
 
     /// Takes in what the server has for the user, and tells the UI.
@@ -331,6 +351,7 @@ impl Session {
         if profile {
             self.follow_time_zone().await;
             self.tell_time_zone().await;
+            self.tell_shares_calls().await;
         }
     }
 
@@ -340,7 +361,7 @@ impl Session {
         self.ctx.events.send(AccountEvent::OwnPresence(OwnPresence {
             // Where the server does not say, the user is here.
             presence: presence.unwrap_or(Presence::Online),
-            status: person.status().cloned(),
+            status: person.said().map(ToOwned::to_owned),
         }));
     }
 
@@ -349,6 +370,22 @@ impl Session {
             let zone = self.own.person.profile.time_zone.clone();
             self.ctx.events.send(AccountEvent::TimeZone(zone));
         }
+    }
+
+    async fn tell_shares_calls(&self) {
+        if self.can_set(ProfileFieldName::Call).await {
+            let shares = !self.settings.hides_calls;
+            self.ctx.events.send(AccountEvent::SharesCalls(shares));
+        }
+    }
+
+    /// Lets the user's profile say when they are in a call, or no longer.
+    pub(crate) async fn share_calls(&mut self, share: bool) -> Result<()> {
+        self.settings.hides_calls = !share;
+        self.save_settings()?;
+        self.in_call.share(share);
+        self.tell_shares_calls().await;
+        Ok(())
     }
 
     pub(crate) async fn set_presence(&mut self, wanted: OwnPresence) -> Result<()> {
@@ -482,7 +519,13 @@ mod tests {
         let now = u64::from(MilliSecondsSinceUnixEpoch::now().get()) / 1000;
         let call = |joined: u64| json!({ "call_joined_ts": joined });
         let status = json!({ "emoji": "🌴", "text": "Away" });
-        let said = |profile_json| profile(profile_json).status;
+        let said = |profile_json| {
+            let mut person = Person::default();
+            person.learn(Found::Profile(profile(profile_json), Instant::now()));
+            // It is no status, which the user could change.
+            assert_eq!(person.said(), person.profile.status.as_deref());
+            person.status().map(ToOwned::to_owned)
+        };
         let in_call = Some("📞 In a call".to_owned());
         assert_eq!(
             said(json!({ "org.matrix.msc4426.call": call(now - 60) })),

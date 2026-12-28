@@ -77,6 +77,8 @@ pub(crate) struct Calls {
     asks: mpsc::UnboundedSender<Ask>,
     /// The rooms with a call, whose every event is to sync.
     pub(crate) rooms: watch::Receiver<HashSet<OwnedRoomId>>,
+    /// Since when the user is in a call on this device.
+    pub(crate) joined: watch::Receiver<Option<i64>>,
     client: Client,
     handlers: Vec<EventHandlerHandle>,
     /// Listens to the sticky events.
@@ -179,6 +181,7 @@ impl Calls {
             came.send(Ask::Members(room)).is_ok()
         }));
         let (rooms, watched) = watch::channel(HashSet::new());
+        let (joined, since) = watch::channel(None);
         let (outgoing, to_send) = mpsc::unbounded_channel();
         rt::spawn(send_all(client.clone(), to_send, asks.clone()));
         let calling = Calling {
@@ -191,6 +194,7 @@ impl Calls {
             asks: asks.clone(),
             outgoing,
             rooms,
+            joined,
             seen: VecDeque::new(),
             looking: HashMap::new(),
             ringing,
@@ -200,6 +204,7 @@ impl Calls {
         Ok(Self {
             asks,
             rooms: watched,
+            joined: since,
             client,
             handlers: vec![timeline, state, keys],
             sticky,
@@ -306,6 +311,7 @@ struct Calling {
     asks: mpsc::UnboundedSender<Ask>,
     outgoing: mpsc::UnboundedSender<Send>,
     rooms: watch::Sender<HashSet<OwnedRoomId>>,
+    joined: watch::Sender<Option<i64>>,
     /// Events may sync again, such as when their room is subscribed to.
     seen: VecDeque<OwnedEventId>,
     /// Rooms whose latest events are being looked up, with what came
@@ -420,6 +426,14 @@ impl Calling {
         self.rooms.send_if_modified(|before| {
             let changed = *before != rooms;
             *before = rooms;
+            changed
+        });
+        let joined = self.calls.joined() || self.rtc.joined();
+        self.joined.send_if_modified(|since| {
+            let changed = since.is_some() != joined;
+            if changed {
+                *since = joined.then(now_ms);
+            }
             changed
         });
     }

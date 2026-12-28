@@ -27,6 +27,7 @@ impl Session {
             }
             AccountCommand::SetPresence(own) => self.set_presence(own).await?,
             AccountCommand::ShareTimeZone(share) => self.share_time_zone(share).await?,
+            AccountCommand::ShareCalls(share) => self.share_calls(share).await?,
             AccountCommand::UsedEmoji(emoji) => self.picked_emoji.add(&self.client, emoji),
             AccountCommand::ListDevices => self.list_devices(),
             AccountCommand::RenameDevice { device, name } => {

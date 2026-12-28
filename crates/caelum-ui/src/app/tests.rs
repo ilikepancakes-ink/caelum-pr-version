@@ -5753,6 +5753,38 @@ fn whom_to_turn_to_about_the_server_is_shown(cx: &mut TestAppContext) {
     assert_eq!(shown.as_deref(), Some("@admin:example.org"));
 }
 
+/// Whether others see when the user is in a call is theirs to say, where the
+/// server has a place for it.
+#[gpui::test]
+fn the_user_says_whether_their_calls_show(cx: &mut TestAppContext) {
+    use caelum_core::{AccountCommand, AccountEvent};
+    let (mut cx, app, chat, rx, _dir, id) = chat_fixture(cx);
+    app.update_in(&mut cx, |app, window, cx| {
+        app.demo_settings(Some("Profile"), window, cx)
+    });
+    let shares = |shares: bool, cx: &mut VisualTestContext| {
+        let event = BackendEvent::Account(AccountEvent::SharesCalls(shares));
+        chat.update(cx, |chat, cx| chat.apply_test_event(id.clone(), event, cx));
+        draw(cx);
+    };
+    let picks = |choice: &'static str, cx: &mut VisualTestContext| {
+        while rx.try_recv().is_ok() {}
+        let at = cx.debug_bounds(choice).expect(choice).center();
+        cx.simulate_click(at, gpui::Modifiers::default());
+        std::iter::from_fn(|| rx.try_recv().ok()).find_map(|command| match command {
+            BackendCommand::Account(AccountCommand::ShareCalls(share)) => Some(share),
+            _ => None,
+        })
+    };
+    draw(&mut cx);
+    assert!(cx.debug_bounds("calls-true").is_none());
+    shares(true, &mut cx);
+    assert_eq!(picks("calls-true", &mut cx), None, "it is that way already");
+    assert_eq!(picks("calls-false", &mut cx), Some(false));
+    shares(false, &mut cx);
+    assert_eq!(picks("calls-true", &mut cx), Some(true));
+}
+
 /// A notice that the server keeps pinned shows over the list, whatever room
 /// is open, until the user hides it or the server takes it back.
 #[gpui::test]

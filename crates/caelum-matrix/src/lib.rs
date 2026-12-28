@@ -28,6 +28,7 @@ mod held;
 mod history;
 mod html;
 mod identity;
+mod in_call;
 mod links;
 mod live_location;
 mod manage;
@@ -928,6 +929,7 @@ struct Session {
     /// The rooms that are told where the user goes.
     live_locations: live_location::LiveLocations,
     calls: calls::Calls,
+    in_call: in_call::InCall,
     /// Looks for expired messages again.
     retention_check: Arc<tokio::sync::Notify>,
     /// How long the opened rooms last kept messages, where they limit it.
@@ -1120,6 +1122,12 @@ impl Session {
             rang,
             allowed.clone(),
         )?;
+        let in_call = in_call::InCall::start(
+            client.clone(),
+            &ctx.storage.account_dir(&ctx.account)?,
+            calls.joined.clone(),
+            !settings.hides_calls,
+        );
         let while_away = while_away::Keeper::start(client.clone(), ctx.events.clone());
         let client_for_retention = client.clone();
         let retention_check = Arc::new(tokio::sync::Notify::new());
@@ -1183,6 +1191,7 @@ impl Session {
             uploads,
             live_locations,
             calls,
+            in_call,
             retention: retention::follow(client_for_retention, retention_check.clone()),
             retention_check,
             lifetimes: Default::default(),
@@ -2089,6 +2098,7 @@ impl Session {
     async fn logout(mut self) {
         self.live_locations.finish().await;
         self.calls.finish().await;
+        self.in_call.finish().await;
         self.uploads.stop();
         self.grant = None;
         self.while_away.stop();
@@ -2111,6 +2121,7 @@ impl Session {
         self.missed.save(true);
         self.live_locations.pause();
         self.calls.finish().await;
+        self.in_call.finish().await;
         self.uploads.stop();
         self.grant = None;
         self.while_away.stop();
@@ -2562,7 +2573,7 @@ fn conversations(
                 allowed.hides_pictures(strangers::is_private(room), conversation.pictures);
             if let Some(person) = direct.and_then(|user| people.get(&user)) {
                 conversation.presence = person.availability.as_ref().map(|a| a.presence);
-                conversation.status = person.status().cloned();
+                conversation.status = person.status().map(ToOwned::to_owned);
                 conversation.time_zone = person.profile.time_zone.clone();
             }
             conversation

@@ -511,6 +511,9 @@ pub enum AccountEvent {
     /// The time zone the user's profile shows, if any, where the server has
     /// a place for it.
     TimeZone(Option<String>),
+    /// Whether the user's profile says when they are in a call on this
+    /// device, where the server has a place for it.
+    SharesCalls(bool),
     /// The emoji the user picked lately on any device, the last one first.
     RecentEmoji(Vec<String>),
     /// Whether read receipts are private (`m.read.private`): others do not

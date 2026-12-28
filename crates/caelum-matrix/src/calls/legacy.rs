@@ -313,6 +313,12 @@ impl Calls {
         self.calls.values().map(|call| &*call.room)
     }
 
+    /// Whether the user talks to anyone, or is about to.
+    pub fn joined(&self) -> bool {
+        let talks = |call: &Call| matches!(call.stage, Stage::Accepted | Stage::On);
+        self.calls.values().any(talks)
+    }
+
     /// Whether an event is about a call whose invitation did not come.
     pub fn misses_invite(&self, kind: &str, content: &Value) -> bool {
         let id = content["call_id"].as_str().unwrap_or_default();

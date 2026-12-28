@@ -35,6 +35,8 @@ pub(crate) struct Settings {
     /// The time zone this device put in the user's profile, which it changes
     /// when it is in another.
     pub time_zone: Option<String>,
+    /// The user's profile does not say when they are in a call.
+    pub hides_calls: bool,
 }
 
 impl Settings {

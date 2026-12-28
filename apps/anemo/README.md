@@ -136,6 +136,7 @@ spec features and MSCs one by one.
 - A status with an emoji, such as "🌴 On holiday", which stays in your profile
   until you change it (MSC4426), and your time zone if you choose to show it
   (MSC4175): your direct chats show what time it is for the other person.
+  While you are in a call, your profile says so, unless you turn that off.
 - **Settings** for the account: your name, picture, availability and status,
   private read receipts, your sessions (rename them, sign one out, or
   all at once), the people you ignore, the email addresses and phone numbers

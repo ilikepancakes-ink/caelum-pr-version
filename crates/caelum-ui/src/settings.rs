@@ -1610,6 +1610,9 @@ impl SettingsPanel {
             .when_some(account.time_zone.as_ref(), |d, zone| {
                 d.child(self.render_time_zone(zone.as_deref(), palette, cx))
             })
+            .when_some(account.shares_calls, |d, shares| {
+                d.child(self.render_shares_calls(shares, palette, cx))
+            })
     }
 
     /// Whether the user's profile says in which time zone they are.
@@ -1627,15 +1630,61 @@ impl SettingsPanel {
             (false, "Hide my time zone", "Nobody sees it".to_owned()),
             (true, "Show my time zone", seen),
         ];
+        let shares = shown.is_some();
+        let command = AccountCommand::ShareTimeZone;
+        self.render_shares(
+            "Time zone",
+            "time-zone",
+            choices,
+            shares,
+            command,
+            palette,
+            cx,
+        )
+    }
+
+    /// Whether the user's profile says when they are in a call.
+    fn render_shares_calls(
+        &self,
+        shares: bool,
+        palette: &Palette,
+        cx: &Context<Self>,
+    ) -> gpui::Div {
+        let seen = "Anyone can see that you are in a call, and since when, but not with whom";
+        let choices = [
+            (true, "Show when I am in a call", seen.to_owned()),
+            (
+                false,
+                "Hide my calls",
+                "Only the people in the chat see it".to_owned(),
+            ),
+        ];
+        let command = AccountCommand::ShareCalls;
+        self.render_shares("Calls", "calls", choices, shares, command, palette, cx)
+    }
+
+    /// A choice of whether the profile says something, by what each answer
+    /// means.
+    #[allow(clippy::too_many_arguments)]
+    fn render_shares(
+        &self,
+        title: &'static str,
+        id: &'static str,
+        choices: [(bool, &'static str, String); 2],
+        shares: bool,
+        command: fn(bool) -> AccountCommand,
+        palette: &Palette,
+        cx: &Context<Self>,
+    ) -> gpui::Div {
         let list = choices.into_iter().fold(
             crate::widgets::radio_list(),
             |list, (share, label, meaning)| {
-                let on = shown.is_some() == share;
-                let id = gpui::ElementId::Name(format!("time-zone-{share}").into());
+                let on = shares == share;
+                let id = gpui::ElementId::Name(format!("{id}-{share}").into());
                 let row = crate::widgets::radio_row(id, label, meaning, on, palette);
                 list.child(row.on_click(cx.listener(move |this, _, _, cx| {
                     if !on {
-                        this.send(AccountCommand::ShareTimeZone(share), cx);
+                        this.send(command(share), cx);
                     }
                 })))
             },
@@ -1649,7 +1698,7 @@ impl SettingsPanel {
                     .t_meta()
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(palette.muted_foreground)
-                    .child("Time zone"),
+                    .child(title),
             )
             .child(list)
     }

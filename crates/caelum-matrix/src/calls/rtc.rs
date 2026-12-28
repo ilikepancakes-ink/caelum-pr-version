@@ -537,6 +537,11 @@ impl Calls {
         self.calls.values().map(|call| &call.room)
     }
 
+    /// Whether the user is in any.
+    pub fn joined(&self) -> bool {
+        self.calls.values().any(Call::joined)
+    }
+
     pub fn has(&self, id: &CallId) -> bool {
         self.calls.contains_key(id)
     }

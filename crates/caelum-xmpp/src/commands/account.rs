@@ -40,6 +40,7 @@ impl Session {
             | AccountCommand::SignOutDevices { .. }
             | AccountCommand::SignOutEverywhere
             | AccountCommand::ShareTimeZone(_)
+            | AccountCommand::ShareCalls(_)
             | AccountCommand::UsedEmoji(_)
             | AccountCommand::SetPrivateReceipts(_)
             | AccountCommand::SetLoadsHistory(_)

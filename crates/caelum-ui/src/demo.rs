@@ -982,6 +982,7 @@ pub fn populate(chat: &Entity<ChatState>, cx: &mut App) -> ConversationId {
             status: Some("🌴 On holiday".into()),
         })),
         BackendEvent::Account(AccountEvent::TimeZone(Some("Europe/Lisbon".into()))),
+        BackendEvent::Account(AccountEvent::SharesCalls(true)),
         BackendEvent::Account(AccountEvent::Support(ServerSupport {
             server: "example.org".into(),
             contacts: vec![

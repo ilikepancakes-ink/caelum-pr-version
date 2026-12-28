@@ -802,6 +802,7 @@ impl ChatState {
             }
             AccountEvent::OwnPresence(presence) => account.presence = Some(presence),
             AccountEvent::TimeZone(zone) => account.time_zone = Some(zone),
+            AccountEvent::SharesCalls(shares) => account.shares_calls = Some(shares),
             AccountEvent::RecentEmoji(emoji) => account.recent_emoji = emoji,
             AccountEvent::NotifyDefaults(defaults) => account.notify_defaults = Some(defaults),
             AccountEvent::Addresses(addresses) => account.addresses = Some(addresses),

@@ -254,6 +254,132 @@ impl Other {
     }
 }
 
+/// How profiles say that someone is in a call.
+const IN_CALL: &str = "org.matrix.msc4426.call";
+
+impl Other {
+    /// Since when they are in a call, by their profile.
+    async fn in_call(&self, user: &str) -> Option<u64> {
+        let server = &self.server;
+        let profile = self
+            .http
+            .get(format!("{server}/_matrix/client/v3/profile/{user}"))
+            .bearer_auth(&self.token);
+        let profile = profile.send().await.unwrap().error_for_status().unwrap();
+        let profile: serde_json::Value = profile.json().await.unwrap();
+        profile[IN_CALL]["call_joined_ts"].as_u64()
+    }
+
+    async fn set_in_call(&self, user: &str, since: u64) {
+        let server = &self.server;
+        let field = serde_json::json!({ IN_CALL: { "call_joined_ts": since } });
+        let set = self
+            .http
+            .put(format!(
+                "{server}/_matrix/client/v3/profile/{user}/{IN_CALL}"
+            ))
+            .bearer_auth(&self.token)
+            .body(field.to_string());
+        set.send().await.unwrap().error_for_status().unwrap();
+    }
+
+    async fn until_in_call(&self, user: &str, wanted: bool) {
+        let shown = async {
+            while self.in_call(user).await.is_some() != wanted {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        };
+        let shown = tokio::time::timeout(Duration::from_secs(30), shown).await;
+        assert!(shown.is_ok(), "{user} in a call: {wanted}");
+    }
+}
+
+/// People's profiles say when they are in a call, as long as they are and
+/// only if they want that.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a homeserver"]
+async fn a_call_shows_in_the_profile() {
+    let (ann_name, bob_name) = (unique("ann"), unique("bob"));
+    let ann = Person::sign_in(&ann_name, true).await;
+    let bob = Person::sign_in(&bob_name, true).await;
+    let room = chat(&ann, &bob).await;
+    reads(&bob, &ann, &room).await;
+    let server = std::env::var("CAELUM_TEST_HOMESERVER").unwrap();
+    let web = Other::sign_in(&server, &ann_name).await;
+    let share = |person: &Person, share: bool| {
+        let share = AccountCommand::ShareCalls(share);
+        person.anemo.handle.send(share);
+    };
+
+    let mut phones = [ann.phone(), bob.phone()];
+    phones.iter_mut().for_each(|phone| phone.legacy = true);
+    phones[0].call(room.clone());
+    until("ringing", &mut phones, |p| p[1].rings()).await;
+    phones[1].accept();
+    until("talking", &mut phones, |p| p[0].hears() && p[1].hears()).await;
+    for person in [&ann, &bob] {
+        web.until_in_call(&person.user, true).await;
+    }
+    // Not any more, although the call goes on.
+    share(&bob, false);
+    web.until_in_call(&bob.user, false).await;
+    assert!(web.in_call(&ann.user).await.is_some());
+    share(&bob, true);
+    web.until_in_call(&bob.user, true).await;
+    // Closing the app ends the call.
+    drop(phones);
+    let Person { anemo, user, _dir } = bob;
+    anemo.stop().await;
+    assert_eq!(web.in_call(&user).await, None);
+    web.until_in_call(&ann.user, false).await;
+    ann.anemo.stop().await;
+}
+
+/// An app that closed during a call takes what it said out of the profile
+/// once it starts again, but not what another device says.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a homeserver"]
+async fn a_call_from_before_a_crash_shows_no_more() {
+    let server = std::env::var("CAELUM_TEST_HOMESERVER").unwrap();
+    let name = unique("ann");
+    let dir = tempfile::tempdir().unwrap();
+    let account = AccountId::generate(Protocol::Matrix);
+    let mode = StartMode::Login(LoginRequest {
+        password: PASSWORD.into(),
+        register: true,
+        ..login(&server, &name)
+    });
+    let anemo = Anemo::start(dir.path(), account.clone(), mode, false);
+    let user = anemo
+        .expect("signing in", |e| match e {
+            BackendEvent::LoggedIn { user_id } => Some(user_id.clone()),
+            _ => None,
+        })
+        .await;
+    anemo.stop().await;
+    let web = Other::sign_in(&server, &name).await;
+    let storage = caelum_core::Storage::new(dir.path(), false).unwrap();
+    let noted = storage
+        .account_dir(&account)
+        .unwrap()
+        .join("matrix-in-call");
+    let since = u64::try_from(caelum_core::now_ms()).unwrap() / 1000 - 60;
+    for (shown, stays) in [(since + 30, true), (since, false)] {
+        web.set_in_call(&user, shown).await;
+        std::fs::write(&noted, format!("{since}123")).unwrap();
+        let again = Anemo::start(dir.path(), account.clone(), StartMode::Restore, false);
+        let forgotten = async {
+            while noted.exists() {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        };
+        let forgotten = tokio::time::timeout(Duration::from_secs(30), forgotten).await;
+        assert!(forgotten.is_ok(), "it looks at what it said before");
+        assert_eq!(web.in_call(&user).await.is_some(), stays);
+        again.stop().await;
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs a homeserver with a media server"]
 async fn who_says_so_with_sticky_events_is_in_the_call() {

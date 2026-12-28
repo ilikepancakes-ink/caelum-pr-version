@@ -811,6 +811,9 @@ pub enum AccountCommand {
     /// Show this device's time zone in the user's profile, or none (Matrix);
     /// answered by `TimeZone`.
     ShareTimeZone(bool),
+    /// Say in the user's profile when they are in a call on this device, or
+    /// not (Matrix); answered by `SharesCalls`.
+    ShareCalls(bool),
     /// The user picked an emoji, which their other devices offer among the
     /// recent ones too (where
     /// [`Capabilities::shares_recent_emoji`](crate::Capabilities::shares_recent_emoji));

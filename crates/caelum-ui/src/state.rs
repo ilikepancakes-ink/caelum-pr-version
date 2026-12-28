@@ -231,6 +231,9 @@ pub struct Account {
     /// The time zone the user's profile shows, if any, where the server has a
     /// place for one (Matrix).
     pub time_zone: Option<Option<String>>,
+    /// Whether the user's profile says when they are in a call here, where the
+    /// server has a place for that (Matrix).
+    pub shares_calls: Option<bool>,
     /// Where the server can see to it (Matrix).
     pub while_away: Option<WhileAway>,
     /// The emoji the user picked lately on any of their devices, the last one
@@ -1251,6 +1254,7 @@ impl ChatState {
             key_file: None,
             presence: None,
             time_zone: None,
+            shares_calls: None,
             while_away: None,
             recent_emoji: Vec::new(),
             private_receipts: false,
@@ -4007,6 +4011,7 @@ impl ChatState {
             key_file: None,
             presence: None,
             time_zone: None,
+            shares_calls: None,
             while_away: None,
             recent_emoji: Vec::new(),
             private_receipts: false,
