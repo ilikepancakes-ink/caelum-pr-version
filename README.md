@@ -50,6 +50,8 @@ What both apps do is below. Their READMEs say what each does besides:
   its actions. On a touch screen, pull a message to the right to reply to it.
 - Text you write and do not send stays with its conversation, or thread, as a
   draft, also across restarts.
+- A message that was not sent says so, and **Try again** beside it sends it once
+  more, encrypted if its conversation is.
 - **Forward** a message, its text, file or poll, to another conversation of the
   same account from the message's actions.
 - Search the open conversation from the magnifier in its header, and tap a

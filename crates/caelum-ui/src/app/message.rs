@@ -675,12 +675,12 @@ impl CaelumApp {
     }
 
     /// What follows the text: that it is not encrypted, or may be from
-    /// someone else, that it was edited, or failed.
+    /// someone else, that it was edited, or failed and can be sent again.
     fn render_message_tail(
         &self,
         message: &Message,
         palette: &Palette,
-        cx: &gpui::App,
+        cx: &Context<Self>,
     ) -> Option<gpui::Div> {
         let chat = self.chat.read(cx);
         let encrypted_room = chat
@@ -693,6 +693,27 @@ impl CaelumApp {
         if !message.edited && !failed && !in_clear && message.doubt.is_none() {
             return None;
         }
+        let again = (failed && message.own && chat.features().resends).then(|| {
+            let id = message.id.clone();
+            Button::new(gpui::ElementId::Name(format!("send-again-{id}").into()))
+                .accessibility_label("Not sent. Try again")
+                .px_1()
+                .rounded(px(4.))
+                .cursor_pointer()
+                .hover_fade(gpui::transparent_black(), palette.fill_hover)
+                .tap_height(20.)
+                // On the baseline of the words before it.
+                .items_end()
+                .pb(crate::layout::reach(20.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(palette.brand)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.chat
+                        .update(cx, |chat, _| chat.resend_message(id.clone()));
+                    cx.stop_propagation();
+                }))
+                .child("Try again")
+        });
         Some(
             div()
                 .flex()
@@ -740,7 +761,8 @@ impl CaelumApp {
                             .child("Not sent")
                             .when_some(reason, with_tooltip),
                     )
-                }),
+                })
+                .children(again),
         )
     }
 

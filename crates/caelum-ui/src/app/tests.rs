@@ -3657,7 +3657,9 @@ fn a_message_that_failed_says_why_and_can_be_sent_again(cx: &mut TestAppContext)
     });
     assert!(shows(&message, &mut cx));
     assert!(menu_labels(&app, &mut cx).contains(&"Try again".to_owned()));
-    chat.update(&mut cx, |chat, _| chat.resend_message("m1".into()));
+    app.update(&mut cx, |app, cx| app.close_message_menu(cx));
+    // It is beside the message too.
+    press(&mut cx, "send-again-m1");
     assert!(std::iter::from_fn(|| rx.try_recv().ok()).any(|c| matches!(
         c,
         BackendCommand::Message(MessageCommand::ResendMessage { message_id, .. })
