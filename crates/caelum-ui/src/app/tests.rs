@@ -5391,3 +5391,42 @@ fn the_list_shows_what_the_server_has_to_say(cx: &mut TestAppContext) {
     say(&[], &mut cx);
     assert!(cx.debug_bounds("server-notice").is_none());
 }
+
+/// The shortcuts work however the user got there: before anything had focus,
+/// and after what had it went.
+#[gpui::test]
+fn shortcuts_work_when_nothing_has_focus(cx: &mut TestAppContext) {
+    let (mut cx, app, _chat, _rx, _dir, _id) = chat_fixture(cx);
+    cx.update(|_, cx| bind_keys(cx));
+    draw(&mut cx);
+    let switching = |cx: &mut VisualTestContext| app.read_with(cx, |app, _| app.switcher.shown);
+    cx.simulate_keystrokes("ctrl-k");
+    assert!(switching(&mut cx), "before anything had focus");
+    cx.simulate_keystrokes("escape");
+    draw(&mut cx);
+    assert!(!switching(&mut cx));
+
+    // Going back takes the focus from the field that had it.
+    app.update_in(&mut cx, |app, window, cx| {
+        app.composer.update(cx, |s, cx| s.focus(window, cx));
+        app.system_back(window, cx);
+    });
+    draw(&mut cx);
+    cx.simulate_keystrokes("ctrl-k");
+    assert!(switching(&mut cx), "after going back");
+    cx.simulate_keystrokes("escape");
+    draw(&mut cx);
+
+    // A field that closes with its dialog takes the focus with it.
+    app.update_in(&mut cx, |app, window, cx| {
+        app.open_add_box(AddBox::Contact, window, cx)
+    });
+    draw(&mut cx);
+    app.update(&mut cx, |app, cx| {
+        app.add_box = None;
+        cx.notify();
+    });
+    draw(&mut cx);
+    cx.simulate_keystrokes("ctrl-k");
+    assert!(switching(&mut cx), "after a dialog closed");
+}

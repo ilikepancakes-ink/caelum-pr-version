@@ -208,6 +208,9 @@ impl CaelumApp {
                 cx.notify();
             }),
             cx.observe_window_activation(window, Self::window_activated),
+            // What had focus went, as a closed dialog's field does. Keys
+            // would reach nothing from there, so the shortcuts would stop.
+            cx.on_focus_lost(window, |this, window, cx| window.focus(&this.focus, cx)),
             cx.observe_window_appearance(window, |_, window, cx| {
                 crate::theme::apply(window.appearance(), cx);
             }),
@@ -223,6 +226,9 @@ impl CaelumApp {
         // A conversation open from the start gets its draft and placeholder
         // too.
         cx.defer_in(window, |this: &mut Self, window, cx| {
+            if window.focused(cx).is_none() {
+                window.focus(&this.focus, cx);
+            }
             this.follow_composer(window, cx);
             this.sync_timeline(cx);
             this.hooks.update_background(&this.chat, cx);
