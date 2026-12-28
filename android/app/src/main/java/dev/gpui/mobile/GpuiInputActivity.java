@@ -389,12 +389,14 @@ public class GpuiInputActivity extends NativeActivity {
         // The delete key being held, and the key event that pressed it.
         private int repeatingKey;
         private KeyEvent repeatingEvent;
-        private final Runnable repeatDelete = () -> {
+        private final Runnable repeatDelete = this::repeatDeleteOnce;
+
+        private void repeatDeleteOnce() {
             if (repeatingKey == 0 || editor == 0) return;
             deleteOnce(repeatingKey, repeatingEvent);
             // A letter at a time, steadily: a word at once surprises.
             postDelayed(repeatDelete, 45);
-        };
+        }
 
         private boolean deleteOnce(int keyCode, KeyEvent event) {
             depth++;
