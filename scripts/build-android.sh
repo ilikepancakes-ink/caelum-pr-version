@@ -45,12 +45,12 @@ find "$jni_libs" -name '*.so' ! -name "lib${app}_android.so" -delete
 
 # Emoji: Android 13+ ships a COLR v1 emoji font that gpui-mobile cannot
 # draw, so it loads a bitmap (CBDT) Noto Color Emoji from the APK's assets.
-# Download it from upstream gpui-mobile at the pinned rev (the vendored copy in
-# patches/gpui-mobile leaves out example/). SIL OFL 1.1; the licence is
-# committed next to it.
+# This is the release for Unicode 18. The emoji picker offers what it has
+# (crates/caelum-ui/src/emoji_fonts.rs). SIL OFL 1.1; the licence is committed
+# next to it, and names the version, as does scripts/licenses.py.
 emoji=android/app/src/main/assets/fonts/NotoColorEmoji.ttf
-emoji_sha256=c2f19f6a404baa7da7a710b018c2892d7b51386983ddca146811f76aea0b6861
-emoji_url=https://raw.githubusercontent.com/itsbalamurali/gpui-mobile/fc9bd578b6e8966955b5888e8544bb3822b90701/example/android/gradle/app/src/main/assets/fonts/NotoColorEmoji.ttf
+emoji_sha256=15671215ab769fdc7162a045d56fd7d7e477c51b04e6b3c761d914d8fdd6cc44
+emoji_url=https://raw.githubusercontent.com/googlefonts/noto-emoji/e20cbc2bbec1926686be9f9bee7d1d2cfa1fea0e/2D/fonts/NotoColorEmoji.ttf
 if ! echo "$emoji_sha256  $emoji" | sha256sum --check --status 2>/dev/null; then
     curl -fsSL --retry 3 -o "$emoji" "$emoji_url"
     echo "$emoji_sha256  $emoji" | sha256sum --check

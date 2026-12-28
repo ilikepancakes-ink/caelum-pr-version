@@ -743,7 +743,6 @@ impl CaelumApp {
         let room_settings =
             settings_shown.and_then(|shown| self.render_room_settings(shown, &palette, window, cx));
         let viewer = self.render_viewer(&palette, narrow, window, cx);
-        let ui_font = gpui_base::Theme::global(cx).tokens.typography.sans.clone();
         div()
             .id("caelum")
             .key_context("CaelumApp")
@@ -779,13 +778,7 @@ impl CaelumApp {
             .flex_col()
             .bg(window_bg)
             .text_color(palette.foreground)
-            .font(gpui::Font {
-                family: ui_font,
-                features: Default::default(),
-                fallbacks: Some(crate::theme::font_fallbacks()),
-                weight: Default::default(),
-                style: Default::default(),
-            })
+            .font(crate::theme::ui_font(cx))
             .pt(px(insets.top))
             .pb(px(insets.bottom))
             .pl(px(insets.left))

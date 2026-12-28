@@ -49,7 +49,8 @@ What both apps do is below. Their READMEs say what each does besides:
   result to see it in the timeline, which loads back to it.
 - An emoji picker, by group or searched by name: the smiley after a message's
   quick reactions reacts with any emoji, and the smiley beside the composer
-  writes one.
+  writes one. It has every emoji up to Emoji 14.0, and the newer ones that the
+  device's font draws: all up to 18.0 on Android, whose apps bring their own.
 - Spoilers: write `||like this||` to hide text until readers tap it.
 - **Voice and video calls**, from the handset in a conversation's header,
   which asks what kind of call. Whoever calls rings on all of your devices
@@ -240,9 +241,9 @@ a debug build before installing a release one, and keep the key: a new key
 means reinstalling and signing in again.
 
 Android 13 and later ship a colour emoji font that gpui-mobile's text
-renderer cannot draw. The script therefore copies a bitmap Noto Color Emoji
-(about 10 MB) from the pinned gpui-mobile checkout into the APK's assets and
-checks its SHA-256. Its licence (SIL OFL 1.1) is committed next to it in
+renderer cannot draw. The script therefore downloads a bitmap Noto Color Emoji
+(about 10 MB) from a pinned commit of the Noto project into the APK's assets
+and checks its SHA-256. Its licence (SIL OFL 1.1) is committed next to it in
 `android/app/src/main/assets/fonts/`.
 
 Both apps come from the one Gradle project, as the product flavors `anemo`

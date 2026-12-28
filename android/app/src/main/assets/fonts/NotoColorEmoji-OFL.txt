@@ -1,4 +1,4 @@
-Noto Color Emoji 2.042 (noto-emoji commit 7f49a00d523ae5f94e52fd9f9a39bac9cf65f958)
+Noto Color Emoji 2.057 (noto-emoji commit e20cbc2bbec1926686be9f9bee7d1d2cfa1fea0e)
 Copyright 2022 Google Inc.
 
 This Font Software is licensed under the SIL Open Font License,

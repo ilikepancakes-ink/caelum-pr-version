@@ -251,10 +251,18 @@ fn apply_wanted(cx: &mut App) {
     cx.refresh_windows();
 }
 
+/// The font of the interface, with what stands in where it has no glyph.
+pub fn ui_font(cx: &App) -> gpui::Font {
+    gpui::Font {
+        fallbacks: Some(font_fallbacks()),
+        ..gpui::font(Theme::global(cx).tokens.typography.sans.clone())
+    }
+}
+
 /// Fonts tried, in order, for characters the UI font lacks. The color emoji
 /// font comes first: otherwise Linux finds monochrome smileys in DejaVu Sans
 /// and other text fonts before it, and the picker mixes outlines with color.
-pub fn font_fallbacks() -> gpui::FontFallbacks {
+fn font_fallbacks() -> gpui::FontFallbacks {
     gpui::FontFallbacks::from_fonts(
         [
             "Noto Color Emoji",

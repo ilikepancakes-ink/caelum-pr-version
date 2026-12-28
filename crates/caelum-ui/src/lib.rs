@@ -12,6 +12,7 @@ mod about;
 mod app;
 pub mod caret;
 mod drafts;
+mod emoji_fonts;
 mod errors;
 mod icons;
 mod images;
@@ -215,10 +216,16 @@ pub struct PlatformHooks {
     /// Lets the user pick a file to send, where GPUI's `prompt_for_paths`
     /// cannot (the browser).
     pub pick_file: Option<FilePicker>,
+    /// Whether the device draws an emoji as a color picture, where GPUI
+    /// leaves that to something it does not ask first (the browser).
+    pub draws_emoji: Option<EmojiCheck>,
     /// Takes part in calls. Without it, the user cannot call, and nobody
     /// who calls rings.
     pub calls: Option<Rc<dyn CallDevice>>,
 }
+
+/// See [`PlatformHooks::draws_emoji`].
+pub type EmojiCheck = Rc<dyn Fn(&str) -> bool>;
 
 /// See [`PlatformHooks::calls`].
 pub trait CallDevice {

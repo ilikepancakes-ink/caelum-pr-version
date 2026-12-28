@@ -57,7 +57,7 @@ EXTRA = [
     ),
     (
         "Noto Color Emoji (Android)",
-        "2.042",
+        "2.057",
         "OFL-1.1",
         "https://github.com/googlefonts/noto-emoji",
         ROOT / "android/app/src/main/assets/fonts/NotoColorEmoji-OFL.txt",

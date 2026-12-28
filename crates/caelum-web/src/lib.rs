@@ -17,6 +17,7 @@
 mod audio;
 mod calls;
 mod camera;
+mod emoji;
 mod files;
 mod location;
 mod logging;
@@ -181,6 +182,7 @@ fn hooks(root: &std::path::Path, camera: Option<caelum_ui::QrScanner>) -> caelum
         audio: Some(Rc::new(audio::WebAudio::default())),
         video: Some(Rc::new(video::WebVideo)),
         read_still: Some(video::still_reader()),
+        draws_emoji: emoji::drawn_in_color().map(|drawn| Rc::new(drawn) as _),
         calls: calls::device(),
         passphrase_changed: Some(Rc::new(|| {
             let told = web_sys::BroadcastChannel::new(&lock_channel())
