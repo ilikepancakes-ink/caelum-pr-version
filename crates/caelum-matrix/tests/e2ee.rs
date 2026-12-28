@@ -3945,7 +3945,7 @@ async fn invitations_and_direct_chats() {
         .send(AccountCommand::AddContact("bob".into()));
     alice_anemo
         .expect("the refusal", |e| match e {
-            BackendEvent::Error(message) => Some(message.clone()),
+            BackendEvent::Room(RoomEvent::NotReady(why)) => Some(why.clone()),
             _ => None,
         })
         .await;
@@ -6335,7 +6335,7 @@ async fn asking_to_join_a_room() {
     });
     bob_anemo
         .expect("the join refused", |e| match e {
-            BackendEvent::Error(_) => Some(()),
+            BackendEvent::Room(RoomEvent::NotReady(_)) => Some(()),
             BackendEvent::Done(done) => panic!("asked to join an invite-only room: {done}"),
             _ => None,
         })
@@ -6361,7 +6361,7 @@ async fn asking_to_join_a_room() {
     bob_anemo
         .expect("asked to join", |e| match e {
             BackendEvent::Done(done) if done.starts_with("Asked to join") => Some(()),
-            BackendEvent::Error(e) => panic!("asking to join: {e}"),
+            BackendEvent::Room(RoomEvent::NotReady(e)) => panic!("asking to join: {e}"),
             _ => None,
         })
         .await;

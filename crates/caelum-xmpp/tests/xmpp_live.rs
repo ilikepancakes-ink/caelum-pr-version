@@ -393,7 +393,10 @@ impl Vireo {
                     }
                     _ => {}
                 }
-                if let BackendEvent::LoginFailed(reason) | BackendEvent::Error(reason) = &event {
+                if let BackendEvent::LoginFailed(reason)
+                | BackendEvent::Error(reason)
+                | BackendEvent::Room(RoomEvent::NotReady(reason)) = &event
+                {
                     panic!("{}: {what}: backend reported {reason:?}", self.jid);
                 }
                 if let Some(value) = want(&event) {

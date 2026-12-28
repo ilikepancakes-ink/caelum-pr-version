@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use async_channel::Receiver;
 use caelum_core::{
-    AccountHandle, AccountId, BackendCommand, BackendEvent, LoginRequest, Protocol, StartMode,
-    Storage, account_channels,
+    AccountHandle, AccountId, BackendCommand, BackendEvent, LoginRequest, Protocol, RoomEvent,
+    StartMode, Storage, account_channels,
 };
 
 /// How long one step of a test may take.
@@ -82,7 +82,10 @@ impl Anemo {
                 if let Some(value) = want(&event) {
                     return value;
                 }
-                if let BackendEvent::LoginFailed(reason) | BackendEvent::Error(reason) = &event {
+                if let BackendEvent::LoginFailed(reason)
+                | BackendEvent::Error(reason)
+                | BackendEvent::Room(RoomEvent::NotReady(reason)) = &event
+                {
                     panic!("{what}: backend reported {reason:?}");
                 }
                 seen.push(format!("{event:?}").chars().take(600).collect::<String>());
