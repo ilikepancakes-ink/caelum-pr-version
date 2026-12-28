@@ -5946,6 +5946,74 @@ fn no_button_leads_to_unread_messages_that_show(cx: &mut TestAppContext) {
     assert!(shown(&mut cx, "jump-to-unread").is_none());
 }
 
+/// A server may still count messages as unread that the user answered.
+#[gpui::test]
+fn no_button_leads_to_messages_the_user_answered(cx: &mut TestAppContext) {
+    let (mut cx, app, chat, rx, _dir, id) = chat_fixture(cx);
+    unread_room(&app, &chat, &id, (0, 3), &mut cx);
+    let above = |cx: &VisualTestContext| app.read_with(cx, |app, _| app.messages.unread_above());
+    let room = ConversationId("!b:example.org".into());
+    let arrive = |cx: &mut VisualTestContext, answered: bool| {
+        let conversation = room.clone();
+        let mut messages = vec![Message::text("n1", "@bo:example.org", "Tea?", 1)];
+        if answered {
+            let mut own = Message::text("n2", "@me:example.org", "Yes", 2);
+            own.own = true;
+            messages.push(own);
+        }
+        chat.update(cx, |chat, cx| {
+            for event in [
+                TimelineEvent::ReadUpTo {
+                    conversation: conversation.clone(),
+                    thread: None,
+                    event_id: Some("$gone".into()),
+                },
+                TimelineEvent::TimelineReset {
+                    conversation: conversation.clone(),
+                    messages,
+                },
+                TimelineEvent::HistoryPageFinished {
+                    conversation,
+                    thread: None,
+                    error: None,
+                },
+            ] {
+                chat.apply_test_event(id.clone(), BackendEvent::Timeline(event), cx);
+            }
+        });
+        for _ in 0..3 {
+            draw(cx);
+        }
+    };
+    let open = |cx: &mut VisualTestContext, answered: bool| {
+        chat.update(cx, |chat, cx| {
+            let mut listed = Conversation::new("!b:example.org", "B", ConversationKind::Group);
+            listed.unread = 5;
+            chat.close_conversation(cx);
+            let event = BackendEvent::Room(RoomEvent::ConversationUpserted(listed));
+            chat.apply_test_event(id.clone(), event, cx);
+        });
+        app.update(cx, |app, cx| app.open_conversation(room.clone(), cx));
+        cx.run_until_parked();
+        arrive(cx, answered);
+    };
+    open(&mut cx, true);
+    assert_eq!(above(&cx), None);
+    assert!(shown(&mut cx, "jump-to-unread").is_none());
+
+    // Answering ends the search for them.
+    open(&mut cx, false);
+    assert_eq!(above(&cx), Some(5));
+    press(&mut cx, "jump-to-unread");
+    assert!(app.read_with(&cx, |app, _| app.open.seeks_unread));
+    while rx.try_recv().is_ok() {}
+    arrive(&mut cx, true);
+    assert!(!app.read_with(&cx, |app, _| app.open.seeks_unread));
+    let loads =
+        |command: &ConversationCommand| matches!(command, ConversationCommand::LoadOlder(_));
+    assert!(!conversation_commands(&rx).iter().any(loads));
+}
+
 /// Unread messages that are not all loaded load as the user goes to them.
 #[gpui::test]
 fn unread_messages_load_to_be_gone_to(cx: &mut TestAppContext) {

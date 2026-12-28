@@ -68,6 +68,8 @@ struct Unread {
     /// The backend has yet to say what the user read, and to send the
     /// messages: those there are may be from before it closed.
     waits: bool,
+    /// The first unread message is older than those loaded.
+    above: bool,
 }
 
 impl Unread {
@@ -81,10 +83,18 @@ impl Unread {
         if let Some(read) = read {
             return first_unread(&messages[read + 1..], u64::MAX);
         }
+        first_unread(messages, self.count).filter(|_| self.reaches(messages))
+    }
+
+    /// Whether `messages` go back to the first unread one. If none of them
+    /// is it, the user read them all: they answered since, say.
+    fn reaches(&self, messages: &[Message]) -> bool {
+        let read = self.read.as_deref();
         let news = |m: &&Message| !m.own && m.kind != MessageKind::Change;
-        let loaded = messages.iter().any(|m| m.own)
-            || messages.iter().filter(news).count() as u64 >= self.count;
-        first_unread(messages, self.count).filter(|_| loaded)
+        messages
+            .iter()
+            .any(|m| m.own || read.is_some_and(|id| is(m, id)))
+            || messages.iter().filter(news).count() as u64 >= self.count
     }
 }
 
@@ -173,6 +183,7 @@ impl MessageList {
             count: unread,
             read: None,
             waits: told,
+            above: false,
         });
     }
 
@@ -210,13 +221,16 @@ impl MessageList {
         self.shown.iter().position(|m| is(m, marker))
     }
 
+    /// Whether there is a first unread message, loaded or not.
+    pub fn has_unread(&self) -> bool {
+        self.unread_marker.is_some() || self.unread_pending.as_ref().is_some_and(|u| u.above)
+    }
+
     /// Whether to look for the "New messages" line as the list is drawn: the
     /// messages are there, and the user has not had it in sight.
     pub fn looks_for_unread(&self) -> bool {
-        let told =
-            self.unread_marker.is_some() || self.unread_pending.as_ref().is_some_and(|u| !u.waits);
         self.unread_count.is_some()
-            && told
+            && self.has_unread()
             && !self.past
             && !self.shown.is_empty()
             && !self.unread_sight.seen.get()
@@ -265,6 +279,9 @@ impl MessageList {
             .as_ref()
             .and_then(|u| u.first(&messages));
         let marker = first.map(|m| m.event_id.as_ref().unwrap_or(&m.id).clone());
+        if let Some(unread) = &mut self.unread_pending {
+            unread.above = !unread.waits && !unread.reaches(&messages);
+        }
         let messages = super::changes::fold(messages, &self.open_changes);
         let (start, end_old, end_new) = changed_range(&self.shown, &messages);
         let added = !self.shown.is_empty() && start == self.shown.len() && end_old == start;
@@ -396,6 +413,7 @@ mod tests {
                 count,
                 read,
                 waits: false,
+                above: false,
             };
             unread.first(messages).map(|m| m.id.clone())
         };

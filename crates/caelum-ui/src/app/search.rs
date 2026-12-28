@@ -243,7 +243,11 @@ impl CaelumApp {
                 self.messages.show_from(row);
                 cx.notify();
             }
-            None => self.chat.update(cx, |chat, cx| chat.load_older(cx)),
+            None if self.messages.has_unread() => {
+                self.chat.update(cx, |chat, cx| chat.load_older(cx))
+            }
+            // The user has answered meanwhile.
+            None => self.open.seeks_unread = false,
         }
     }
 

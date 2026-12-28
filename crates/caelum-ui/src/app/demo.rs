@@ -308,6 +308,8 @@ impl CaelumApp {
 
     /// Replies to the shown message `id`.
     pub fn demo_reply(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        // The composer is that of the conversation which just opened.
+        self.follow_composer(window, cx);
         if let Some(message) = self.messages.find(id).cloned() {
             self.reply_to(&message, window, cx);
         }
