@@ -24,7 +24,7 @@ use super::CaelumApp;
 use super::packs::PackEditor;
 use super::setup::new_field;
 use crate::PlatformHooks;
-use crate::emoji_fonts::Newer;
+use crate::emoji_fonts::Missing;
 use crate::icons::{Icon, icon};
 use crate::ime::Field;
 use crate::motion::HoverFadeExt as _;
@@ -134,7 +134,7 @@ fn group_glyph(group: emojis::Group) -> &'static str {
 
 /// `emoji` in the skin tone chosen, 1 the lightest to 5 the darkest, when
 /// it comes in tones that the device draws.
-fn toned(emoji: &'static emojis::Emoji, tone: Option<u8>, newer: &Newer) -> &'static str {
+fn toned(emoji: &'static emojis::Emoji, tone: Option<u8>, missing: &Missing) -> &'static str {
     let tone = match tone {
         Some(1) => emojis::SkinTone::Light,
         Some(2) => emojis::SkinTone::MediumLight,
@@ -145,7 +145,7 @@ fn toned(emoji: &'static emojis::Emoji, tone: Option<u8>, newer: &Newer) -> &'st
     };
     emoji
         .with_skin_tone(tone)
-        .filter(|toned| newer.draws(toned))
+        .filter(|toned| missing.draws(toned))
         .unwrap_or(emoji)
         .as_str()
 }
@@ -157,14 +157,14 @@ pub(super) fn emoji_rows(
     query: &str,
     recent: &[String],
     tone: Option<u8>,
-    newer: &Newer,
+    missing: &Missing,
     columns: usize,
     packs: &[ImagePack],
     stickers: bool,
 ) -> Vec<EmojiRow> {
     let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
     let mut rows = Vec::new();
-    let offered = || emojis::iter().filter(|e| newer.draws(e));
+    let offered = || emojis::iter().filter(|e| missing.draws(e));
     // The custom emoji or stickers of each pack that match.
     let custom = packs.iter().enumerate().map(|(pack, found)| {
         let images = found
@@ -200,7 +200,7 @@ pub(super) fn emoji_rows(
         let recent: Vec<&'static str> = recent
             .iter()
             .filter_map(|e| emojis::get(e))
-            .filter(|e| newer.draws(e))
+            .filter(|e| missing.draws(e))
             .map(|e| e.as_str())
             .take(columns * 2)
             .collect();
@@ -215,7 +215,7 @@ pub(super) fn emoji_rows(
         for group in emojis::Group::iter() {
             let found: Vec<&'static str> = offered()
                 .filter(|e| e.group() == group)
-                .map(|e| toned(e, tone, newer))
+                .map(|e| toned(e, tone, missing))
                 .collect();
             if found.is_empty() {
                 continue;
@@ -235,7 +235,7 @@ pub(super) fn emoji_rows(
                     || e.shortcodes().any(|code| code.contains(word.as_str()))
             })
         })
-        .map(|e| toned(e, tone, newer))
+        .map(|e| toned(e, tone, missing))
         .collect();
     rows.extend(found.chunks(columns).map(|c| EmojiRow::Emojis(c.to_vec())));
     rows
@@ -262,8 +262,8 @@ pub(super) struct EmojiPicker {
     /// The pack being made or changed, in place of the list.
     pub editor: Option<PackEditor>,
     pub columns: usize,
-    /// The newer emojis to offer, found out when the picker first opens.
-    pub newer: Option<Newer>,
+    /// The emojis not to offer, found out when the picker first opens.
+    pub missing: Option<Missing>,
     /// The list, to jump to a group.
     pub scroll: VirtualListScrollHandle,
 }
@@ -277,7 +277,7 @@ impl EmojiPicker {
             stickers: false,
             editor: None,
             columns: MAX_COLUMNS,
-            newer: None,
+            missing: None,
             scroll: VirtualListScrollHandle::new(),
         }
     }
@@ -305,9 +305,9 @@ impl CaelumApp {
             self.open.emoji = Some(target);
             self.picker.stickers = false;
             self.picker.editor = None;
-            if self.picker.newer.is_none() {
+            if self.picker.missing.is_none() {
                 let draws = self.hooks.draws_emoji.as_deref();
-                self.picker.newer = Some(Newer::find(draws, window, cx));
+                self.picker.missing = Some(Missing::find(draws, window, cx));
             }
             self.chat.update(cx, |chat, _| chat.list_image_packs());
             self.picker.input.update(cx, |input, cx| {
@@ -341,7 +341,7 @@ impl CaelumApp {
             &query,
             &chat.recent_emoji(),
             chat.skin_tone(),
-            self.picker.newer.as_ref().unwrap_or(&Newer::default()),
+            self.picker.missing.as_ref().unwrap_or(&Missing::default()),
             self.picker.columns,
             &self.picker.packs,
             self.picker.stickers,
@@ -992,8 +992,8 @@ mod tests {
         packs: &[ImagePack],
         stickers: bool,
     ) -> Vec<EmojiRow> {
-        let newer = Newer::default();
-        emoji_rows(query, recent, tone, &newer, columns, packs, stickers)
+        let missing = Missing::all_newer_but(&[]);
+        emoji_rows(query, recent, tone, &missing, columns, packs, stickers)
     }
 
     /// The custom emoji, or with `stickers` the stickers, in `rows`, by
@@ -1148,21 +1148,21 @@ mod tests {
     #[test]
     fn newer_emojis_show_where_the_device_draws_them() {
         let recent = ["🫨".to_owned(), "🫩".to_owned(), "🎉".to_owned()];
-        let rows = |newer: &Newer, query, tone| {
-            emoji_rows(query, &recent, tone, newer, MAX_COLUMNS, &[], false)
+        let rows = |missing: &Missing, query, tone| {
+            emoji_rows(query, &recent, tone, missing, MAX_COLUMNS, &[], false)
         };
-        let lately = |newer| match rows(newer, "", None).into_iter().nth(1) {
+        let lately = |missing| match rows(missing, "", None).into_iter().nth(1) {
             Some(EmojiRow::Emojis(emojis)) => emojis,
             _ => Vec::new(),
         };
-        let none = Newer::default();
-        let some = Newer::only(&["🫨", "🫷", "🤼🏻"]);
+        let none = Missing::all_newer_but(&[]);
+        let some = Missing::all_newer_but(&["🫨", "🫷", "🤼🏻"]);
         assert_eq!(lately(&none), ["🎉"]);
         assert_eq!(lately(&some), ["🫨", "🎉"]);
         assert!(emojis_in(rows(&none, "shaking face", None)).is_empty());
         assert_eq!(emojis_in(rows(&some, "shaking face", None)), ["🫨"]);
         // Its tones are newer than the emoji, or not drawn like it.
-        let wrestlers = |newer| emojis_in(rows(newer, "people wrestling", Some(5)));
+        let wrestlers = |missing| emojis_in(rows(missing, "people wrestling", Some(5)));
         assert_eq!(wrestlers(&none), ["🤼"]);
         assert_eq!(wrestlers(&some), ["🤼🏿"]);
         let hand = emojis_in(rows(&some, "leftwards pushing hand", Some(5)));

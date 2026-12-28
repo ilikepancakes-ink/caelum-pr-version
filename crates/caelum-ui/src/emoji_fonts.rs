@@ -4,26 +4,30 @@
 //! Which emojis the device draws. New ones come every year, and the fonts
 //! of a system follow later or never. One that a font lacks shows as an
 //! empty box, or as the emojis it is joined from, so the newer ones are
-//! offered only where they turn out to be drawn.
+//! offered only where they turn out to be drawn. In the browser that goes for
+//! all that are joined, as GPUI draws only some of those there.
 
 use std::collections::HashSet;
 
 use emojis::{Emoji, EmojiVersion, SkinTone};
 use gpui::{App, LineLayout, Pixels, TextRun, Window, px};
 
-/// The emojis up to this version are offered without asking: the fonts of
-/// every platform the apps run on draw them.
+/// The emojis up to this version need no asking: the fonts of every platform
+/// the apps run on draw them.
 const EVERYWHERE: EmojiVersion = EmojiVersion::new(14, 0);
 /// The size they are laid out at to find out. Any would do.
 const SIZE: Pixels = px(20.);
 
-/// The newer emojis that the device draws.
-#[derive(Default)]
-pub(crate) struct Newer(HashSet<&'static str>);
+/// Joins emojis into one, such as a person and a rocket into an astronaut.
+const JOINER: char = '\u{200d}';
 
-impl Newer {
-    /// Lays out each newer emoji to see. `draws` is for where that does not
-    /// tell, as the browser draws emojis itself.
+/// The emojis that the device does not draw.
+#[derive(Default)]
+pub(crate) struct Missing(HashSet<&'static str>);
+
+impl Missing {
+    /// Lays out each emoji that may be missing to see. `draws` is for where
+    /// that does not tell, as the browser draws emojis itself.
     pub fn find(draws: Option<&dyn Fn(&str) -> bool>, window: &Window, cx: &App) -> Self {
         let run = TextRun {
             len: 0,
@@ -39,41 +43,41 @@ impl Newer {
             window.text_system().layout_line(emoji, SIZE, &runs, None)
         };
         let usual = lay_out("😀").width;
-        let drawn: HashSet<_> = newer()
+        let missing: HashSet<_> = doubtful(draws.is_some())
             .map(Emoji::as_str)
             .filter(|emoji| {
-                is_one_picture(&lay_out(emoji), usual) && draws.is_none_or(|draws| draws(emoji))
+                !is_one_picture(&lay_out(emoji), usual) || draws.is_some_and(|draws| !draws(emoji))
             })
             .collect();
-        log::debug!(
-            "{} of {} newer emojis are drawn",
-            drawn.len(),
-            newer().count()
-        );
-        Self(drawn)
+        log::debug!("{} emojis are not drawn", missing.len());
+        Self(missing)
     }
 
     /// Whether the device draws `emoji`.
     pub fn draws(&self, emoji: &'static Emoji) -> bool {
-        emoji.emoji_version() <= EVERYWHERE || self.0.contains(one_of_its_tones(emoji).as_str())
+        !self.0.contains(one_of_its_tones(emoji).as_str())
     }
 
-    /// As if the device drew these alone of the newer ones.
+    /// As if the device drew none of the newer ones but these.
     #[cfg(test)]
-    pub fn only(emojis: &[&'static str]) -> Self {
-        Self(emojis.iter().copied().collect())
+    pub fn all_newer_but(drawn: &[&'static str]) -> Self {
+        let newer = doubtful(false).map(Emoji::as_str);
+        Self(newer.filter(|emoji| !drawn.contains(emoji)).collect())
     }
 }
 
-/// The emojis to find out about: the newer ones, and those that are older
-/// but whose skin tones are newer, by one of their tones.
-fn newer() -> impl Iterator<Item = &'static Emoji> {
+/// The emojis to find out about: the newer ones, and `in_browser` the joined
+/// ones. An emoji and its skin tones can differ in that, so there is one of
+/// its tones too.
+fn doubtful(in_browser: bool) -> impl Iterator<Item = &'static Emoji> {
     emojis::iter()
         .flat_map(|emoji| {
             let toned = emoji.with_skin_tone(SkinTone::Light);
             std::iter::once(emoji).chain(toned.filter(|toned| *toned != emoji))
         })
-        .filter(|emoji| emoji.emoji_version() > EVERYWHERE)
+        .filter(move |emoji| {
+            emoji.emoji_version() > EVERYWHERE || (in_browser && emoji.as_str().contains(JOINER))
+        })
 }
 
 /// `emoji` in the lightest tone if it is in any: a font that draws one tone
@@ -137,7 +141,7 @@ mod tests {
 
     #[test]
     fn tones_are_asked_about_once() {
-        let asked: Vec<&str> = newer().map(Emoji::as_str).collect();
+        let asked: Vec<&str> = doubtful(false).map(Emoji::as_str).collect();
         let unique: HashSet<&str> = asked.iter().copied().collect();
         assert_eq!(asked.len(), unique.len());
         // New in 15.0, and wrestlers, who got their tones in 17.0.
@@ -152,10 +156,13 @@ mod tests {
         ] {
             assert_eq!(unique.contains(emoji), is_asked, "{emoji}");
         }
+        // An astronaut is joined, which only the browser has trouble with.
+        let astronaut = |in_browser| doubtful(in_browser).any(|e| e.as_str() == "🧑\u{200d}🚀");
+        assert!(astronaut(true) && !astronaut(false));
 
         let get = |emoji| emojis::get(emoji).unwrap();
-        let newer = Newer::only(&["🤼🏻"]);
-        assert!(newer.draws(get("🤼🏿")) && newer.draws(get("👍🏿")));
-        assert!(!newer.draws(get("🫷🏿")) && !newer.draws(get("🫨")));
+        let missing = Missing::all_newer_but(&["🤼🏻"]);
+        assert!(missing.draws(get("🤼🏿")) && missing.draws(get("👍🏿")));
+        assert!(!missing.draws(get("🫷🏿")) && !missing.draws(get("🫨")));
     }
 }

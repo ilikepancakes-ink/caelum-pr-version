@@ -51,6 +51,8 @@ What both apps do is below. Their READMEs say what each does besides:
   quick reactions reacts with any emoji, and the smiley beside the composer
   writes one. It has every emoji up to Emoji 14.0, and the newer ones that the
   device's font draws: all up to 18.0 on Android, whose apps bring their own.
+  The browser version leaves out some that are joined from others, such as
+  couples, as it cannot draw them.
 - Spoilers: write `||like this||` to hide text until readers tap it.
 - **Voice and video calls**, from the handset in a conversation's header,
   which asks what kind of call. Whoever calls rings on all of your devices
