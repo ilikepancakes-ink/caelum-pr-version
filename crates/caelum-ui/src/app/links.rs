@@ -153,6 +153,7 @@ impl CaelumApp {
             Seeking {
                 id: message.to_owned(),
                 sent_ms: Some(found.timestamp_ms).filter(|sent| *sent > 0),
+                ..Default::default()
             },
             cx,
         );

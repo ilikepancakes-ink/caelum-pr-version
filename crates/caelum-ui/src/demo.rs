@@ -249,6 +249,26 @@ fn rust_timeline() -> Vec<Message> {
     ]
 }
 
+/// The user read all but the last messages of [`rust_room`].
+pub fn unread() -> [BackendEvent; 3] {
+    let messages = rust_timeline();
+    let read = TimelineEvent::ReadUpTo {
+        conversation: rust_room(),
+        thread: None,
+        event_id: messages.first().map(|m| m.id.clone()),
+    };
+    let reset = TimelineEvent::TimelineReset {
+        conversation: rust_room(),
+        messages,
+    };
+    let loaded = TimelineEvent::HistoryPageFinished {
+        conversation: rust_room(),
+        thread: None,
+        error: None,
+    };
+    [read, reset, loaded].map(BackendEvent::Timeline)
+}
+
 /// The conversation in the list's row `ix`, from its top.
 pub fn listed(ix: usize, chat: &ChatState) -> ConversationId {
     let mut rows = chat.listed();
@@ -536,7 +556,7 @@ pub fn threads() -> BackendEvent {
             entry(
                 "4",
                 "Kofi",
-                "Nice. Are encrypted rooms decrypting on first open?",
+                "Nice, Robin. Are encrypted rooms decrypting on first open?",
                 3,
                 ("Me", "Yes, as soon as the room keys arrive."),
             ),
@@ -631,6 +651,8 @@ pub fn populate(chat: &Entity<ChatState>, cx: &mut App) -> ConversationId {
             );
             m.state = MessageState::Read;
             m.reply_to = Some(ReplyPreview {
+                id: Some("1".into()),
+                sent_ms: None,
                 sender_name: "Ana".into(),
                 body: "Morning! Did the new build land?".into(),
             });
@@ -648,14 +670,18 @@ pub fn populate(chat: &Entity<ChatState>, cx: &mut App) -> ConversationId {
             ];
             m
         },
-        message(
-            "4",
-            "@kofi:example.org",
-            "Kofi",
-            "Nice. Are encrypted rooms decrypting on first open?",
-            42,
-            false,
-        ),
+        {
+            let mut m = message(
+                "4",
+                "@kofi:example.org",
+                "Kofi",
+                "Nice, Robin. Are encrypted rooms decrypting on first open?",
+                42,
+                false,
+            );
+            m.mentions_user = true;
+            m
+        },
         message(
             "5",
             "@me:example.org",

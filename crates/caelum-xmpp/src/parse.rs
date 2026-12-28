@@ -478,6 +478,7 @@ pub fn parse(unwrapped: Unwrapped, cx: &ParseContext<'_>) -> Option<Parsed> {
             failure: None,
             change: None,
             edited: false,
+            mentions_user: false,
             reactions: Vec::new(),
             reply_to: None,
             attachment,

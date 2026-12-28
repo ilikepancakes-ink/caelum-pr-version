@@ -43,13 +43,18 @@ pub(super) enum SideTab {
 }
 
 /// A message to go to that is not among those loaded.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Seeking {
     /// Its event ID or its own.
     pub id: String,
     /// When it was sent, where that is known: it does not show if messages
     /// from well before it do and it is not among them.
     pub sent_ms: Option<i64>,
+    /// The reply it was gone to from: that may name it otherwise once it has
+    /// loaded (XMPP).
+    pub answered_by: Option<String>,
+    /// How many pages of older messages were loaded in search of it.
+    pub pages: usize,
 }
 
 /// State that belongs to the conversation being shown, and is forgotten as a
@@ -112,6 +117,8 @@ pub(super) struct OpenConversation {
     /// The message gone to that has not loaded yet: older messages load
     /// until it has.
     pub seeking: Option<Seeking>,
+    /// The same of the first message that was unread.
+    pub seeks_unread: bool,
     /// The calendar the user picks a day from.
     pub calendar: Option<(Entity<CalendarState>, Subscription)>,
     /// When the messages from a day on start, until they have loaded.

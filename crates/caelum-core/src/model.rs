@@ -1230,8 +1230,13 @@ impl Reaction {
 }
 
 /// The message a reply answers, as shown above the reply.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ReplyPreview {
+    /// Its event ID or its own id, to go to it by; `None` where it is known
+    /// to be gone.
+    pub id: Option<String>,
+    /// When it was sent, once it is known.
+    pub sent_ms: Option<i64>,
     pub sender_name: String,
     /// The quoted text; a placeholder while the original is loading.
     pub body: String,
@@ -1333,6 +1338,9 @@ pub struct Message {
     /// For a [`MessageKind::Change`].
     pub change: Option<RoomChange>,
     pub edited: bool,
+    /// It is meant for the user in particular: it mentions them or everyone,
+    /// or has one of their keywords.
+    pub mentions_user: bool,
     /// Reactions in the order they were first added.
     pub reactions: Vec<Reaction>,
     pub reply_to: Option<ReplyPreview>,
@@ -1700,6 +1708,7 @@ impl Message {
             failure: None,
             change: None,
             edited: false,
+            mentions_user: false,
             reactions: Vec::new(),
             reply_to: None,
             attachment: None,

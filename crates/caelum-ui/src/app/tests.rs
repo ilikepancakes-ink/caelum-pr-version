@@ -2543,7 +2543,7 @@ fn a_run_of_changes_opens_when_pressed(cx: &mut TestAppContext) {
     app.update(&mut cx, |app, cx| {
         let to = super::open::Seeking {
             id: "$two".into(),
-            sent_ms: None,
+            ..Default::default()
         };
         app.go_to_message(to, cx);
         assert_eq!(app.open.jumped.as_deref(), Some("two"));
@@ -5561,4 +5561,212 @@ fn a_direct_chat_that_is_a_room_can_be_left(cx: &mut TestAppContext) {
 
     let can = |protocol: Protocol| protocol.capabilities().leaves_direct_chats;
     assert!(can(Protocol::Matrix) && !can(Protocol::Xmpp));
+}
+
+/// A room whose messages the user has not read, `read` of them on top. The
+/// backend says what was read as it opens, as Matrix does.
+fn unread_room(
+    app: &Entity<CaelumApp>,
+    chat: &Entity<ChatState>,
+    id: &AccountId,
+    (read, unread): (usize, usize),
+    cx: &mut VisualTestContext,
+) {
+    let room = ConversationId("!b:example.org".into());
+    let messages = (0..read + unread).map(|n| {
+        let mut m = Message::text(format!("m{n}"), "@bo:example.org", format!("Line {n}"), 0);
+        // Apart enough to have a header each.
+        m.timestamp_ms = n as i64 * 600_000;
+        m.event_id = Some(format!("$m{n}"));
+        m
+    });
+    let messages: Vec<_> = messages.collect();
+    chat.update(cx, |chat, cx| {
+        let mut listed = Conversation::new("!b:example.org", "B", ConversationKind::Group);
+        listed.unread = unread as u64;
+        let event = BackendEvent::Room(RoomEvent::ConversationUpserted(listed));
+        chat.apply_test_event(id.clone(), event, cx);
+    });
+    app.update(cx, |app, cx| app.open_conversation(room.clone(), cx));
+    cx.run_until_parked();
+    chat.update(cx, |chat, cx| {
+        for event in [
+            TimelineEvent::ReadUpTo {
+                conversation: room.clone(),
+                thread: None,
+                event_id: Some(format!("$m{}", read as i64 - 1)),
+            },
+            TimelineEvent::TimelineReset {
+                conversation: room.clone(),
+                messages,
+            },
+            TimelineEvent::HistoryPageFinished {
+                conversation: room.clone(),
+                thread: None,
+                error: None,
+            },
+        ] {
+            chat.apply_test_event(id.clone(), BackendEvent::Timeline(event), cx);
+        }
+    });
+    for _ in 0..3 {
+        draw(cx);
+    }
+}
+
+#[gpui::test]
+fn the_first_unread_message_is_a_press_away(cx: &mut TestAppContext) {
+    let (mut cx, app, chat, _rx, _dir, id) = chat_fixture(cx);
+    let top = |cx: &VisualTestContext| {
+        app.read_with(cx, |app, _| app.messages.list.logical_scroll_top().item_ix)
+    };
+    unread_room(&app, &chat, &id, (10, 60), &mut cx);
+    let above = |cx: &VisualTestContext| app.read_with(cx, |app, _| app.messages.unread_above());
+    assert_eq!(above(&cx), Some(60));
+    press(&mut cx, "jump-to-unread");
+    assert_eq!(top(&cx), 10);
+    draw(&mut cx);
+    assert_eq!(above(&cx), None);
+    assert!(shown(&mut cx, "jump-to-unread").is_none());
+    // The way back shows without scrolling first.
+    draw(&mut cx);
+    press(&mut cx, "jump-to-latest");
+    assert!(app.read_with(&cx, |app, _| app.messages.list.is_following_tail()));
+}
+
+#[gpui::test]
+fn no_button_leads_to_unread_messages_that_show(cx: &mut TestAppContext) {
+    let (mut cx, app, chat, _rx, _dir, id) = chat_fixture(cx);
+    unread_room(&app, &chat, &id, (10, 2), &mut cx);
+    app.read_with(&cx, |app, _| {
+        assert_eq!(app.messages.unread_row(), Some(10));
+        assert_eq!(app.messages.unread_above(), None);
+    });
+    assert!(shown(&mut cx, "jump-to-unread").is_none());
+}
+
+/// Unread messages that are not all loaded load as the user goes to them.
+#[gpui::test]
+fn unread_messages_load_to_be_gone_to(cx: &mut TestAppContext) {
+    let (mut cx, app, chat, rx, _dir, id) = chat_fixture(cx);
+    unread_room(&app, &chat, &id, (0, 60), &mut cx);
+    let room = ConversationId("!b:example.org".into());
+    let above = |cx: &VisualTestContext| app.read_with(cx, |app, _| app.messages.unread_above());
+    // What was read is not among them, nor something of the user's own.
+    chat.update(&mut cx, |chat, cx| {
+        let mut listed = Conversation::new("!b:example.org", "B", ConversationKind::Group);
+        listed.unread = 90;
+        chat.close_conversation(cx);
+        let event = BackendEvent::Room(RoomEvent::ConversationUpserted(listed));
+        chat.apply_test_event(id.clone(), event, cx);
+    });
+    app.update(&mut cx, |app, cx| app.open_conversation(room.clone(), cx));
+    cx.run_until_parked();
+    let messages = |from: usize| -> Vec<Message> {
+        let one = |n: usize| {
+            let at = n as i64 * 600_000;
+            let mut m = Message::text(format!("n{n}"), "@bo:example.org", format!("{n}"), at);
+            m.event_id = Some(format!("$n{n}"));
+            m
+        };
+        (from..100).map(one).collect()
+    };
+    let load = |cx: &mut VisualTestContext, from: usize| {
+        chat.update(cx, |chat, cx| {
+            let conversation = room.clone();
+            let (thread, error) = (None, None);
+            let events = [
+                TimelineEvent::ReadUpTo {
+                    conversation: conversation.clone(),
+                    thread: None,
+                    event_id: Some("$n9".into()),
+                },
+                TimelineEvent::TimelineReset {
+                    conversation: conversation.clone(),
+                    messages: messages(from),
+                },
+                TimelineEvent::HistoryPageFinished {
+                    conversation,
+                    thread,
+                    error,
+                },
+            ];
+            for event in events {
+                chat.apply_test_event(id.clone(), BackendEvent::Timeline(event), cx);
+            }
+        });
+        for _ in 0..3 {
+            draw(cx);
+        }
+    };
+    load(&mut cx, 50);
+    assert_eq!(above(&cx), Some(90));
+    while rx.try_recv().is_ok() {}
+    press(&mut cx, "jump-to-unread");
+    let asked = |rx: &async_channel::Receiver<BackendCommand>| {
+        conversation_commands(rx)
+            .iter()
+            .filter(|command| matches!(command, ConversationCommand::LoadOlder(_)))
+            .count()
+    };
+    assert_eq!(asked(&rx), 1);
+    load(&mut cx, 20);
+    assert_eq!(asked(&rx), 1, "goes on until they are all there");
+    load(&mut cx, 0);
+    app.read_with(&cx, |app, _| {
+        assert_eq!(app.messages.list.logical_scroll_top().item_ix, 10);
+        assert!(!app.open.seeks_unread);
+    });
+    assert_eq!(above(&cx), None);
+}
+
+#[gpui::test]
+fn a_quote_leads_to_the_message_it_is_of(cx: &mut TestAppContext) {
+    let (mut cx, app, chat, rx, _dir, id) = chat_fixture(cx);
+    let room = ConversationId("!a:example.org".into());
+    let answer = |to: &str| {
+        let mut m = Message::text("reply", "@bo:example.org", "Yes", 100);
+        m.mentions_user = true;
+        m.reply_to = Some(caelum_core::ReplyPreview {
+            id: Some(to.into()),
+            sent_ms: None,
+            sender_name: "Ana".into(),
+            body: "Is it on?".into(),
+        });
+        m
+    };
+    let load = |cx: &mut VisualTestContext, messages: Vec<Message>| {
+        chat.update(cx, |chat, cx| {
+            let (conversation, thread, error) = (room.clone(), None, None);
+            let reset = TimelineEvent::TimelineReset {
+                conversation: conversation.clone(),
+                messages,
+            };
+            let page = TimelineEvent::HistoryPageFinished {
+                conversation,
+                thread,
+                error,
+            };
+            for event in [reset, page] {
+                chat.apply_test_event(id.clone(), BackendEvent::Timeline(event), cx);
+            }
+        });
+        draw(cx);
+    };
+    // XMPP knows the original by another id until it has loaded.
+    load(&mut cx, vec![answer("archived-1")]);
+    assert!(shown(&mut cx, "mentions-user-reply").is_some());
+    while rx.try_recv().is_ok() {}
+    press(&mut cx, "reply-to-reply");
+    assert!(
+        conversation_commands(&rx)
+            .iter()
+            .any(|command| matches!(command, ConversationCommand::LoadOlder(_)))
+    );
+    let original = Message::text("1", "@ana:example.org", "Is it on?", 0);
+    load(&mut cx, vec![original, answer("1")]);
+    app.read_with(&cx, |app, _| {
+        assert_eq!(app.open.jumped.as_deref(), Some("1"));
+        assert!(app.open.seeking.is_none());
+    });
 }

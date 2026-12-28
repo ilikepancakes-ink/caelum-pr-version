@@ -552,6 +552,7 @@ pub fn message(item: &TimelineItem, own: &Own) -> Option<Message> {
         failure: failure(event),
         change,
         edited,
+        mentions_user: event.is_highlighted() && !event.is_own(),
         reactions: event
             .reactions()
             .iter()
@@ -727,16 +728,23 @@ fn quoted(event: &EmbeddedEvent) -> String {
 
 fn reply_preview(event: &EventTimelineItem) -> Option<ReplyPreview> {
     let details = event.content().in_reply_to()?;
+    let id = Some(details.event_id.to_string());
     Some(match &details.event {
         TimelineDetails::Ready(original) => ReplyPreview {
+            id,
+            sent_ms: Some(i64::from(original.timestamp.0)),
             sender_name: sender_name(&original.sender, &original.sender_profile),
             body: quoted(original),
         },
         TimelineDetails::Error(_) => ReplyPreview {
+            id: None,
+            sent_ms: None,
             sender_name: String::new(),
             body: "The original message is not available".to_owned(),
         },
         TimelineDetails::Unavailable | TimelineDetails::Pending => ReplyPreview {
+            id,
+            sent_ms: None,
             sender_name: String::new(),
             body: "Loading…".to_owned(),
         },

@@ -46,6 +46,8 @@ enum Security {
     IdentityChanged,
     /// Not a prompt: a room with a poll, a sticker and a link preview.
     Room,
+    /// Not a prompt: that room, with messages the user has yet to read.
+    Unread,
     /// Not a prompt: the emoji picker over that room.
     EmojiPicker,
     /// Not a prompt: the sticker packs of an XMPP account.
@@ -301,6 +303,24 @@ const SHOTS: &[Shot] = &[
         demo: true,
         open: false,
         security: Security::Omemo,
+    },
+    Shot {
+        name: "unread",
+        width: 1100.,
+        height: 700.,
+        dark: false,
+        demo: true,
+        open: false,
+        security: Security::Unread,
+    },
+    Shot {
+        name: "phone-unread",
+        width: 390.,
+        height: 700.,
+        dark: true,
+        demo: true,
+        open: false,
+        security: Security::Unread,
     },
     Shot {
         name: "room-extras",
@@ -1202,6 +1222,7 @@ fn security_events(security: Security) -> Vec<BackendEvent> {
         | Security::ContactRequest
         | Security::Omemo
         | Security::Room
+        | Security::Unread
         | Security::EmojiPicker
         | Security::Stickers
         | Security::PackEditor
@@ -1325,6 +1346,11 @@ fn open_late(
     };
     match security {
         Security::ReadOnly => event(caelum_ui::demo::read_only(), cx),
+        Security::Unread => {
+            for told in caelum_ui::demo::unread() {
+                event(told, cx);
+            }
+        }
         Security::RoomSettings | Security::RoomSettingsPage(_) => {
             event(caelum_ui::demo::room_settings(), cx);
             let page = match security {
@@ -1492,7 +1518,11 @@ fn main() -> anyhow::Result<()> {
             }
             if matches!(
                 shot.security,
-                Security::Room | Security::EmojiPicker | Security::Search | Security::EmptySearch
+                Security::Room
+                    | Security::Unread
+                    | Security::EmojiPicker
+                    | Security::Search
+                    | Security::EmptySearch
             ) {
                 let room = caelum_ui::demo::rust_room();
                 view.update(cx, |view, cx| view.demo_open(room, cx));

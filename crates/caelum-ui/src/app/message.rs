@@ -17,6 +17,7 @@ use gpui::{
     StyledImage as _, Window, div,
 };
 
+use super::messages::UnreadSight;
 use super::{CaelumApp, action_chip, day, format_day, format_time, media, message_order};
 use crate::icons::{Icon, icon};
 use crate::layout::{attachment_card, card_tile, row_gap};
@@ -123,7 +124,9 @@ impl CaelumApp {
                 0.
             }))
             .when(place.new_day, |d| d.child(day_line(message, &palette)))
-            .when(marker, |d| d.child(unread_line(&palette)))
+            .when(marker, |d| {
+                d.child(unread_line(self.messages.unread_sight.clone(), &palette))
+            })
             .when_some(message.reply_to.clone(), |d, reply| {
                 d.child(
                     div()
@@ -133,7 +136,7 @@ impl CaelumApp {
                         .pl(px(16. + gutter + gap - 18.))
                         .pr_4()
                         .pb(px(2.))
-                        .child(reply_line(reply, message_order(ix), &palette)),
+                        .child(self.render_reply_line(message, reply, ix, &palette, cx)),
                 )
             })
             .when_some(
@@ -179,6 +182,47 @@ impl CaelumApp {
         }
     }
 
+    /// The message replied to, which a click goes to unless it is gone.
+    fn render_reply_line(
+        &self,
+        message: &Message,
+        reply: ReplyPreview,
+        ix: usize,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        /// How far the pointer moves over the quote when its text is being
+        /// selected rather than clicked.
+        const SELECTS: f32 = 4.;
+        let goes = reply.id.is_some();
+        let whose = match reply.sender_name.as_str() {
+            "" => "the message this answers".to_owned(),
+            name => format!("the message by {name} that this answers"),
+        };
+        let line = reply_line(reply, message_order(ix), palette);
+        if !goes {
+            return line.into_any_element();
+        }
+        let message = message.clone();
+        let id = format!("reply-to-{}", message.id);
+        Button::new(gpui::ElementId::Name(id.into()))
+            .accessibility_label(format!("Go to {whose}"))
+            .min_w_0()
+            .justify_start()
+            .rounded(px(4.))
+            .cursor_pointer()
+            .hover_fade(palette.background, palette.fill_selected)
+            .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
+                let selects = matches!(event, gpui::ClickEvent::Mouse(click)
+                    if (click.up.position.x - click.down.position.x).abs() > px(SELECTS));
+                if !selects {
+                    this.go_to_answered(&message, cx);
+                }
+            }))
+            .child(line)
+            .into_any_element()
+    }
+
     /// The widths of the column with the sender's picture, and of the space
     /// after it.
     pub(super) fn message_columns(&self) -> (f32, f32) {
@@ -207,7 +251,7 @@ impl CaelumApp {
         let (_, gap) = self.message_columns();
         // At the row's end: who read up to here, or that it arrived.
         let receipts = self.render_receipts(ix, message, selected, &group, palette, cx);
-        let hover = palette.fill_hover;
+        let hover = row_fill(message, false, palette).blend(palette.fill_hover);
         let message_id = message.id.clone();
         div()
             .id(gpui::ElementId::Name(format!("msg-{}", message.id).into()))
@@ -217,12 +261,21 @@ impl CaelumApp {
             .gap(px(gap))
             .px_4()
             .py(px(2.))
-            .when(message.state == MessageState::Failed, |d| {
-                d.bg(palette.danger_subtle)
-            })
-            .when(selected, |d| d.bg(palette.fill_selected))
+            .bg(row_fill(message, selected, palette))
             .when(!selected, |d| d.hover(move |s| s.bg(hover)))
             .relative()
+            .when(message.mentions_user, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top_0()
+                        .bottom_0()
+                        .w(px(3.))
+                        .bg(palette.brand),
+                )
+                .debug_selector(|| format!("mentions-user-{message_id}"))
+            })
             .when(jumped, |d| {
                 d.on_mouse_down(
                     gpui::MouseButton::Left,
@@ -746,14 +799,8 @@ impl CaelumApp {
             });
         }
         // The ring takes the row's color, which changes under the pointer.
-        let ring = if message.state == MessageState::Failed {
-            palette.background.blend(palette.danger_subtle)
-        } else if selected {
-            palette.background.blend(palette.fill_selected)
-        } else {
-            palette.background
-        };
-        let hover = palette.background.blend(palette.fill_hover);
+        let ring = row_fill(message, selected, palette);
+        let hover = row_fill(message, false, palette).blend(palette.fill_hover);
         let ringed = |child: AnyElement, first: bool| {
             div()
                 .flex_none()
@@ -1668,6 +1715,20 @@ fn sender_line(message: &Message, order: u64, palette: &Palette) -> gpui::Div {
         )
 }
 
+/// What is behind a message's row, away from the pointer: more where it asks
+/// for the user's attention.
+fn row_fill(message: &Message, selected: bool, palette: &Palette) -> Hsla {
+    palette.background.blend(if selected {
+        palette.fill_selected
+    } else if message.state == MessageState::Failed {
+        palette.danger_subtle
+    } else if message.mentions_user {
+        palette.accent_subtle
+    } else {
+        gpui::transparent_black()
+    })
+}
+
 /// The message replied to, on a line above the sender's name.
 fn reply_line(reply: ReplyPreview, order: u64, palette: &Palette) -> gpui::Div {
     div()
@@ -1716,9 +1777,21 @@ fn day_line(message: &Message, palette: &Palette) -> gpui::Div {
         .child(line())
 }
 
-/// "New messages", above the first that was unread.
-fn unread_line(palette: &Palette) -> gpui::Div {
+/// "New messages", above the first that was unread. It notes when it is in
+/// sight.
+fn unread_line(sight: Rc<UnreadSight>, palette: &Palette) -> gpui::Div {
+    let look = gpui::canvas(
+        move |bounds, window, _| {
+            // The list draws rows beyond its edges too, and cuts them off.
+            if window.content_mask().bounds.intersects(&bounds) {
+                sight.seen.set(true);
+            }
+        },
+        |_, _, _, _| {},
+    );
     div()
+        .relative()
+        .child(look.absolute().inset_0())
         .flex()
         .items_center()
         .gap_2()

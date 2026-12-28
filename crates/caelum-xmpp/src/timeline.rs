@@ -984,14 +984,20 @@ impl Conversation {
             let original = self.ids.get(&reply.id).and_then(|id| self.records.get(id));
             match (original, &reply.quote) {
                 (Some(original), _) => ReplyPreview {
+                    id: Some(original.message.id.clone()),
+                    sent_ms: Some(original.message.timestamp_ms),
                     sender_name: original.message.sender_name.clone(),
                     body: original.message.preview(),
                 },
                 (None, Some(quote)) => ReplyPreview {
+                    id: Some(reply.id.clone()),
+                    sent_ms: None,
                     sender_name: String::new(),
                     body: quote.clone(),
                 },
                 (None, None) => ReplyPreview {
+                    id: Some(reply.id.clone()),
+                    sent_ms: None,
                     sender_name: String::new(),
                     body: "The original message is not loaded".to_owned(),
                 },
@@ -1141,7 +1147,9 @@ mod tests {
             quote: Some("lunch?".into()),
         });
         let out = t.apply(reply);
-        assert_eq!(out[0].reply_to.as_ref().unwrap().body, "lunch?");
+        let preview = out[0].reply_to.as_ref().unwrap();
+        assert_eq!(preview.body, "lunch?");
+        assert_eq!(preview.id.as_deref(), Some("m1"));
         let mut original = parsed("m1", FRIEND, "lunch at noon?", 1, Action::New);
         original.message.sender_name = "Friend".into();
         let out = t.apply(original);
@@ -1150,6 +1158,10 @@ mod tests {
         assert_eq!(
             (preview.sender_name.as_str(), preview.body.as_str()),
             ("Friend", "lunch at noon?")
+        );
+        assert_eq!(
+            (preview.id.as_deref(), preview.sent_ms),
+            (Some("m1"), Some(1))
         );
     }
 

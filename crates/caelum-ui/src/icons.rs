@@ -30,6 +30,7 @@ mod tests {
         for icon in [
             Icon::ArrowDown,
             Icon::ArrowLeft,
+            Icon::ArrowUp,
             Icon::Ban,
             Icon::ChevronsDown,
             Icon::CircleArrowUp,

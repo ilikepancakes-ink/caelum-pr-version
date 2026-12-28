@@ -3,10 +3,12 @@
 
 //! The messages of the timeline being shown, and the list they scroll in.
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use caelum_core::{Message, MessageKind};
-use gpui::{FollowMode, ListState};
+use gpui::{FollowMode, ListOffset, ListState, px};
 use web_time::Instant;
 
 use crate::state::Place;
@@ -29,6 +31,13 @@ pub(super) struct MessageList {
     outer_marker: Option<String>,
     /// Where to look for it, until it has loaded.
     unread_pending: Option<Unread>,
+    /// How many messages were unread as the conversation opened, until the
+    /// user went to the first of them or said they need not.
+    unread_count: Option<u64>,
+    /// That of the conversation, while a thread of it shows.
+    outer_count: Option<u64>,
+    /// Where the "New messages" line is, as drawing it finds out.
+    pub unread_sight: Rc<UnreadSight>,
     /// The user scrolled up from the newest messages.
     pub away_from_end: bool,
     /// Messages from others that arrived while scrolled up.
@@ -38,6 +47,16 @@ pub(super) struct MessageList {
     pub past: bool,
     /// Messages that arrived while the conversation was open, and when.
     pub arrived: HashMap<String, Instant>,
+}
+
+/// Whether the user has the "New messages" line in sight.
+#[derive(Default)]
+pub(super) struct UnreadSight {
+    /// It was drawn in the part of the list that shows.
+    pub seen: Cell<bool>,
+    /// The list was drawn since the line has its place, so it would have
+    /// been seen if it showed.
+    pub looked: Cell<bool>,
 }
 
 /// What is known of how far the user had read a conversation as it opened.
@@ -84,6 +103,9 @@ impl MessageList {
             unread_marker: None,
             outer_marker: None,
             unread_pending: None,
+            unread_count: None,
+            outer_count: None,
+            unread_sight: Default::default(),
             away_from_end: false,
             missed: 0,
             past: false,
@@ -120,19 +142,33 @@ impl MessageList {
         let into_thread = place.2.is_some();
         let from = self.place.replace(place.clone());
         let from = from.filter(|from| (&from.0, &from.1) == (&place.0, &place.1));
+        let count = self.unread_count.take();
+        self.unread_sight.looked.set(false);
         match from {
             Some((.., Some(_))) if !into_thread => {
                 self.unread_marker = self.outer_marker.take();
+                self.unread_count = self.outer_count.take();
                 return;
             }
             // From one thread to another.
             Some((.., Some(_))) => {}
-            Some((.., None)) if into_thread => self.outer_marker = self.unread_marker.take(),
+            Some((.., None)) if into_thread => {
+                self.outer_marker = self.unread_marker.take();
+                self.outer_count = count.filter(|_| !self.unread_sight.seen.get());
+            }
             // It never closed.
-            Some((.., None)) => return,
-            None => self.outer_marker = None,
+            Some((.., None)) => {
+                self.unread_count = count;
+                return;
+            }
+            None => {
+                self.outer_marker = None;
+                self.outer_count = None;
+            }
         }
         self.unread_marker = None;
+        self.unread_count = (unread > 0).then_some(unread);
+        self.unread_sight.seen.set(false);
         self.unread_pending = Some(Unread {
             count: unread,
             read: None,
@@ -166,6 +202,54 @@ impl MessageList {
     pub fn starts_unread(&self, message: &Message) -> bool {
         let marker = self.unread_marker.as_deref();
         marker.is_some_and(|marker| is(message, marker))
+    }
+
+    /// The row under the "New messages" line, once it has loaded.
+    pub fn unread_row(&self) -> Option<usize> {
+        let marker = self.unread_marker.as_deref()?;
+        self.shown.iter().position(|m| is(m, marker))
+    }
+
+    /// Whether to look for the "New messages" line as the list is drawn: the
+    /// messages are there, and the user has not had it in sight.
+    pub fn looks_for_unread(&self) -> bool {
+        let told =
+            self.unread_marker.is_some() || self.unread_pending.as_ref().is_some_and(|u| !u.waits);
+        self.unread_count.is_some()
+            && told
+            && !self.past
+            && !self.shown.is_empty()
+            && !self.unread_sight.seen.get()
+    }
+
+    /// How many messages were unread, while the first of them is out of
+    /// sight above.
+    pub fn unread_above(&self) -> Option<u64> {
+        let looked = self.unread_sight.looked.get();
+        self.unread_count
+            .filter(|_| looked && self.looks_for_unread())
+    }
+
+    /// The user need not be taken to the unread messages any more.
+    pub fn forget_unread(&mut self) {
+        self.unread_count = None;
+    }
+
+    /// Scrolls so that this row is the first in sight.
+    pub fn show_from(&mut self, row: usize) {
+        self.forget_unread();
+        self.list.scroll_to(ListOffset {
+            item_ix: row,
+            offset_in_item: px(0.),
+        });
+    }
+
+    /// Whether the newest message is out of sight, below. Scrolling tells as
+    /// much, but only where the user scrolls.
+    pub fn ends_below(&self) -> bool {
+        let last = self.shown.len().checked_sub(1);
+        !self.list.is_following_tail()
+            && last.is_some_and(|last| self.list.item_is_below_viewport(last) == Some(true))
     }
 
     /// The shown message with this id.
@@ -213,6 +297,7 @@ impl MessageList {
             // The line takes room in a row that may be there already.
             self.remeasure(|m| is(m, &marker));
             self.unread_marker = Some(marker);
+            self.unread_sight.looked.set(false);
         }
     }
 

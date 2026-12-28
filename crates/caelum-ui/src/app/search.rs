@@ -35,6 +35,10 @@ const SEARCH_PAUSE: Duration = Duration::from_millis(350);
 /// How far apart the clocks may be that say when messages were sent.
 const CLOCKS_APART_MS: i64 = 24 * 60 * 60 * 1000;
 
+/// How many pages of older messages load in search of a message of which
+/// nobody knows when it was sent, or whether it is still there.
+const PAGES_WITHOUT_DATE: usize = 20;
+
 /// Where the words of `query` occur in `text`, ignoring case, merged and in
 /// order.
 pub(super) fn match_ranges(text: &str, query: &str) -> Vec<Range<usize>> {
@@ -159,6 +163,26 @@ impl CaelumApp {
             Seeking {
                 id: id.clone(),
                 sent_ms: Some(message.timestamp_ms),
+                ..Default::default()
+            },
+            cx,
+        );
+    }
+
+    /// Goes to the message that `reply` answers.
+    pub(super) fn go_to_answered(&mut self, reply: &Message, cx: &mut Context<Self>) {
+        let Some(answered) = &reply.reply_to else {
+            return;
+        };
+        let Some(id) = answered.id.clone() else {
+            return;
+        };
+        self.go_to_message(
+            Seeking {
+                id,
+                sent_ms: answered.sent_ms,
+                answered_by: Some(reply.id.clone()),
+                pages: 0,
             },
             cx,
         );
@@ -195,6 +219,34 @@ impl CaelumApp {
             .position(|m| m.id == id || m.event_id.as_deref() == Some(id))
     }
 
+    /// Goes to the first message that was unread as the conversation opened,
+    /// loading the history back to it first.
+    pub(super) fn go_to_unread(&mut self, cx: &mut Context<Self>) {
+        self.open.seeks_unread = true;
+        self.chat.update(cx, |chat, _| chat.error = None);
+        self.seek_unread(cx);
+        cx.notify();
+    }
+
+    /// Goes on towards the first unread message, if it is sought.
+    pub(super) fn seek_unread(&mut self, cx: &mut Context<Self>) {
+        let chat = self.chat.read(cx);
+        let timeline = chat.active_timeline();
+        if !self.open.seeks_unread || timeline.is_some_and(|t| t.loading_older) {
+            return;
+        }
+        let ends = chat.error.is_some() || timeline.is_none_or(|t| t.at_start);
+        // With all there is loaded, all of it was unread.
+        match self.messages.unread_row().or(ends.then_some(0)) {
+            Some(row) => {
+                self.open.seeks_unread = false;
+                self.messages.show_from(row);
+                cx.notify();
+            }
+            None => self.chat.update(cx, |chat, cx| chat.load_older(cx)),
+        }
+    }
+
     fn reveal_row(&mut self, ix: usize) {
         self.open.jumped = Some(self.messages.shown[ix].id.clone());
         self.messages.list.scroll_to_reveal_item(ix);
@@ -203,9 +255,19 @@ impl CaelumApp {
     /// Goes on towards the message sought, if any: to it once it has
     /// loaded, else loads more until the history ends or fails to load.
     pub(super) fn seek_message(&mut self, cx: &mut Context<Self>) {
-        let Some(Seeking { id, sent_ms }) = self.open.seeking.clone() else {
+        let Some(Seeking {
+            mut id,
+            sent_ms,
+            answered_by,
+            pages,
+        }) = self.open.seeking.clone()
+        else {
             return;
         };
+        let reply = answered_by.and_then(|reply| self.messages.find(&reply));
+        if let Some(named) = reply.and_then(|m| m.reply_to.as_ref()?.id.clone()) {
+            id = named;
+        }
         self.unfold_change(&id, cx);
         // What shows until then may be from before the conversation closed,
         // and goes.
@@ -226,7 +288,7 @@ impl CaelumApp {
             let passed = oldest
                 .zip(sent_ms)
                 .is_some_and(|(oldest, sent)| oldest < sent - CLOCKS_APART_MS);
-            t.at_start || passed
+            t.at_start || passed || (sent_ms.is_none() && pages >= PAGES_WITHOUT_DATE)
         });
         if failed || gone {
             self.open.seeking = None;
@@ -236,6 +298,9 @@ impl CaelumApp {
                 });
             }
             return;
+        }
+        if let Some(seeking) = &mut self.open.seeking {
+            seeking.pages += 1;
         }
         // Does nothing while a page is loading.
         self.chat.update(cx, |chat, cx| chat.load_older(cx));

@@ -830,7 +830,7 @@ impl CaelumApp {
         let loading = chat.active_timeline().is_some_and(|t| t.loading_older);
         self.open.seeking = Some(Seeking {
             id: key.lasting().0.to_owned(),
-            sent_ms: None,
+            ..Default::default()
         });
         // Else once what is on its way is there.
         if !loading {

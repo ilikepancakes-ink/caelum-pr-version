@@ -318,6 +318,8 @@ impl CaelumApp {
         self.open.replying_to = Some((
             message.id.clone(),
             ReplyPreview {
+                id: Some(message.event_id.as_ref().unwrap_or(&message.id).clone()),
+                sent_ms: Some(message.timestamp_ms),
                 sender_name: message.sender_name.clone(),
                 body: message.preview(),
             },

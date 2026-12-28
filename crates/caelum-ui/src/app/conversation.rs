@@ -736,7 +736,12 @@ impl CaelumApp {
                 // Space between the newest message and the composer.
                 .pb_4(),
             )
+            .child(self.look_around(cx))
             .when(loading && !pending, |d| d.child(loading_history(palette)))
+            .when_some(
+                self.messages.unread_above().filter(|_| !loading),
+                |d, count| d.child(self.render_jump_to_unread(count, palette, cx)),
+            )
             .when(empty && !loading && !pending, |d| {
                 d.child(self.render_nothing_yet(conversation, at_start, palette))
             })
@@ -781,6 +786,102 @@ impl CaelumApp {
             .items_center()
             .justify_center()
             .child(empty_state(glyph, title, text, Vec::new(), palette))
+    }
+
+    /// Notes, once the list is drawn, whether the first unread message is
+    /// out of sight above, or the newest below. Both have a button that goes
+    /// there.
+    fn look_around(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let app = cx.entity().downgrade();
+        let sight = self.messages.unread_sight.clone();
+        let looks = self.messages.looks_for_unread();
+        gpui::canvas(
+            move |_, window, cx| {
+                let first = looks && !sight.looked.replace(true);
+                let Some(app) = app.upgrade() else {
+                    return;
+                };
+                let messages = &app.read(cx).messages;
+                let shows = messages.unread_above().is_some();
+                let away = messages.ends_below() && !messages.away_from_end;
+                if away || (first && shows) {
+                    window.defer(cx, move |_, cx| {
+                        app.update(cx, |this, cx| {
+                            this.messages.away_from_end |= away;
+                            cx.notify();
+                        })
+                    });
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_0()
+    }
+
+    /// "42 new messages", over the timeline while the first is out of sight.
+    fn render_jump_to_unread(
+        &self,
+        count: u64,
+        palette: &Palette,
+        cx: &Context<Self>,
+    ) -> gpui::Div {
+        let label = match count {
+            1 => "1 new message".to_owned(),
+            2..1000 => format!("{count} new messages"),
+            _ => "999+ new messages".to_owned(),
+        };
+        div()
+            .absolute()
+            .top_2()
+            .left_0()
+            .right_0()
+            .flex()
+            .justify_center()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .rounded_full()
+                    .bg(palette.elevated)
+                    .border_1()
+                    .border_color(palette.border)
+                    .shadow(palette.popover_shadow())
+                    .child(
+                        Button::new("jump-to-unread")
+                            .accessibility_label(format!("{label}. Go to the first"))
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .pl_3()
+                            .pr_2()
+                            .rounded_full()
+                            .cursor_pointer()
+                            .hover_fade(gpui::transparent_black(), palette.fill_hover)
+                            .tap_height(space::CHIP)
+                            .t_small()
+                            .text_color(palette.foreground)
+                            .on_click(cx.listener(|this, _, _, cx| this.go_to_unread(cx)))
+                            .child(icon(Icon::ArrowUp, 14., palette.brand))
+                            .child(label),
+                    )
+                    .child(
+                        icon_button_in(
+                            "forget-unread",
+                            Icon::X,
+                            14.,
+                            palette.muted_foreground,
+                            "Hide",
+                            palette,
+                            cx.listener(|this, _, _, cx| {
+                                this.messages.forget_unread();
+                                cx.notify();
+                            }),
+                        )
+                        .size(target_size(space::CHIP))
+                        .rounded_full(),
+                    ),
+            )
     }
 
     fn render_jump_to_end(&self, palette: &Palette, cx: &Context<Self>) -> gpui::Div {

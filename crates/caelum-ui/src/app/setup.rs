@@ -545,6 +545,7 @@ impl CaelumApp {
                         && chat.active_timeline().is_some_and(|t| !t.loading_older);
                     self.sync_timeline(cx);
                     self.seek_message(cx);
+                    self.seek_unread(cx);
                     if research {
                         self.open.search_reload = false;
                         self.submit_search(cx);

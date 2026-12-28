@@ -1049,13 +1049,15 @@ impl Session {
             parsed.message.sender_avatar = sender.as_ref().and_then(|j| self.avatar_of(j));
         }
         self.pending.remove(&parsed.message.id);
+        parsed.message.mentions_user =
+            parsed.action == Action::New && !parsed.message.own && self.mentions_user(&parsed);
         if archive_query.is_none() && parsed.action == Action::New {
             let seen = self
                 .timelines
                 .get(&parsed.conversation, &parsed.message.id)
                 .is_some();
             if !seen {
-                let mention = live && self.mentions_user(&parsed);
+                let mention = live && parsed.message.mentions_user;
                 let newer = missed
                     .and_then(|_| self.roster.get_mut(&parsed.conversation))
                     .filter(|c| c.last_activity_ms > Some(parsed.message.timestamp_ms));

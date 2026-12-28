@@ -41,6 +41,10 @@ What both apps do is below. Their READMEs say what each does besides:
 - Pictures of people, rooms and your own account where they have one, and
   initials where they do not. Each run of messages from one sender starts with
   their picture and name; the time of the others shows on hover.
+- A conversation opens at its newest messages. Where the first of the unread
+  ones is out of sight, a button over the timeline says how many there are and
+  goes to it. A press on the quote above a reply goes to the message it
+  answers, and messages that mention you stand out.
 - Text you write and do not send stays with its conversation, or thread, as a
   draft, also across restarts.
 - **Forward** a message, its text, file or poll, to another conversation of the

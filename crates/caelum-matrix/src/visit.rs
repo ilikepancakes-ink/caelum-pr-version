@@ -538,6 +538,7 @@ mod tests {
             reply_to: Some(ReplyPreview {
                 sender_name: "@alice:example.org".into(),
                 body: "Hello".into(),
+                ..Default::default()
             }),
             thread: Some(ThreadSummary {
                 replies: 1,
