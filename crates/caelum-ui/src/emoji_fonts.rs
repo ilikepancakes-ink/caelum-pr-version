@@ -53,9 +53,15 @@ impl Missing {
         Self(missing)
     }
 
-    /// Whether the device draws `emoji`.
+    /// Whether the device draws `emoji`. If it lacks one tone it lacks them
+    /// all, and it has none of an emoji that it lacks without.
     pub fn draws(&self, emoji: &'static Emoji) -> bool {
-        !self.0.contains(one_of_its_tones(emoji).as_str())
+        let has = |tone| {
+            let emoji = emoji.with_skin_tone(tone).unwrap_or(emoji);
+            !self.0.contains(emoji.as_str())
+        };
+        has(SkinTone::Default)
+            && (matches!(emoji.skin_tone(), None | Some(SkinTone::Default)) || has(SkinTone::Light))
     }
 
     /// As if the device drew none of the newer ones but these.
@@ -66,27 +72,18 @@ impl Missing {
     }
 }
 
-/// The emojis to find out about: the newer ones, and `in_browser` the joined
-/// ones. An emoji and its skin tones can differ in that, so there is one of
-/// its tones too.
+/// The emojis to find out about: the newer ones, among them one tone of each
+/// that has newer ones, and `in_browser` the joined ones.
 fn doubtful(in_browser: bool) -> impl Iterator<Item = &'static Emoji> {
-    emojis::iter()
-        .flat_map(|emoji| {
-            let toned = emoji.with_skin_tone(SkinTone::Light);
-            std::iter::once(emoji).chain(toned.filter(|toned| *toned != emoji))
-        })
-        .filter(move |emoji| {
-            emoji.emoji_version() > EVERYWHERE || (in_browser && emoji.as_str().contains(JOINER))
-        })
-}
-
-/// `emoji` in the lightest tone if it is in any: a font that draws one tone
-/// draws the others.
-fn one_of_its_tones(emoji: &'static Emoji) -> &'static Emoji {
-    match emoji.skin_tone() {
-        None | Some(SkinTone::Default) => emoji,
-        Some(_) => emoji.with_skin_tone(SkinTone::Light).unwrap_or(emoji),
-    }
+    let newer = |emoji: &Emoji| emoji.emoji_version() > EVERYWHERE;
+    emojis::iter().flat_map(move |emoji| {
+        let joined = in_browser && emoji.as_str().contains(JOINER);
+        let toned = emoji
+            .with_skin_tone(SkinTone::Light)
+            .filter(|toned| *toned != emoji && newer(toned));
+        let plain = Some(emoji).filter(|emoji| joined || newer(emoji));
+        plain.into_iter().chain(toned)
+    })
 }
 
 /// Whether an emoji laid out alone became one color picture, about as wide
@@ -156,13 +153,21 @@ mod tests {
         ] {
             assert_eq!(unique.contains(emoji), is_asked, "{emoji}");
         }
-        // An astronaut is joined, which only the browser has trouble with.
-        let astronaut = |in_browser| doubtful(in_browser).any(|e| e.as_str() == "🧑\u{200d}🚀");
-        assert!(astronaut(true) && !astronaut(false));
+        // A couple is joined, which only the browser has trouble with. None
+        // of its tones need asking about then.
+        let couple = |in_browser| {
+            let joined = doubtful(in_browser).filter(|e| e.name().starts_with("kiss: woman, man"));
+            joined.map(Emoji::as_str).collect::<Vec<_>>()
+        };
+        assert_eq!(couple(true), ["👩\u{200d}❤\u{fe0f}\u{200d}💋\u{200d}👨"]);
+        assert!(couple(false).is_empty());
 
         let get = |emoji| emojis::get(emoji).unwrap();
         let missing = Missing::all_newer_but(&["🤼🏻"]);
         assert!(missing.draws(get("🤼🏿")) && missing.draws(get("👍🏿")));
         assert!(!missing.draws(get("🫷🏿")) && !missing.draws(get("🫨")));
+        let missing = Missing(couple(true).into_iter().collect());
+        let toned = "👩🏿\u{200d}❤\u{fe0f}\u{200d}💋\u{200d}👨🏿";
+        assert!(!missing.draws(get(toned)) && missing.draws(get("👍🏿")));
     }
 }
