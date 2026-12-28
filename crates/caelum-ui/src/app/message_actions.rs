@@ -62,6 +62,9 @@ impl Pulled {
     }
 }
 
+/// What a button of a message does.
+type Act = Box<dyn Fn(&mut CaelumApp, &gpui::ClickEvent, &mut Window, &mut Context<CaelumApp>)>;
+
 impl CaelumApp {
     /// Whether messages can be answered here. While those from a day on show,
     /// there is nowhere to write.
@@ -145,9 +148,7 @@ impl CaelumApp {
         const SIDE: f32 = 28.;
         let button = |name: &str, shown: Icon, label: &'static str| {
             let id = format!("{name}-{}", message.id);
-            move |act: Box<
-                dyn Fn(&mut Self, &gpui::ClickEvent, &mut Window, &mut Context<Self>),
-            >| {
+            move |act: Act| {
                 icon_button_in(
                     gpui::ElementId::Name(id.into()),
                     shown,
