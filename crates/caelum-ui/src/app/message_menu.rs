@@ -301,6 +301,19 @@ impl CaelumApp {
                 }),
             ));
         }
+        let sent = matches!(
+            message.state,
+            MessageState::Sent | MessageState::Delivered | MessageState::Read
+        );
+        let link = self.chat.read(cx).link_to_message(&message);
+        if let Some(link) = link.filter(|_| sent && message.kind != MessageKind::Redacted) {
+            items.push(MenuItem::action(
+                format!("copy-link-{}", message.id),
+                Icon::Link,
+                "Copy link",
+                self.menu_action(cx, move |this, _, cx| this.copy_link(&link, cx)),
+            ));
+        }
         if self.chat.read(cx).hides_emoji_of(&message) {
             let message = message.clone();
             items.push(MenuItem::action(
@@ -403,10 +416,6 @@ impl CaelumApp {
                 room.is_some_and(|r| r.can_delete_others()),
             )
         };
-        let sent = matches!(
-            message.state,
-            MessageState::Sent | MessageState::Delivered | MessageState::Read
-        );
         if let Some(event_id) = message.event_id.clone().filter(|_| can_pin && sent) {
             items.push(MenuItem::action(
                 format!("pin-{}", message.id),

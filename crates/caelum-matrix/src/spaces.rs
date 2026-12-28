@@ -41,6 +41,7 @@ use crate::topic;
 /// The spaces to filter the room list by, and what the user may do in them.
 pub async fn spaces(client: &Client, filters: impl Iterator<Item = &SpaceFilter>) -> Vec<Space> {
     let mut spaces = Vec::new();
+    let own_server = client.user_id().map(|own| own.server_name().to_string());
     for filter in filters {
         let (levels, formatted_topic) = match client.get_room(&filter.space_room.room_id) {
             Some(room) => (
@@ -84,6 +85,11 @@ pub async fn spaces(client: &Client, filters: impl Iterator<Item = &SpaceFilter>
             can_set_avatar: may(&|levels, own| {
                 levels.user_can_send_state(own, StateEventType::RoomAvatar)
             }),
+            alias: client
+                .get_room(&filter.space_room.room_id)
+                .and_then(|room| room.canonical_alias())
+                .map(|alias| alias.to_string()),
+            via: own_server.iter().cloned().collect(),
         });
     }
     spaces

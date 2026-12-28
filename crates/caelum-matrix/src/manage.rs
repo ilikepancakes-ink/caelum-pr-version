@@ -224,10 +224,13 @@ impl Session {
         };
         self.note_lifetime(room, lifetime);
         let policy_server = policy_server::of(room).await;
+        let conversation = ConversationId(room.room_id().to_string());
+        let open = self.timelines.get(&conversation);
         self.ctx
             .events
             .send(RoomEvent::Details(Box::new(ConversationDetails {
-                conversation: ConversationId(room.room_id().to_string()),
+                via: open.map(|open| open.via.clone()).unwrap_or_default(),
+                conversation,
                 topic: room.topic().filter(|t| !t.trim().is_empty()),
                 formatted_topic: topic::formatted(room).await,
                 can_rename: group && levels.user_can_send_state(own, StateEventType::RoomName),

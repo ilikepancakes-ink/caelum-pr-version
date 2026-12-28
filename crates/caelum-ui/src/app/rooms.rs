@@ -11,8 +11,8 @@ use crate::dialog::dialog;
 use crate::layout::{Edge as _, chip_row, reach, word_chip_row};
 use crate::zoom::px;
 use caelum_core::{
-    Conversation, ConversationId, ConversationTag, Member, Membership, Message, OWNER_POWER,
-    ReportTarget, RoomSettings,
+    ChatLink, Conversation, ConversationId, ConversationTag, Member, Membership, Message,
+    OWNER_POWER, ReportTarget, RoomSettings,
 };
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _, IntoElement,
@@ -1104,6 +1104,20 @@ impl CaelumApp {
                     })),
                 );
             }
+        }
+        if can.makes_links {
+            let link = ChatLink::Person(member.id.clone());
+            actions = actions.child(
+                action_chip(
+                    format!("member-link-{}", member.id),
+                    "Copy link",
+                    Some(icon(Icon::Link, 14., palette.foreground)),
+                    palette,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| this.copy_link(&link, cx))),
+            );
+        }
+        if !own {
             let id = member.id.clone();
             actions = actions.child(
                 action_chip(

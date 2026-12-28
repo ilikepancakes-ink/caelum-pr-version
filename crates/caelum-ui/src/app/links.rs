@@ -6,8 +6,8 @@
 
 use std::rc::Rc;
 
-use caelum_core::{ChatLink, ConversationId, FoundMessage, app, chat_link};
-use gpui::{Context, Window};
+use caelum_core::{ChatLink, ConversationId, FoundMessage, app, chat_link, link_to};
+use gpui::{ClipboardItem, Context, Window};
 
 use super::CaelumApp;
 use super::open::Seeking;
@@ -39,6 +39,16 @@ impl CaelumApp {
             None if of_own_scheme(url) => self.link_leads_nowhere(cx),
             None => self.hooks.open_url(url, cx),
         }
+    }
+
+    /// Copies the link that leads others to a person, room or message.
+    pub(super) fn copy_link(&mut self, to: &ChatLink, cx: &mut Context<Self>) {
+        let Some(link) = link_to(to) else {
+            return;
+        };
+        cx.write_to_clipboard(ClipboardItem::new_string(link));
+        self.chat
+            .update(cx, |chat, cx| chat.set_notice("Link copied".into(), cx));
     }
 
     fn link_leads_nowhere(&mut self, cx: &mut Context<Self>) {

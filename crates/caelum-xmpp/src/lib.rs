@@ -148,6 +148,7 @@ pub const BACKEND: caelum_core::Backend = caelum_core::Backend {
     run: |ctx| Box::pin(run(ctx)),
     live_share_until: |_, _| None,
     chat_link: |_| None,
+    link_to: |_| None,
 };
 
 /// Runs one XMPP account until it logs out, shuts down or the UI goes away.

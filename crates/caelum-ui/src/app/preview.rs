@@ -4,7 +4,7 @@
 //! A room to look at before joining it, and a person to look at before
 //! writing to them.
 
-use caelum_core::JoinRule;
+use caelum_core::{ChatLink, JoinRule};
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
@@ -202,7 +202,7 @@ impl CaelumApp {
             Some(Ok(preview)) => preview.room.name.clone(),
             _ => previewed.target.clone(),
         };
-        Some(self.preview_dialog(name, body, actions, palette, cx))
+        Some(self.preview_dialog(name, body, "Cancel", actions, palette, cx))
     }
 
     /// The dialog about the person whom the user followed a link to.
@@ -268,6 +268,22 @@ impl CaelumApp {
                     })
                     .children(about.map(|line| div().t_small().text_color(muted).child(line))),
             );
+        let link = chat.capabilities().makes_links.then(|| {
+            let link = ChatLink::Person(id.clone());
+            button(
+                "person-link",
+                "Copy link",
+                ButtonKind::Secondary,
+                palette,
+                cx.listener(move |this, _, _, cx| this.copy_link(&link, cx)),
+            )
+            .into_any_element()
+        });
+        // With nothing to do about them but to look, it does not cancel.
+        let close = match you {
+            true => "Close",
+            false => "Cancel",
+        };
         let write = (!you).then(|| {
             button(
                 "person-message",
@@ -286,15 +302,17 @@ impl CaelumApp {
             )
             .into_any_element()
         });
-        Some(self.preview_dialog(name, body, write.into_iter().collect(), palette, cx))
+        let actions = link.into_iter().chain(write).collect();
+        Some(self.preview_dialog(name, body, close, actions, palette, cx))
     }
 
     /// A dialog about someone or something, with what the user may do about
-    /// it.
+    /// it, and what the button says that closes it.
     fn preview_dialog(
         &self,
         name: String,
         body: gpui::Div,
+        close: &'static str,
         actions: Vec<AnyElement>,
         palette: &Palette,
         cx: &Context<Self>,
@@ -306,10 +324,6 @@ impl CaelumApp {
             .flex()
             .items_center()
             .justify_center();
-        let close = match actions.is_empty() {
-            false => "Cancel",
-            true => "Close",
-        };
         let layer = self
             .hooks
             .pad_dialog(overlay, 16.)

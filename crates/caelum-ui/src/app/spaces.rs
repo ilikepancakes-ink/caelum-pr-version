@@ -5,7 +5,7 @@
 //! the user may change about the space.
 
 use caelum_core::{
-    BackendCommand, ConversationCommand, ConversationId, RoomCommand, Space, SpaceChild,
+    BackendCommand, ChatLink, ConversationCommand, ConversationId, RoomCommand, Space, SpaceChild,
 };
 use gpui::{
     AnyElement, Context, Entity, FontWeight, InteractiveElement as _, IntoElement,
@@ -332,6 +332,17 @@ impl CaelumApp {
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.open_add_box(AddBox::Subspace, window, cx)
                 }))
+            }))
+            .chain(self.chat.read(cx).capabilities().makes_links.then(|| {
+                let link = ChatLink::to_room(&space.id, space.alias.as_deref(), &space.via);
+                choice_chip(
+                    "space-link".into(),
+                    "Copy link",
+                    Some(icon(Icon::Link, 14., palette.foreground)),
+                    false,
+                    palette,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| this.copy_link(&link, cx)))
             }))
             .collect();
         let hint = |text: &'static str| {

@@ -10008,6 +10008,23 @@ async fn links_lead_to_rooms_and_to_messages_in_their_threads() {
     expect_listed(&anemo, "joined", &id, Some(&|c| c.invite.is_none())).await;
     assert!(preview(&anemo).await.room.joined);
 
+    // A link made here names the room's server, and leads back.
+    anemo
+        .handle
+        .send(ConversationCommand::OpenConversation(id.clone()));
+    let details = anemo
+        .expect("the room's servers", |e| match e {
+            BackendEvent::Room(RoomEvent::Details(details)) if details.conversation == id => {
+                Some(details.clone())
+            }
+            _ => None,
+        })
+        .await;
+    assert_eq!(details.via, [server.to_string()]);
+    let made = caelum_core::ChatLink::to_message(&id, reply.as_str(), &details.via);
+    let link = (caelum_matrix::BACKEND.link_to)(&made).unwrap();
+    assert_eq!((caelum_matrix::BACKEND.chat_link)(&link), Some(made));
+
     let find = async |message: &str| {
         anemo.handle.send(ConversationCommand::FindMessage {
             conversation: id.clone(),

@@ -459,6 +459,7 @@ fn details(voice: caelum_core::Voice, room: Option<caelum_core::RoomSettings>) -
             can_destroy: false,
             nickname: None,
             voice,
+            via: vec!["example.org".into()],
             room,
         },
     )))
@@ -1041,6 +1042,8 @@ pub fn populate(chat: &Entity<ChatState>, cx: &mut App) -> ConversationId {
                 formatted_topic: None,
                 can_set_topic: true,
                 can_set_avatar: true,
+                alias: Some("#anemo:example.org".into()),
+                via: vec!["example.org".into()],
             },
             Space {
                 id: ConversationId("!friends:example.org".into()),

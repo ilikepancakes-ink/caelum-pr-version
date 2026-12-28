@@ -692,17 +692,16 @@ impl Session {
             ConversationDetails {
                 conversation,
                 topic: room.subject.clone(),
-                formatted_topic: None,
                 can_rename: room.joined && room.affiliation == Affiliation::Owner,
                 can_set_topic: room.joined && room.moderator,
                 can_set_avatar: room.joined && room.affiliation == Affiliation::Owner,
                 can_invite: room.joined && (!room.members_only || room.is_admin()),
-                can_remove: false,
                 can_configure: room.joined && room.affiliation == Affiliation::Owner,
                 can_destroy: room.joined && room.affiliation == Affiliation::Owner,
                 nickname: room.joined.then(|| room.nick.clone()),
                 voice: room.voice(),
                 room: self.moderation_settings(jid),
+                ..Default::default()
             }
         } else {
             let contact = self.subscriptions.contains_key(jid);

@@ -85,6 +85,7 @@ impl Protocol {
                 finds_dates: true,
                 device_exclusion: true,
                 shares_recent_emoji: true,
+                makes_links: true,
             },
             Protocol::Xmpp => Capabilities {
                 user_directory: true,
@@ -132,6 +133,7 @@ impl Protocol {
                 finds_dates: false,
                 device_exclusion: false,
                 shares_recent_emoji: false,
+                makes_links: false,
             },
         }
     }
@@ -242,6 +244,9 @@ pub struct Capabilities {
     /// The emoji the user picks are kept for their other devices
     /// (`UsedEmoji`).
     pub shares_recent_emoji: bool,
+    /// People, rooms and messages have links that others can open
+    /// ([`link_to`](crate::link_to)).
+    pub makes_links: bool,
 }
 
 impl Capabilities {
@@ -292,6 +297,7 @@ impl Capabilities {
         finds_dates: false,
         device_exclusion: false,
         shares_recent_emoji: false,
+        makes_links: false,
     };
 }
 
@@ -1024,6 +1030,10 @@ pub struct Space {
     pub formatted_topic: Option<crate::markup::Rich>,
     pub can_set_topic: bool,
     pub can_set_avatar: bool,
+    /// The address it goes by, if it has one.
+    pub alias: Option<String>,
+    /// Servers that others can reach it through, for links to it.
+    pub via: Vec<String>,
 }
 
 /// A room listed in a space or in a server's room directory, joined or
@@ -2052,6 +2062,8 @@ pub struct ConversationDetails {
     /// change.
     pub nickname: Option<String>,
     pub voice: Voice,
+    /// Servers that others can reach the room through, for links to it.
+    pub via: Vec<String>,
     /// The settings of a Matrix room.
     pub room: Option<RoomSettings>,
 }

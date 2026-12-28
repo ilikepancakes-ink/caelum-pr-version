@@ -2762,6 +2762,87 @@ fn a_link_to_a_person_shows_them_before_a_chat_starts(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn links_to_messages_rooms_and_people_are_copied(cx: &mut TestAppContext) {
+    let (mut cx, app, chat, _rx, _dir, id) = chat_fixture(cx);
+    let conversation = ConversationId("!a:example.org".into());
+    let apply = |event: BackendEvent, cx: &mut VisualTestContext| {
+        chat.update(cx, |chat, cx| chat.apply_test_event(id.clone(), event, cx));
+        draw(cx);
+    };
+    let copied = |cx: &mut VisualTestContext| {
+        assert_eq!(
+            chat.update(cx, |chat, _| chat.notice.take()).as_deref(),
+            Some("Link copied")
+        );
+        cx.read_from_clipboard().unwrap().text().unwrap()
+    };
+    let mut sent = Message::text("m1", "@bo:example.org", "hello", 1);
+    sent.event_id = Some("$m1".into());
+    let mut sending = Message::text("m2", "@me:example.org", "hello", 2);
+    sending.own = true;
+    sending.state = MessageState::Sending;
+    let mut deleted = Message::text("m3", "@bo:example.org", "", 3);
+    deleted.event_id = Some("$m3".into());
+    deleted.kind = MessageKind::Redacted;
+    let reset = TimelineEvent::TimelineReset {
+        conversation: conversation.clone(),
+        messages: vec![sent, sending, deleted],
+    };
+    apply(BackendEvent::Timeline(reset), &mut cx);
+    let menu = |message: &str, cx: &mut VisualTestContext| {
+        app.update(cx, |app, cx| {
+            app.open_message_menu(message.into(), gpui::Point::default(), cx);
+            app.message_menu(cx)
+        })
+    };
+    for message in ["m2", "m3"] {
+        let offered = labels(menu(message, &mut cx));
+        assert!(!offered.contains(&"Copy link".to_owned()), "{offered:?}");
+    }
+    let items = menu("m1", &mut cx);
+    pick(items, "Copy link", &mut cx);
+    assert_eq!(copied(&mut cx), "https://example.org/!a:example.org/$m1");
+
+    // A room by its address, where it has one.
+    let room_link = |cx: &mut VisualTestContext| {
+        let items = app.update(cx, |app, cx| app.room_menu(false, cx));
+        pick(items, "Copy link", cx);
+        copied(cx)
+    };
+    assert_eq!(room_link(&mut cx), "https://example.org/!a:example.org");
+    let mut details = changeable_room();
+    details.conversation = conversation.clone();
+    details.room = Some(caelum_core::RoomSettings {
+        main_alias: Some("#a:example.org".into()),
+        ..Default::default()
+    });
+    let event = RoomEvent::Details(Box::new(details));
+    apply(BackendEvent::Room(event), &mut cx);
+    assert_eq!(room_link(&mut cx), "https://example.org/#a:example.org");
+
+    // A person, from the dialog about them and from their direct chat.
+    chat.update(&mut cx, |chat, cx| {
+        chat.preview_person("@me:example.org".into(), cx)
+    });
+    draw(&mut cx);
+    let button = cx.debug_bounds("person-link").expect("a button");
+    cx.simulate_click(button.center(), gpui::Modifiers::default());
+    assert_eq!(copied(&mut cx), "https://example.org/@me:example.org");
+    chat.update(&mut cx, |chat, cx| chat.close_preview(cx));
+    let mut direct = Conversation::new("!bo:example.org", "Bo", ConversationKind::Direct);
+    direct.peer = Some(caelum_core::PeerIdentity {
+        user_id: "@bo:example.org".into(),
+        trust: caelum_core::IdentityTrust::Unverified,
+    });
+    let direct_id = direct.id.clone();
+    let event = RoomEvent::ConversationUpserted(direct);
+    apply(BackendEvent::Room(event), &mut cx);
+    app.update(&mut cx, |app, cx| app.open_conversation(direct_id, cx));
+    draw(&mut cx);
+    assert_eq!(room_link(&mut cx), "https://example.org/@bo:example.org");
+}
+
+#[gpui::test]
 fn the_link_the_app_was_opened_with_waits_for_an_account(cx: &mut TestAppContext) {
     let (mut cx, app, chat, _rx, _dir, id) = chat_fixture(cx);
     let shown = |cx: &mut VisualTestContext, event| {
@@ -2943,8 +3024,11 @@ fn a_room_can_be_read_before_it_is_joined(cx: &mut TestAppContext) {
         });
         menu_labels(&app, cx)
     };
-    assert_eq!(menu(&mut cx, "m1"), ["Open thread", "Copy text", "Forward"]);
-    assert_eq!(menu(&mut cx, "m2"), ["Copy text", "Forward"]);
+    assert_eq!(
+        menu(&mut cx, "m1"),
+        ["Open thread", "Copy text", "Copy link", "Forward"]
+    );
+    assert_eq!(menu(&mut cx, "m2"), ["Copy text", "Copy link", "Forward"]);
     app.update(&mut cx, |app, cx| app.close_message_menu(cx));
 
     // It is there while it is open, whatever the server lists.
@@ -3504,14 +3588,12 @@ fn levels_are_set_up_to_ones_own(cx: &mut TestAppContext) {
             can_invite: true,
             can_remove: false,
             can_configure: true,
-            can_destroy: false,
-            nickname: None,
-            voice: Default::default(),
             room: Some(caelum_core::RoomSettings {
                 own_power: 50,
                 change_power: 50,
                 ..Default::default()
             }),
+            ..Default::default()
         })),
     );
     let mut type_level = |level: &'static str| {
@@ -3789,6 +3871,21 @@ fn the_menu_says_who_reacted(cx: &mut TestAppContext) {
 /// The labels of the open message menu.
 fn menu_labels(app: &Entity<CaelumApp>, cx: &mut VisualTestContext) -> Vec<String> {
     app.update(cx, |app, cx| labels(app.message_menu(cx)))
+}
+
+/// Picks the item of a menu that is called `label`.
+fn pick(items: Vec<crate::widgets::MenuItem>, label: &str, cx: &mut VisualTestContext) {
+    let action = items.into_iter().find_map(|item| match item {
+        crate::widgets::MenuItem::Action {
+            label: called,
+            on_click,
+            ..
+        } if called == label => Some(on_click),
+        _ => None,
+    });
+    let action = action.unwrap_or_else(|| panic!("no {label}"));
+    cx.update(|window, cx| action(window, cx));
+    draw(cx);
 }
 
 fn labels(items: Vec<crate::widgets::MenuItem>) -> Vec<String> {

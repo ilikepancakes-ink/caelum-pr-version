@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use async_channel::Sender;
 use caelum_core::{
     AccountCommand, AccountHandle, AccountId, AttachmentKind, BackendCommand, BackendEvent,
-    BackendTask, Capabilities, Conversation, ConversationCommand, ConversationDetails,
+    BackendTask, Capabilities, ChatLink, Conversation, ConversationCommand, ConversationDetails,
     ConversationId, ConversationList, ConversationSecurity, Device, EncryptionCommand,
     EncryptionStatus, Features, IdentityChange, ImagePack, InviteFilter, InviteRules, KeyTrust,
     LinkedAddress, LoginRequest, MediaCommand, MediaPreviews, Member, Message, MessageCommand,
@@ -2757,6 +2757,36 @@ impl ChatState {
         self.active()?
             .details
             .get(self.active_conversation.as_ref()?)
+    }
+
+    /// What a link to the open conversation leads to, where there are such
+    /// links: a room, or the person of a direct chat.
+    pub fn link_to_open(&self) -> Option<ChatLink> {
+        let account = self.active()?;
+        let id = self.active_conversation.as_ref()?;
+        let conversation = account.conversations.get(id)?;
+        if !self.capabilities().makes_links {
+            return None;
+        }
+        if conversation.kind == caelum_core::ConversationKind::Direct {
+            let peer = conversation.peer.as_ref()?;
+            return Some(ChatLink::Person(peer.user_id.clone()));
+        }
+        let details = self.open_details();
+        let alias = details.and_then(|d| d.room.as_ref()?.main_alias.as_deref());
+        let via = details.map_or(&[][..], |d| &d.via);
+        Some(ChatLink::to_room(id, alias, via))
+    }
+
+    /// What a link to a message of the open conversation leads to, where
+    /// there are such links and the server has it.
+    pub fn link_to_message(&self, message: &Message) -> Option<ChatLink> {
+        let id = self.active_conversation.as_ref()?;
+        let event = message.event_id.as_deref()?;
+        let via = self.open_details().map_or(&[][..], |d| &d.via);
+        self.capabilities()
+            .makes_links
+            .then(|| ChatLink::to_message(id, event, via))
     }
 
     /// Creates a group chat on the active account; the backend reports it

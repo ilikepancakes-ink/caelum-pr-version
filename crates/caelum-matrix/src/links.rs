@@ -7,9 +7,18 @@
 //! ruma parses both too, but it refuses a link with a parameter it does not
 //! know, and panics at some that anybody could put in a message.
 
+use std::collections::BTreeMap;
+
 use anyhow::Result;
 use caelum_core::{ChatLink, ConversationId, FoundMessage, TimelineEvent};
-use matrix_sdk::ruma::{EventId, OwnedEventId, RoomOrAliasId, ServerName, UserId};
+use matrix_sdk::Room;
+use matrix_sdk::deserialized_responses::SyncOrStrippedState;
+use matrix_sdk::ruma::events::room::power_levels::UserPowerLevel;
+use matrix_sdk::ruma::events::room::server_acl::RoomServerAclEventContent;
+use matrix_sdk::ruma::{
+    EventId, OwnedEventId, OwnedServerName, OwnedUserId, RoomAliasId, RoomId, RoomOrAliasId,
+    ServerName, UserId, int,
+};
 use matrix_sdk_common::serde_helpers::extract_thread_root;
 
 use crate::Session;
@@ -62,6 +71,111 @@ pub(crate) fn chat_link(url: &str) -> Option<ChatLink> {
         }
         _ => None,
     }
+}
+
+/// The `https://matrix.to` link to a person, room or message: those open in
+/// the browser too, where the system knows no app for `matrix:` ones.
+pub(crate) fn link_to(to: &ChatLink) -> Option<String> {
+    let uri = match to {
+        ChatLink::Person(id) => <&UserId>::try_from(id.as_str()).ok()?.matrix_to_uri(),
+        ChatLink::Room { room, via, message } => {
+            let via = via
+                .iter()
+                .filter_map(|server| OwnedServerName::try_from(server.as_str()).ok());
+            match (message, <&RoomId>::try_from(room.as_str())) {
+                (Some(message), Ok(room)) => {
+                    let message = OwnedEventId::try_from(message.as_str()).ok()?;
+                    room.matrix_to_event_uri_via(message, via)
+                }
+                (None, Ok(room)) => room.matrix_to_uri_via(via),
+                (None, Err(_)) => <&RoomAliasId>::try_from(room.as_str())
+                    .ok()?
+                    .matrix_to_uri(),
+                // An alias may move to a room without the message.
+                (Some(_), Err(_)) => return None,
+            }
+        }
+    };
+    Some(uri.to_string())
+}
+
+/// How many servers a link to a room names.
+const NAMED_SERVERS: usize = 3;
+
+/// The servers to name in links to a room the user is in, from the members
+/// known so far. The SDK's `Room::route` does the same, but puts together all
+/// there is to know about each member first.
+pub(crate) async fn servers(room: &Room) -> Vec<String> {
+    let members = room.joined_user_ids().await.unwrap_or_default();
+    let levels = room.power_levels_or_default().await;
+    let acl = room
+        .get_state_event_static::<RoomServerAclEventContent>()
+        .await
+        .ok()
+        .flatten()
+        .and_then(|event| match event.deserialize().ok()? {
+            SyncOrStrippedState::Sync(event) => Some(event.as_original()?.content.clone()),
+            SyncOrStrippedState::Stripped(event) => Some(event.content),
+        });
+    route(
+        &members,
+        room.own_user_id().server_name(),
+        |user| levels.for_user(user),
+        |server| acl.as_ref().is_none_or(|acl| acl.is_allowed(server)),
+    )
+}
+
+/// The servers that will know a room for longest, as the specification picks
+/// them: that of the member with most power, who is the least likely to
+/// leave, then those with most members. The user's own fills up, as not all
+/// members may be known.
+fn route(
+    members: &[OwnedUserId],
+    own: &ServerName,
+    power: impl Fn(&UserId) -> UserPowerLevel,
+    allowed: impl Fn(&ServerName) -> bool,
+) -> Vec<String> {
+    let lasts = |server: &ServerName| !server.is_ip_literal() && allowed(server);
+    let mut most: Option<(UserPowerLevel, &ServerName)> = None;
+    let mut counts: BTreeMap<&ServerName, usize> = BTreeMap::new();
+    for member in members {
+        let server = member.server_name();
+        if !lasts(server) {
+            continue;
+        }
+        *counts.entry(server).or_default() += 1;
+        let power = power(member);
+        if power >= int!(50) && most.is_none_or(|(known, _)| power > known) {
+            most = Some((power, server));
+        }
+    }
+    let mut largest: Vec<(&ServerName, usize)> = counts.into_iter().collect();
+    largest.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
+    let mut servers: Vec<&ServerName> = Vec::new();
+    let known = largest.into_iter().map(|(server, _)| server);
+    for server in most.map(|(_, server)| server).into_iter().chain(known) {
+        if !servers.contains(&server) {
+            servers.push(server);
+        }
+    }
+    servers.truncate(NAMED_SERVERS);
+    if servers.len() < NAMED_SERVERS && !servers.contains(&own) {
+        servers.push(own);
+    }
+    servers.into_iter().map(ToString::to_string).collect()
+}
+
+/// The servers that the names of a room the user is not in tell of.
+pub(crate) fn named(room: &RoomId, alias: Option<&str>) -> Vec<String> {
+    let alias = alias.and_then(|alias| <&RoomAliasId>::try_from(alias).ok());
+    let mut servers: Vec<String> = alias
+        .map(|alias| alias.server_name())
+        .into_iter()
+        .chain(room.server_name())
+        .map(ToString::to_string)
+        .collect();
+    servers.dedup();
+    servers
 }
 
 impl Session {
@@ -220,6 +334,83 @@ mod tests {
             chat_link("https://matrix.to/#/!abc:example.org/$ev:example.org?via=a.example"),
             room("!abc:example.org", &["a.example"], Some("$ev:example.org"))
         );
+    }
+
+    #[test]
+    fn links_made_here_lead_back() {
+        let via = ["a.example".to_owned(), "b.example:8448".to_owned()];
+        let id = ConversationId("!abc:example.org".into());
+        let newer = ConversationId("!31hneApxJ_1o-63DmFrpeqnkFfWppnzWso1JvH3ogLM".into());
+        for link in [
+            ChatLink::Person("@ann:example.org".into()),
+            ChatLink::Person("@a/b+c=d:example.org".into()),
+            ChatLink::to_room(&id, Some("#café/50%:example.org"), &via),
+            ChatLink::to_room(&id, None, &via),
+            ChatLink::to_message(&newer, "$ev_-1", &via),
+            ChatLink::to_message(&id, "$old/+x:example.org", &[]),
+        ] {
+            let url = link_to(&link).unwrap();
+            assert!(url.starts_with("https://matrix.to/#/"), "{url}");
+            assert_eq!(chat_link(&url), Some(link), "{url}");
+        }
+        assert_eq!(link_to(&ChatLink::Person("ann".into())), None);
+        let by_alias = ConversationId("#cats:example.org".into());
+        assert_eq!(
+            link_to(&ChatLink::to_message(&by_alias, "$ev", &[])),
+            None,
+            "it may move to another room"
+        );
+    }
+
+    #[test]
+    fn a_link_names_the_servers_that_will_know_the_room_for_longest() {
+        let users = |ids: &[&str]| -> Vec<OwnedUserId> {
+            ids.iter().map(|id| UserId::parse(id).unwrap()).collect()
+        };
+        let own = <&ServerName>::try_from("home.example").unwrap();
+        let level = |user: &UserId| match user.localpart() {
+            "admin" => UserPowerLevel::Int(int!(100)),
+            "mod" => UserPowerLevel::Int(int!(50)),
+            _ => UserPowerLevel::Int(int!(0)),
+        };
+        let any = |_: &ServerName| true;
+        let members = users(&[
+            "@a:big.example",
+            "@b:big.example",
+            "@c:big.example",
+            "@d:mid.example",
+            "@e:mid.example",
+            "@mod:mid.example",
+            "@admin:tiny.example",
+            "@f:small.example",
+            "@g:1.2.3.4",
+        ]);
+        assert_eq!(
+            route(&members, own, level, any),
+            ["tiny.example", "big.example", "mid.example"]
+        );
+        let not_big = |server: &ServerName| server != "big.example";
+        assert_eq!(
+            route(&members, own, level, not_big),
+            ["tiny.example", "mid.example", "small.example"]
+        );
+        // Those not known yet leave room for the user's own.
+        let few = users(&["@a:big.example"]);
+        assert_eq!(
+            route(&few, own, level, any),
+            ["big.example", "home.example"]
+        );
+        assert_eq!(route(&[], own, level, any), ["home.example"]);
+    }
+
+    #[test]
+    fn a_room_s_names_tell_a_server() {
+        let old = <&RoomId>::try_from("!abc:example.org").unwrap();
+        let newer = <&RoomId>::try_from("!31hneApxJ_1o-63DmFrpeqnkFfWppnzWso1JvH3ogLM").unwrap();
+        assert_eq!(named(old, None), ["example.org"]);
+        assert_eq!(named(old, Some("#cats:example.org")), ["example.org"]);
+        assert_eq!(named(newer, Some("#cats:a.example")), ["a.example"]);
+        assert!(named(newer, None).is_empty());
     }
 
     #[test]

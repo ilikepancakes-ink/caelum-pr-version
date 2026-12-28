@@ -548,6 +548,15 @@ impl CaelumApp {
                     }),
                 ))
             })
+            .when_some(self.chat.read(cx).link_to_open(), |d, link| {
+                d.child(quick_action(
+                    "info-link",
+                    Icon::Link,
+                    "Copy link",
+                    palette,
+                    cx.listener(move |this, _, _, cx| this.copy_link(&link, cx)),
+                ))
+            })
             // What only those who look after the room come for.
             .when(self.room_settings_label(cx).is_some(), |d| {
                 d.child(quick_action(

@@ -11,7 +11,7 @@ use std::pin::Pin;
 use std::sync::OnceLock;
 
 use crate::backend::BackendContext;
-use crate::model::{AccountId, Protocol};
+use crate::model::{AccountId, ConversationId, Protocol};
 use crate::storage::Storage;
 
 /// What tells the apps apart. The names in here are also those that what an
@@ -94,6 +94,9 @@ pub struct Backend {
     pub live_share_until: fn(&Storage, &AccountId) -> Option<i64>,
     /// What a link leads to, if that is something in a chat.
     pub chat_link: fn(&str) -> Option<ChatLink>,
+    /// The link that leads there, for others to open in the app they use, if
+    /// the protocol has such links.
+    pub link_to: fn(&ChatLink) -> Option<String>,
 }
 
 /// What a link between users of a protocol leads to.
@@ -111,12 +114,50 @@ pub enum ChatLink {
     },
 }
 
+impl ChatLink {
+    /// To a room: by its alias, which may move to another room, if it has
+    /// one.
+    pub fn to_room(id: &ConversationId, alias: Option<&str>, via: &[String]) -> Self {
+        match alias {
+            Some(alias) => Self::Room {
+                room: alias.to_owned(),
+                via: Vec::new(),
+                message: None,
+            },
+            None => Self::Room {
+                room: id.0.clone(),
+                via: via.to_vec(),
+                message: None,
+            },
+        }
+    }
+
+    /// To a message, by its server's id, in the room it was sent to.
+    pub fn to_message(room: &ConversationId, message: &str, via: &[String]) -> Self {
+        Self::Room {
+            room: room.0.clone(),
+            via: via.to_vec(),
+            message: Some(message.to_owned()),
+        }
+    }
+}
+
 impl Backend {
-    /// Runs nothing, for tests and demos: an account stops at once.
+    /// Runs nothing, for tests and demos: an account stops at once, and links
+    /// are made up.
     pub const NONE: Self = Self {
         run: |ctx| Box::pin(async move { drop(ctx) }),
         live_share_until: |_, _| None,
         chat_link: |_| None,
+        link_to: |to| {
+            Some(match to {
+                ChatLink::Person(id) => format!("https://example.org/{id}"),
+                ChatLink::Room { room, message, .. } => {
+                    let message = message.iter().map(|id| format!("/{id}"));
+                    format!("https://example.org/{room}{}", message.collect::<String>())
+                }
+            })
+        },
     };
 }
 
@@ -163,4 +204,9 @@ pub fn live_share_until(storage: &Storage, account: &AccountId) -> Option<i64> {
 /// See [`Backend::chat_link`].
 pub fn chat_link(url: &str) -> Option<ChatLink> {
     (backend().chat_link)(url)
+}
+
+/// See [`Backend::link_to`].
+pub fn link_to(to: &ChatLink) -> Option<String> {
+    (backend().link_to)(to)
 }

@@ -57,7 +57,8 @@ spec features and MSCs one by one.
 - Links to people, rooms and messages (`matrix:` and `https://matrix.to`) open
   in Anemo, those of other apps too where the system knows `matrix:` links:
   on Linux after `scripts/install-linux.sh anemo`, and on Windows once Anemo
-  ran, unless another app has them.
+  ran, unless another app has them. **Copy link** makes one to a message, a
+  room, a space or a person.
 - Create group rooms, private and encrypted or public, and invite people. The
   panel beside a room says what it is about and who is in it, and invites
   someone where your power level allows.

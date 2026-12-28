@@ -228,6 +228,7 @@ pub const BACKEND: caelum_core::Backend = caelum_core::Backend {
     run: |ctx| Box::pin(run(ctx)),
     live_share_until,
     chat_link: links::chat_link,
+    link_to: links::link_to,
 };
 
 /// Runs one Matrix account until it logs out, shuts down or the UI goes away.
@@ -807,6 +808,10 @@ struct OpenTimeline {
     members: JoinHandle<()>,
     /// The UI asked for the member list, so it gets every change to it.
     members_listed: Arc<std::sync::atomic::AtomicBool>,
+    /// Servers that links to the room name, as they were when it was opened:
+    /// going through all members at each change would take long in a large
+    /// room.
+    via: Vec<String>,
 }
 
 impl OpenTimeline {
@@ -2045,6 +2050,7 @@ impl Session {
             self.ctx.events.clone(),
             members_listed.clone(),
         );
+        let via = links::servers(&self.room(&id)?).await;
         self.timelines.insert(
             id.clone(),
             OpenTimeline {
@@ -2053,6 +2059,7 @@ impl Session {
                 pinned,
                 members,
                 members_listed,
+                via,
                 history: Default::default(),
             },
         );

@@ -342,7 +342,7 @@ impl CaelumApp {
         items
     }
 
-    fn room_menu(&self, narrow: bool, cx: &Context<Self>) -> Vec<MenuItem> {
+    pub(super) fn room_menu(&self, narrow: bool, cx: &Context<Self>) -> Vec<MenuItem> {
         let chat = self.chat.read(cx);
         let mut items = Vec::new();
         let Some(account) = chat.active() else {
@@ -373,6 +373,14 @@ impl CaelumApp {
                 Icon::Settings,
                 label,
                 self.menu_action(cx, |this, window, cx| this.open_room_settings(window, cx)),
+            ));
+        }
+        if let Some(link) = chat.link_to_open() {
+            items.push(MenuItem::action(
+                "menu-link",
+                Icon::Link,
+                "Copy link",
+                self.menu_action(cx, move |this, _, cx| this.copy_link(&link, cx)),
             ));
         }
         if narrow && account.protocol.features().threads && chat.thread.is_none() {

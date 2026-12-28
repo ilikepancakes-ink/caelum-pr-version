@@ -116,6 +116,7 @@ impl Session {
             events.send(RoomEvent::Details(Box::new(ConversationDetails {
                 conversation: id.clone(),
                 topic: preview.room.topic.clone(),
+                via: crate::links::named(there.room_id(), preview.room.alias.as_deref()),
                 ..Default::default()
             })));
             events.send(RoomEvent::ConversationUpserted(described(
