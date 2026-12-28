@@ -915,7 +915,7 @@ impl CaelumApp {
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         use crate::widgets::ButtonKind;
-        let (room, message) = account.server_notice()?;
+        let (room, message) = self.chat.read(cx).server_notice(account)?;
         let (room, id) = (room.clone(), message.event_id.clone()?);
         let hidden = id.clone();
         let show = crate::widgets::button(

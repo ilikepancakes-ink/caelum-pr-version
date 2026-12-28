@@ -5349,7 +5349,7 @@ fn the_list_shows_what_the_server_has_to_say(cx: &mut TestAppContext) {
     };
     let says = |cx: &mut VisualTestContext| {
         chat.read_with(cx, |chat, _| {
-            let (_, message) = chat.active()?.server_notice()?;
+            let (_, message) = chat.server_notice(chat.active()?)?;
             Some(message.body.clone())
         })
     };

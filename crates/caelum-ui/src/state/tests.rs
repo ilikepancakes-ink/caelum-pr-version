@@ -2187,6 +2187,63 @@ fn a_new_device_takes_the_place_of_a_removed_one(cx: &mut TestAppContext) {
     });
 }
 
+/// It can hold for weeks, so it does not come back with every start.
+#[gpui::test]
+fn a_hidden_server_notice_stays_hidden(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let open = |cx: &mut TestAppContext| {
+        let storage = Storage::new(dir.path(), false).unwrap();
+        cx.new(|cx| ChatState::new(storage, cx))
+    };
+    let pinned = |ids: &[&str]| {
+        let messages = ids.iter().zip(1..).map(|(id, at)| {
+            let mut message = Message::text(*id, "@server:example.org", *id, at);
+            message.event_id = Some((*id).to_owned());
+            message
+        });
+        BackendEvent::Room(RoomEvent::ServerNotices {
+            conversation: ConversationId("!server:example.org".into()),
+            messages: messages.collect(),
+        })
+    };
+    let says = |chat: &ChatState, id: &AccountId| {
+        let (_, message) = chat.server_notice(chat.account(id)?)?;
+        message.event_id.clone()
+    };
+    let new = open(cx).update(cx, |chat, cx| {
+        let (old, _commands) = ended_account(chat, caelum_core::SessionEnd::DeviceRemoved, cx);
+        chat.apply(old.clone(), pinned(&["$full"]), cx);
+        assert_eq!(says(chat, &old).as_deref(), Some("$full"));
+        chat.hide_server_notice("$full".into(), cx);
+        assert_eq!(says(chat, &old), None);
+
+        // It is the user who hid it, not the device.
+        chat.sign_in_again(&old, signing_in("right"), cx);
+        let new = chat.accounts[1].id.clone();
+        let user_id = "@me:example.org".to_owned();
+        chat.apply(new.clone(), BackendEvent::LoggedIn { user_id }, cx);
+        chat.apply(old, BackendEvent::LoggedOut, cx);
+        chat.apply(new.clone(), pinned(&["$full"]), cx);
+        assert_eq!(says(chat, &new), None);
+        new
+    });
+
+    open(cx).update(cx, |chat, cx| {
+        let user = "@me:example.org";
+        let (id, _commands) = chat.add_offline_account(Protocol::Matrix, user, vec![], cx);
+        // As the backend would restore it.
+        chat.account_mut(&id).unwrap().id = new.clone();
+        chat.apply(new.clone(), pinned(&["$full"]), cx);
+        assert_eq!(says(chat, &new), None);
+        // What the server says next shows.
+        chat.apply(new.clone(), pinned(&["$full", "$closing"]), cx);
+        assert_eq!(says(chat, &new).as_deref(), Some("$closing"));
+        chat.remove_account(&new, cx);
+    });
+    let forgotten = |chat: &ChatState, _: &gpui::App| chat.display.hidden_notices.is_empty();
+    assert!(open(cx).read_with(cx, forgotten));
+}
+
 #[gpui::test]
 fn pictures_wait_for_the_user_where_they_are_hidden(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();

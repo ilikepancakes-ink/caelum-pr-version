@@ -251,9 +251,6 @@ pub struct Account {
     /// What the server has to say for now, by the room it is pinned in
     /// (Matrix).
     pub server_notices: HashMap<ConversationId, Vec<Message>>,
-    /// Those the user hid. They come back with the next start, as they hold
-    /// until the server takes them back.
-    pub hidden_notices: HashSet<String>,
     /// The last people found in the user directory: for what, who, and any
     /// error.
     pub user_matches: Option<(String, Vec<Member>, Option<String>)>,
@@ -273,21 +270,6 @@ pub struct Account {
 }
 
 impl Account {
-    /// The latest notice of the server that the user did not hide, and the
-    /// room it is in.
-    pub fn server_notice(&self) -> Option<(&ConversationId, &Message)> {
-        self.server_notices
-            .iter()
-            .flat_map(|(room, messages)| messages.iter().map(move |message| (room, message)))
-            .filter(|(_, message)| {
-                message
-                    .event_id
-                    .as_ref()
-                    .is_some_and(|id| !self.hidden_notices.contains(id))
-            })
-            .max_by_key(|(_, message)| message.timestamp_ms)
-    }
-
     /// The server the account is on: what follows the `:` of an MXID or
     /// the `@` of a JID.
     pub fn server(&self) -> &str {
@@ -752,6 +734,9 @@ struct EmojiPrefs {
 struct DisplayPrefs {
     compact: bool,
     account_colors: HashMap<AccountId, u32>,
+    /// The notices of an account's server that the user hid, by event ID,
+    /// the last hidden first.
+    hidden_notices: HashMap<AccountId, Vec<String>>,
     /// How much larger than normal the interface is drawn, if zoomed.
     zoom: Option<f32>,
     theme: crate::theme::ThemeChoice,
@@ -1035,8 +1020,13 @@ impl ChatState {
             return;
         }
         self.drafts.move_account(old, new);
-        if let Some(color) = self.display.account_colors.remove(old) {
-            self.display.account_colors.insert(new.clone(), color);
+        let color = self.display.account_colors.remove(old);
+        let hidden = self.display.hidden_notices.remove(old);
+        if color.is_some() || hidden.is_some() {
+            let colors = &mut self.display.account_colors;
+            colors.extend(color.map(|color| (new.clone(), color)));
+            let notices = &mut self.display.hidden_notices;
+            notices.extend(hidden.map(|hidden| (new.clone(), hidden)));
             self.save_display();
         }
         // Its backend removes what it had here.
@@ -1144,7 +1134,6 @@ impl ChatState {
             live_shares: Vec::new(),
             pinned: HashMap::new(),
             server_notices: HashMap::new(),
-            hidden_notices: HashSet::new(),
             user_matches: None,
             handle,
             task: Some(task),
@@ -2692,12 +2681,36 @@ impl ChatState {
             .map_or(&[], Vec::as_slice)
     }
 
-    /// Hides a notice of the active account's server from the list.
+    /// The latest notice of an account's server that the user did not hide,
+    /// and the room it is in.
+    pub fn server_notice<'a>(
+        &self,
+        account: &'a Account,
+    ) -> Option<(&'a ConversationId, &'a Message)> {
+        let hidden = self.display.hidden_notices.get(&account.id);
+        let shows = |id: &String| hidden.is_none_or(|hidden| !hidden.contains(id));
+        account
+            .server_notices
+            .iter()
+            .flat_map(|(room, messages)| messages.iter().map(move |message| (room, message)))
+            .filter(|(_, message)| message.event_id.as_ref().is_some_and(shows))
+            .max_by_key(|(_, message)| message.timestamp_ms)
+    }
+
+    /// Hides a notice of the active account's server from the list, for good:
+    /// it can hold for weeks, and the user has read it.
     pub fn hide_server_notice(&mut self, id: String, cx: &mut Context<Self>) {
-        if let Some(account) = self.active_mut() {
-            account.hidden_notices.insert(id);
-            cx.notify();
-        }
+        // More than a server has pinned at a time.
+        const KEPT: usize = 32;
+        let Some(account) = self.active_account.clone() else {
+            return;
+        };
+        let hidden = self.display.hidden_notices.entry(account).or_default();
+        hidden.retain(|other| *other != id);
+        hidden.insert(0, id);
+        hidden.truncate(KEPT);
+        self.save_display();
+        cx.notify();
     }
 
     /// Sends a command to the active account.
@@ -3761,7 +3774,6 @@ impl ChatState {
             live_shares: Vec::new(),
             pinned: HashMap::new(),
             server_notices: HashMap::new(),
-            hidden_notices: HashSet::new(),
             user_matches: None,
             handle,
             task: None,
@@ -3790,7 +3802,9 @@ impl ChatState {
         });
         self.accounts.retain(|a| &a.id != id);
         self.drafts.remove_account(id);
-        if self.display.account_colors.remove(id).is_some() {
+        let color = self.display.account_colors.remove(id);
+        let hidden = self.display.hidden_notices.remove(id);
+        if color.is_some() || hidden.is_some() {
             self.save_display();
         }
         self.link_previews
