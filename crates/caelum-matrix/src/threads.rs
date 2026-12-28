@@ -42,11 +42,16 @@ impl List {
         let conversation = ConversationId(room.room_id().to_string());
         let id = conversation.clone();
         let (pages, mut requests) = mpsc::channel(1);
+        // The first page is asked for before anything else can happen.
+        let _ = pages.try_send(());
         let task = caelum_core::rt::spawn(async move {
             let service = ThreadListService::new(room);
             let (_, mut updates) = service.subscribe_to_items_updates();
             loop {
+                // A page first: before it has loaded, a change in who is
+                // hidden would list no threads.
                 let error = tokio::select! {
+                    biased;
                     Some(()) = requests.recv() => service.paginate().await.err().map(|e| e.to_string()),
                     Some(_) = updates.next() => None,
                     Some(()) = sieve.changed() => None,
@@ -71,13 +76,11 @@ impl List {
                 }
             }
         });
-        let list = Self {
+        Self {
             conversation,
             pages,
             task,
-        };
-        list.more();
-        list
+        }
     }
 
     pub fn more(&self) {

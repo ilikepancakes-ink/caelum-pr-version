@@ -4972,7 +4972,8 @@ async fn mail_to(listener: &tokio::net::TcpListener, to: &str) -> String {
 
 /// Where the server's mail goes, once no other test takes it.
 async fn mail_server() -> tokio::net::TcpListener {
-    for _ in 0..60 {
+    // The tests that take mail run one after the other.
+    for _ in 0..240 {
         if let Ok(listener) = tokio::net::TcpListener::bind("127.0.0.1:8025").await {
             return listener;
         }
