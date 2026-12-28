@@ -55,6 +55,7 @@ mod tests {
             Icon::Circle,
             Icon::CircleCheck,
             Icon::Clock,
+            Icon::CloudOff,
             Icon::Copy,
             Icon::CornerDownLeft,
             Icon::DoorOpen,

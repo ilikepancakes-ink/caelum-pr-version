@@ -1020,7 +1020,7 @@ impl CaelumApp {
                             d.child(div().flex().justify_center().pt_10().child(empty_state(
                                 Icon::MessagesSquare,
                                 "No threads yet",
-                                "Choose Thread on a message to start one.",
+                                "Choose “Reply in a thread” in a message’s menu to start one.",
                                 Vec::new(),
                                 palette,
                             )))

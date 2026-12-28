@@ -24,7 +24,7 @@ use gpui_base::{InputBase, v_virtual_list};
 use super::{AddBox, CaelumApp, MenuKind, RAIL_WIDTH, SIDEBAR_WIDTH, account_avatar};
 use crate::icons::{Icon, icon};
 use crate::motion::{HoverFade, HoverFadeExt as _};
-use crate::state::{Account, Connection, ListFilter};
+use crate::state::{Account, Connection, ListFilter, Listing};
 use crate::theme::{Palette, Type as _};
 use crate::widgets::{
     Anchor, Button, avatar_or_image, badge, button_inset, icon_button_in, on_long_press,
@@ -728,52 +728,55 @@ impl CaelumApp {
                 palette,
             )
         } else if total == 0 && top.is_none() {
-            let loading = !matches!(account.connection, Connection::Online);
-            let actions = if loading {
-                Vec::new()
-            } else {
-                vec![
-                    crate::widgets::button(
-                        "empty-start",
-                        AddBox::Contact.title(protocol),
-                        crate::widgets::ButtonKind::Primary,
-                        palette,
-                        cx.listener(|this, _, window, cx| {
-                            this.open_add_box(AddBox::Contact, window, cx)
-                        }),
-                    )
-                    .into_any_element(),
-                    crate::widgets::button(
-                        "empty-join",
-                        AddBox::Room.title(protocol),
-                        crate::widgets::ButtonKind::Secondary,
-                        palette,
-                        cx.listener(|this, _, window, cx| {
-                            this.open_add_box(AddBox::Room, window, cx)
-                        }),
-                    )
-                    .into_any_element(),
-                ]
-            };
-            if loading {
-                sidebar_empty(
+            match account.listing() {
+                Listing::Loading => sidebar_empty(
                     Icon::Loader,
                     "Loading conversations".into(),
                     "They show here as the server sends them.".into(),
-                    actions,
+                    Vec::new(),
                     palette,
-                )
-            } else {
-                sidebar_empty(
+                ),
+                Listing::Offline => sidebar_empty(
+                    Icon::CloudOff,
+                    "You are offline".into(),
+                    match account.ended {
+                        Some(_) => "Sign in again to see your conversations.".into(),
+                        None => "Your conversations show here once you are connected.".into(),
+                    },
+                    Vec::new(),
+                    palette,
+                ),
+                Listing::Known => sidebar_empty(
                     Icon::MessageCircle,
                     "No conversations yet".into(),
                     format!(
                         "Start one with someone, or join a {} by its address.",
                         words(protocol).room
                     ),
-                    actions,
+                    vec![
+                        crate::widgets::button(
+                            "empty-start",
+                            AddBox::Contact.title(protocol),
+                            crate::widgets::ButtonKind::Primary,
+                            palette,
+                            cx.listener(|this, _, window, cx| {
+                                this.open_add_box(AddBox::Contact, window, cx)
+                            }),
+                        )
+                        .into_any_element(),
+                        crate::widgets::button(
+                            "empty-join",
+                            AddBox::Room.title(protocol),
+                            crate::widgets::ButtonKind::Secondary,
+                            palette,
+                            cx.listener(|this, _, window, cx| {
+                                this.open_add_box(AddBox::Room, window, cx)
+                            }),
+                        )
+                        .into_any_element(),
+                    ],
                     palette,
-                )
+                ),
             }
         } else {
             let rows = rows.clone();
@@ -1067,13 +1070,11 @@ impl CaelumApp {
         cx: &Context<Self>,
     ) -> AnyElement {
         let chat = self.chat.read(cx);
-        let (status, dot) = match &account.connection {
-            Connection::Connecting => ("Connecting…".to_owned(), palette.warning),
-            Connection::Online if account.status.is_empty() => {
-                ("Online".to_owned(), palette.success)
-            }
-            Connection::Online => (account.status.clone(), palette.success),
-            Connection::Offline(reason) => (format!("Offline: {reason}"), palette.destructive),
+        let status = account.connection_line();
+        let dot = match &account.connection {
+            Connection::Connecting => palette.warning,
+            Connection::Online => palette.success,
+            Connection::Offline(_) => palette.destructive,
         };
         let offline = matches!(account.connection, Connection::Offline(_));
         let name = account

@@ -269,7 +269,41 @@ pub struct Account {
     task: Option<BackendTask>,
 }
 
+/// What there is to say about an account's list of conversations while it is
+/// empty.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Listing {
+    /// The server has yet to send it.
+    Loading,
+    /// The server cannot be reached to ask for it.
+    Offline,
+    /// It is as the server has it.
+    Known,
+}
+
 impl Account {
+    /// How the account is connected, in a few words.
+    pub fn connection_line(&self) -> String {
+        match &self.connection {
+            Connection::Connecting if self.status.is_empty() => "Connecting…".to_owned(),
+            Connection::Online if self.status.is_empty() => "Online".to_owned(),
+            Connection::Connecting | Connection::Online => self.status.clone(),
+            Connection::Offline(reason) if reason.is_empty() => "Offline".to_owned(),
+            Connection::Offline(reason) => format!("Offline: {reason}"),
+        }
+    }
+
+    /// Whether the list of conversations is all there is.
+    pub fn listing(&self) -> Listing {
+        match &self.connection {
+            Connection::Offline(_) => Listing::Offline,
+            Connection::Connecting => Listing::Loading,
+            // Signed in, with the first sync still to come.
+            Connection::Online if !self.status.is_empty() => Listing::Loading,
+            Connection::Online => Listing::Known,
+        }
+    }
+
     /// The server the account is on: what follows the `:` of an MXID or
     /// the `@` of a JID.
     pub fn server(&self) -> &str {

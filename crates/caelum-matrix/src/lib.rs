@@ -1522,7 +1522,9 @@ impl Session {
                             self.sync.start().await;
                         }
                         Some(sync_service::State::Offline) => {
-                            events.send(BackendEvent::Disconnected("Offline".into()));
+                            events.send(BackendEvent::Disconnected(
+                                "the server cannot be reached".into(),
+                            ));
                         }
                         Some(_) => {}
                         None => break,

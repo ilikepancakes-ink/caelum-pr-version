@@ -2411,3 +2411,59 @@ fn emoji_and_faces_wait_where_pictures_are_hidden(cx: &mut TestAppContext) {
         assert_eq!(asked(), ["ann"]);
     });
 }
+
+/// What the list says while it is empty goes by the connection, and nothing
+/// says that the user is offline twice.
+#[gpui::test]
+fn an_empty_list_says_why_it_is_empty(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let storage = Storage::new(dir.path(), false).unwrap();
+    let chat = cx.new(|cx| ChatState::new(storage, cx));
+    chat.update(cx, |chat, cx| {
+        let (id, _) = chat.add_offline_account(Protocol::Matrix, "@me:example.org", vec![], cx);
+        let says = |chat: &ChatState| {
+            let account = chat.account(&id).unwrap();
+            (account.listing(), account.connection_line())
+        };
+        let mut told = |event| {
+            chat.apply(id.clone(), event, cx);
+            says(chat)
+        };
+        let user_id = "@me:example.org".to_owned();
+        for (event, listing, line) in [
+            (
+                BackendEvent::Status("Retrying: no answer".into()),
+                Listing::Loading,
+                "Retrying: no answer",
+            ),
+            (
+                BackendEvent::Disconnected("the server cannot be reached".into()),
+                Listing::Offline,
+                "Offline: the server cannot be reached",
+            ),
+            (
+                BackendEvent::Disconnected(String::new()),
+                Listing::Offline,
+                "Offline",
+            ),
+            // Signed in, the rooms are still to come.
+            (
+                BackendEvent::Status("Syncing…".into()),
+                Listing::Offline,
+                "Offline",
+            ),
+            (
+                BackendEvent::LoggedIn { user_id },
+                Listing::Loading,
+                "Syncing…",
+            ),
+            (
+                BackendEvent::Status(String::new()),
+                Listing::Known,
+                "Online",
+            ),
+        ] {
+            assert_eq!(told(event), (listing, line.to_owned()));
+        }
+    });
+}
