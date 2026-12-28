@@ -5430,3 +5430,94 @@ fn shortcuts_work_when_nothing_has_focus(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("ctrl-k");
     assert!(switching(&mut cx), "after a dialog closed");
 }
+
+/// The members an "@name" may mean are chosen from with the keyboard alone.
+#[gpui::test]
+fn a_member_to_mention_is_chosen_with_the_arrows(cx: &mut TestAppContext) {
+    use caelum_core::Member;
+    let (mut cx, app, chat, _rx, _dir, id) = chat_fixture(cx);
+    cx.update(|_, cx| bind_keys(cx));
+    let answer = |cx: &mut VisualTestContext, query: &str| {
+        let members = ["Ann", "Anton", "Anya"].map(|name| {
+            let id = format!("@{}:example.org", name.to_lowercase());
+            Member::new(id, name)
+        });
+        let event = BackendEvent::Room(RoomEvent::MemberMatches {
+            conversation: ConversationId("!a:example.org".into()),
+            query: query.to_owned(),
+            members: members.to_vec(),
+        });
+        chat.update(cx, |chat, cx| chat.apply_test_event(id.clone(), event, cx));
+        draw(cx);
+    };
+    // A simulated Enter is typed as well, which the platforms leave out.
+    let text = |cx: &VisualTestContext| {
+        app.read_with(cx, |app, cx| {
+            app.composer.read(cx).value().trim_end().to_owned()
+        })
+    };
+    let chosen = |cx: &VisualTestContext| {
+        app.read_with(cx, |app, cx| app.chosen_mention(cx).map(|m| m.name))
+    };
+    let open = |cx: &mut VisualTestContext| {
+        app.update_in(cx, |app, window, cx| {
+            app.set_composer(String::new(), window, cx);
+            app.composer.update(cx, |s, cx| s.focus(window, cx));
+        });
+        draw(cx);
+        cx.simulate_input("@an");
+        answer(cx, "an");
+    };
+    open(&mut cx);
+    assert!(shown(&mut cx, "mention-0").is_some());
+    assert_eq!(chosen(&cx).as_deref(), Some("Ann"));
+    cx.simulate_keystrokes("down");
+    assert_eq!(chosen(&cx).as_deref(), Some("Anton"));
+    cx.simulate_keystrokes("up up");
+    assert_eq!(chosen(&cx).as_deref(), Some("Anya"), "around the end");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(text(&cx), "Anya");
+    app.read_with(&cx, |app, _| {
+        assert_eq!(app.open.mentions.last().unwrap().name, "Anya")
+    });
+
+    open(&mut cx);
+    cx.simulate_keystrokes("down tab");
+    assert_eq!(text(&cx), "Anton");
+
+    // Closed, it stays closed for that "@", and the message is kept.
+    open(&mut cx);
+    cx.simulate_keystrokes("escape");
+    assert_eq!(chosen(&cx), None);
+    cx.simulate_input("y");
+    answer(&mut cx, "any");
+    assert_eq!(chosen(&cx), None);
+    assert_eq!(text(&cx), "@any");
+    cx.simulate_input(" @an");
+    answer(&mut cx, "an");
+    assert_eq!(chosen(&cx).as_deref(), Some("Ann"));
+}
+
+/// Up in an empty composer corrects the last message, as no member to
+/// mention shows.
+#[gpui::test]
+fn up_in_an_empty_composer_edits_the_last_message(cx: &mut TestAppContext) {
+    let (mut cx, app, chat, _rx, _dir, id) = chat_fixture(cx);
+    cx.update(|_, cx| bind_keys(cx));
+    let mut own = Message::text("own", "@me:example.org", "Helo", 1);
+    own.own = true;
+    let event = BackendEvent::Timeline(TimelineEvent::TimelineReset {
+        conversation: ConversationId("!a:example.org".into()),
+        messages: vec![own],
+    });
+    chat.update(&mut cx, |chat, cx| chat.apply_test_event(id, event, cx));
+    app.update_in(&mut cx, |app, window, cx| {
+        app.composer.update(cx, |s, cx| s.focus(window, cx));
+    });
+    draw(&mut cx);
+    cx.simulate_keystrokes("up");
+    app.read_with(&cx, |app, cx| {
+        assert_eq!(app.open.editing.as_deref(), Some("own"));
+        assert_eq!(app.composer.read(cx).value().as_ref(), "Helo");
+    });
+}

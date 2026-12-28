@@ -16,7 +16,7 @@ use crate::state::{LinkPreview, ShownLink, page_link};
 use crate::theme::space;
 use crate::theme::{Palette, Type as _};
 use crate::widgets::{
-    Anchor, avatar, bare_text_field, composer_field, icon_button_in, room_for_handles,
+    Anchor, Button, avatar, bare_text_field, composer_field, icon_button_in, room_for_handles,
     selectable_in_order, target_size,
 };
 use crate::zoom::px;
@@ -26,6 +26,7 @@ use caelum_core::{
     ConversationKind, Member, Message, MessageKind, MessageState, PreviewSource, ReplyPreview,
 };
 use gpui::{Context, Window};
+use gpui_base::input;
 
 use super::content::host_of;
 use super::{CaelumApp, MenuKind, TYPING_IDLE};
@@ -215,10 +216,16 @@ impl CaelumApp {
         } else {
             None
         };
+        let at = found.as_ref().map(|(range, _)| range.start);
+        if self.open.mention_dismissed.is_some() && self.open.mention_dismissed != at {
+            self.open.mention_dismissed = None;
+        }
+        let found = found.filter(|_| self.open.mention_dismissed.is_none());
         if let Some((_, query)) = &found
             && self.open.mention_at.as_ref().map(|(_, q)| q) != Some(query)
         {
             let query = query.clone();
+            self.open.mention_chosen = 0;
             self.chat.update(cx, |chat, _| chat.find_members(query));
         }
         self.open.mention_at = found;
@@ -242,6 +249,38 @@ impl CaelumApp {
             .as_ref()
             .map(|(_, query)| self.chat.read(cx).member_matches(query).to_vec())
             .unwrap_or_default()
+    }
+
+    /// The one of them that Enter and Tab pick.
+    pub(super) fn chosen_mention(&self, cx: &gpui::App) -> Option<Member> {
+        let choices = self.mention_choices(cx);
+        let last = choices.len().checked_sub(1)?;
+        choices.into_iter().nth(self.open.mention_chosen.min(last))
+    }
+
+    /// Chooses the member below the chosen one, or above it. Returns whether
+    /// any show.
+    fn step_mention(&mut self, down: bool, cx: &mut Context<Self>) -> bool {
+        let count = self.mention_choices(cx).len();
+        if count == 0 {
+            return false;
+        }
+        let at = self.open.mention_chosen.min(count - 1);
+        let by = if down { 1 } else { count - 1 };
+        self.open.mention_chosen = (at + by) % count;
+        cx.notify();
+        true
+    }
+
+    /// Closes the list of members until another "@name" is typed. Returns
+    /// whether it was open.
+    fn dismiss_mentions(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.mention_choices(cx).is_empty() {
+            return false;
+        }
+        self.open.mention_dismissed = self.open.mention_at.take().map(|(range, _)| range.start);
+        cx.notify();
+        true
     }
 
     /// Puts `member`'s name in place of the "@name" being typed, to
@@ -435,27 +474,43 @@ impl CaelumApp {
                     .items_center()
                     // A file or picture on the clipboard is attached
                     // rather than pasted as text.
-                    .capture_action(cx.listener(|this, _: &gpui_base::input::Paste, _, cx| {
+                    .capture_action(cx.listener(|this, _: &input::Paste, _, cx| {
                         if this.paste_attachment(cx) {
                             cx.stop_propagation();
                         }
                     }))
-                    // Up in an empty composer edits the last
-                    // message the user sent.
-                    .capture_key_down(cx.listener(
-                        move |this, event: &gpui::KeyDownEvent, window, cx| {
-                            let k = &event.keystroke;
-                            if k.key == "up"
-                                && !k.modifiers.modified()
-                                && this.open.editing.is_none()
-                                && this.composer.read(cx).value().is_empty()
-                                && let Some(message) = editable_last.clone()
-                            {
-                                this.start_editing(&message, window, cx);
-                                cx.stop_propagation();
-                            }
-                        },
-                    ))
+                    // With members to mention showing, the arrows choose
+                    // one, Tab picks it and Esc closes the list. Otherwise
+                    // Up in an empty composer edits the last message the
+                    // user sent.
+                    .capture_action(cx.listener(move |this, _: &input::MoveUp, window, cx| {
+                        let empty = this.composer.read(cx).value().is_empty();
+                        if this.step_mention(false, cx) {
+                            cx.stop_propagation();
+                        } else if empty
+                            && this.open.editing.is_none()
+                            && let Some(message) = editable_last.clone()
+                        {
+                            this.start_editing(&message, window, cx);
+                            cx.stop_propagation();
+                        }
+                    }))
+                    .capture_action(cx.listener(|this, _: &input::MoveDown, _, cx| {
+                        if this.step_mention(true, cx) {
+                            cx.stop_propagation();
+                        }
+                    }))
+                    .capture_action(cx.listener(|this, _: &input::IndentInline, window, cx| {
+                        if let Some(member) = this.chosen_mention(cx) {
+                            this.pick_mention(member, window, cx);
+                            cx.stop_propagation();
+                        }
+                    }))
+                    .capture_action(cx.listener(|this, _: &input::Escape, _, cx| {
+                        if this.dismiss_mentions(cx) {
+                            cx.stop_propagation();
+                        }
+                    }))
                     .child(composer_field(&self.composer, palette, window, cx)),
             )
             .child(icon_button_in(
@@ -536,6 +591,7 @@ impl CaelumApp {
         if choices.is_empty() {
             return None;
         }
+        let chosen = self.open.mention_chosen.min(choices.len() - 1);
         let list = div()
             .flex()
             .flex_col()
@@ -546,18 +602,24 @@ impl CaelumApp {
                     false => (!member.id.ends_with(&format!("/{}", member.name)))
                         .then(|| member.id.clone()),
                 };
-                div()
-                    .id(("mention", ix))
-                    .debug_selector(|| format!("mention-{ix}"))
+                let rest = match ix == chosen {
+                    true => palette.fill_selected,
+                    false => gpui::transparent_black(),
+                };
+                Button::new(("mention", ix))
+                    .accessibility_label(format!("Mention {}", member.name))
+                    .selected(ix == chosen)
                     .flex()
                     .items_center()
+                    .justify_start()
                     .gap_2()
+                    .w_full()
                     .px_2()
                     .py(px(6.))
                     .min_h(target_size(space::FIELD))
                     .rounded(px(6.))
                     .cursor_pointer()
-                    .hover_fade(gpui::transparent_black(), palette.fill_hover)
+                    .hover_fade(rest, palette.fill_hover)
                     .child(avatar(&member.id, &member.name, 24., palette))
                     .child(
                         div()

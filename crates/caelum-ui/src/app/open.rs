@@ -94,6 +94,10 @@ pub(super) struct OpenConversation {
     /// The "@name" being typed in the composer of a group chat: its byte
     /// range and the name so far.
     pub mention_at: Option<(Range<usize>, String)>,
+    /// Which of the members it may mean is chosen.
+    pub mention_chosen: usize,
+    /// Where the "@" is whose members the user closed the list of.
+    pub mention_dismissed: Option<usize>,
     /// Members picked to mention in the message being written.
     pub mentions: Vec<Member>,
     /// The Send button was pressed while the composer was typed in, which

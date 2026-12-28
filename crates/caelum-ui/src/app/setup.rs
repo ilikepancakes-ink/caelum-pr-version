@@ -446,8 +446,9 @@ impl CaelumApp {
             |this, _, event: &InputEvent, window, cx| match event {
                 // gpui-base also reports the Enter that inserted a newline.
                 InputEvent::PressEnter { shift: false, .. } if ENTER_SENDS => {
-                    // With members to mention showing, Enter picks the first.
-                    match this.mention_choices(cx).into_iter().next() {
+                    // With members to mention showing, Enter picks the
+                    // chosen one.
+                    match this.chosen_mention(cx) {
                         Some(member) => this.pick_mention(member, window, cx),
                         None => this.send(window, cx),
                     }
