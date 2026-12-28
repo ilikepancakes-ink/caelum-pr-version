@@ -1871,6 +1871,7 @@ async fn sticker_packs_are_made_sent_and_passed_on() {
     assert_ne!(pack.id, first);
     assert!(pack.images.iter().all(|i| i.sticker && !i.emoticon));
 
+    let mut added = Vec::new();
     for (encrypted, shortcode) in [(true, "cat wave"), (false, "rain")] {
         alice.send(EncryptionCommand::SetEncryption {
             conversation: conversation(&bob_jid),
@@ -1912,9 +1913,10 @@ async fn sticker_packs_are_made_sent_and_passed_on() {
                 conversation: conversation(&alice_jid),
                 message_id: got.id,
             });
+            // Now, as waiting for the next sticker would pass over it.
+            added = sticker_packs(&bob, "Alice's pack", |p| !p.is_empty()).await;
         }
     }
-    let added = sticker_packs(&bob, "Alice's pack", |p| !p.is_empty()).await;
     assert_eq!(added, packs);
     let key = &pack.images[1].key;
     bob.send(MediaCommand::FetchImage(key.clone()));
