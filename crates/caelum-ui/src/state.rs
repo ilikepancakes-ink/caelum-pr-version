@@ -19,9 +19,9 @@ use caelum_core::{
     LinkedAddress, LoginRequest, MediaCommand, MediaPreviews, Member, Message, MessageCommand,
     MessageKind, MessageState, Notification, NotifyLevel, OwnPresence, PackChange, PolicyList,
     PreviewSource, PreviewedLink, Protocol, PushEndpoint, ResetAuth, Revision, RoomCommand,
-    Runtime, ServerSupport, SessionEnd, SignInCode, SignInQr, Space, SpaceChild, Standing,
-    StartMode, Storage, ThreadCommand, Timeline, Timelines, VerificationPeer, VerificationStage,
-    account_channels,
+    Runtime, ServerAccount, ServerSupport, SessionEnd, SignInCode, SignInQr, Space, SpaceChild,
+    Standing, StartMode, Storage, ThreadCommand, Timeline, Timelines, VerificationPeer,
+    VerificationStage, account_channels,
 };
 use gpui::{Context, EventEmitter, Task};
 
@@ -217,6 +217,9 @@ pub struct Account {
     /// The rooms the user shares with people, by their user ID, once
     /// listed; `None` where the server can't tell (Matrix).
     pub mutual_rooms: HashMap<String, Option<Vec<ConversationId>>>,
+    /// What the user, as an administrator of the server, knows of the
+    /// accounts on it, by their user ID, once looked up (Matrix).
+    pub server_accounts: HashMap<String, ServerAccount>,
     /// The custom emoji and stickers each conversation can use, once
     /// listed.
     pub image_packs: HashMap<ConversationId, Vec<ImagePack>>,
@@ -1259,6 +1262,7 @@ impl ChatState {
             support: None,
             ignored: Vec::new(),
             mutual_rooms: HashMap::new(),
+            server_accounts: HashMap::new(),
             image_packs: HashMap::new(),
             makes_packs: HashSet::new(),
             replaced_packs: HashMap::new(),
@@ -3092,6 +3096,14 @@ impl ChatState {
         }
     }
 
+    /// Asks what the user may know of someone's account as an administrator
+    /// of its server, to show with their details.
+    pub fn look_up_server_account(&mut self, user: String) {
+        if self.capabilities().server_accounts {
+            self.send_active(AccountCommand::LookUpServerAccount(user));
+        }
+    }
+
     /// Asks for the custom emoji and stickers the open conversation can
     /// use (Matrix).
     pub fn list_image_packs(&mut self) {
@@ -4019,6 +4031,7 @@ impl ChatState {
             support: None,
             ignored: Vec::new(),
             mutual_rooms: HashMap::new(),
+            server_accounts: HashMap::new(),
             image_packs: HashMap::new(),
             makes_packs: HashSet::new(),
             replaced_packs: HashMap::new(),

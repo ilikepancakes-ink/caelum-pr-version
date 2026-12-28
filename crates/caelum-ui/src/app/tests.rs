@@ -4925,6 +4925,69 @@ fn only_members_in_sight_are_built_and_pictured(cx: &mut TestAppContext) {
     assert!(there.iter().all(near), "{there:?}");
 }
 
+/// An administrator of the server is asked before they suspend someone's
+/// account on it, but not to lift that. Others see nothing of it.
+#[gpui::test]
+fn an_administrator_suspends_the_account_of_a_member(cx: &mut TestAppContext) {
+    use caelum_core::{AccountCommand, AccountEvent, SeenFrom, ServerAccount};
+    let (mut cx, app, chat, rx, _dir, id) = chat_fixture(cx);
+    crowded_room(3, &chat, &id, &mut cx);
+    let user = "@m1:example.org";
+    let commands = || {
+        std::iter::from_fn(|| rx.try_recv().ok())
+            .filter_map(|command| match command {
+                BackendCommand::Account(command) => Some(command),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    commands();
+    app.update(&mut cx, |app, cx| app.choose_member(user, cx));
+    assert!(matches!(
+        &commands()[..],
+        [AccountCommand::LookUpServerAccount(of)] if of == user
+    ));
+    draw(&mut cx);
+    assert!(cx.debug_bounds("account-suspend").is_none());
+
+    let tell = |suspended, cx: &mut VisualTestContext| {
+        let account = ServerAccount {
+            suspended: Some(suspended),
+            locked: None,
+            seen: Some(vec![SeenFrom::default()]),
+        };
+        let user = user.to_owned();
+        let event = BackendEvent::Account(AccountEvent::ServerAccount { user, account });
+        chat.update(cx, |chat, cx| chat.apply_test_event(id.clone(), event, cx));
+        draw(cx);
+    };
+    let click = |button: &'static str, cx: &mut VisualTestContext| {
+        let at = cx.debug_bounds(button).expect(button).center();
+        cx.simulate_click(at, gpui::Modifiers::default());
+        draw(cx);
+    };
+    tell(false, &mut cx);
+    assert!(
+        cx.debug_bounds("account-lock").is_none(),
+        "not theirs to do"
+    );
+    click("account-suspend", &mut cx);
+    assert!(commands().is_empty(), "asks first");
+    click("account-cancel", &mut cx);
+    click("account-suspend", &mut cx);
+    click("account-confirm", &mut cx);
+    assert!(matches!(
+        &commands()[..],
+        [AccountCommand::SetSuspended { user: of, suspended: true }] if of == user
+    ));
+    tell(true, &mut cx);
+    click("account-suspend", &mut cx);
+    assert!(matches!(
+        &commands()[..],
+        [AccountCommand::SetSuspended { user: of, suspended: false }] if of == user
+    ));
+}
+
 /// Where the platform leaves showing the camera to the UI, a layer over
 /// everything has it, until the platform says it closed.
 #[gpui::test]

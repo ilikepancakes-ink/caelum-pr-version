@@ -164,6 +164,9 @@ spec features and MSCs one by one.
   which servers may take part. The list of members changes their roles, and
   removes and bans them; and others' messages can be deleted, with a reason. Report messages,
   rooms and people to your server.
+- If you administer your server: the details of the people on it show from
+  where their accounts were used, and suspend or lock an account on servers
+  that can do that for apps (MSC4323), which Synapse 1.167 can't yet.
 - End-to-end encrypted rooms through matrix-sdk, with an encrypted SQLite
   store.
 - Device verification with another of your devices by QR code, which either

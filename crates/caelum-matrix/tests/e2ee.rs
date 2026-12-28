@@ -5477,6 +5477,131 @@ async fn a_code_with_a_token_signs_in_another_device() {
     old.stop().await;
 }
 
+/// An administrator of the server sees from where someone uses their account
+/// on it, and suspends and locks it where the server can do that through the
+/// client API (MSC4323). Synapse can't, so what is in front of it does.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs CAELUM_TEST_HOMESERVER and CAELUM_TEST_ADMIN"]
+async fn an_administrator_looks_after_the_accounts_of_the_server() {
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+    let hs = homeserver();
+    let admin = std::env::var("CAELUM_TEST_ADMIN").expect("set CAELUM_TEST_ADMIN");
+    let bob = unique("bob");
+    register(&hs, &bob).await;
+    let other = OtherDevice::sign_in(&hs, &bob).await;
+    let bob_id = other.client.user_id().unwrap().to_string();
+    let look_up = |anemo: &Anemo, user: &str| {
+        let user = user.to_owned();
+        anemo.handle.send(AccountCommand::LookUpServerAccount(user));
+    };
+    let told = async |anemo: &Anemo, what: &str| {
+        anemo
+            .expect(what, |e| match e {
+                BackendEvent::Account(AccountEvent::ServerAccount { user, account }) => {
+                    assert_eq!(*user, bob_id);
+                    Some(account.clone())
+                }
+                _ => None,
+            })
+            .await
+    };
+
+    // Nothing comes about people elsewhere or the administrator. Synapse
+    // writes down addresses only every few seconds.
+    let anemo = Anemo::sign_in(&hs, &admin);
+    look_up(&anemo, "@someone:example.org");
+    look_up(&anemo, &bob_id.replace(&bob, &admin));
+    let seen = async {
+        loop {
+            look_up(&anemo, &bob_id);
+            let account = told(&anemo, "Bob's account").await;
+            assert_eq!((account.suspended, account.locked), (None, None));
+            let seen = account.seen.expect("from where Bob was seen");
+            if !seen.is_empty() {
+                return seen;
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    };
+    let seen = tokio::time::timeout(STEP, seen).await.expect("an address");
+    assert!(seen[0].ip.is_some() && seen[0].last_seen_ms.is_some());
+    anemo.stop().await;
+
+    // Everybody else is told nothing.
+    let anemo = Anemo::sign_in(&hs, &bob);
+    look_up(&anemo, &bob_id.replace(&bob, &admin));
+    look_up(&anemo, &bob_id.replace(&bob, &admin));
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    anemo.handle.send(AccountCommand::ListDevices);
+    anemo
+        .expect("Bob's sessions, and nothing before", |e| match e {
+            BackendEvent::Account(AccountEvent::ServerAccount { user, account }) => {
+                panic!("Bob was told of {user}: {account:?}")
+            }
+            BackendEvent::Account(AccountEvent::Devices(_)) => Some(()),
+            _ => None,
+        })
+        .await;
+    anemo.stop().await;
+
+    let set: [Arc<AtomicBool>; 2] = Default::default();
+    let state = set.clone();
+    let hs = in_front_of(&hs, move |method, path| {
+        let answer = |of: &AtomicBool, on, off| {
+            // Each change is to what it was not.
+            let is = match method {
+                "PUT" => !of.fetch_xor(true, Relaxed),
+                _ => of.load(Relaxed),
+            };
+            Some((200, if is { on } else { off }))
+        };
+        if path.ends_with("/capabilities") {
+            let may = r#"{"capabilities":{"m.account_moderation":{"suspend":true,"lock":true}}}"#;
+            Some((200, may))
+        } else if path.contains("/admin/suspend/") {
+            answer(&state[0], r#"{"suspended":true}"#, r#"{"suspended":false}"#)
+        } else if path.contains("/admin/lock/") {
+            answer(&state[1], r#"{"locked":true}"#, r#"{"locked":false}"#)
+        } else {
+            None
+        }
+    })
+    .await;
+    let anemo = Anemo::sign_in(&hs, &admin);
+    look_up(&anemo, &bob_id);
+    let account = told(&anemo, "Bob's account").await;
+    assert_eq!(
+        (account.suspended, account.locked),
+        (Some(false), Some(false))
+    );
+    let suspend = |suspended| AccountCommand::SetSuspended {
+        user: bob_id.clone(),
+        suspended,
+    };
+    let lock = |locked| AccountCommand::SetLocked {
+        user: bob_id.clone(),
+        locked,
+    };
+    for (command, suspended, locked) in [
+        (suspend(true), true, false),
+        (lock(true), true, true),
+        (suspend(false), false, true),
+        (lock(false), false, false),
+    ] {
+        let what = format!("{command:?}");
+        anemo.handle.send(command);
+        let account = told(&anemo, &what).await;
+        assert_eq!(
+            (account.suspended, account.locked),
+            (Some(suspended), Some(locked)),
+            "{what}"
+        );
+        assert_eq!(set[0].load(Relaxed), suspended);
+        assert_eq!(set[1].load(Relaxed), locked);
+    }
+    anemo.stop().await;
+}
+
 /// Whom to turn to about the server is asked where the homeserver is, as the
 /// server's name leads nowhere here.
 #[tokio::test(flavor = "multi_thread")]

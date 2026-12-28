@@ -134,6 +134,8 @@ enum Security {
     RoomSettingsPage(&'static str),
     /// Not a prompt: who is in the room.
     Members,
+    /// Not a prompt: one of them, to an administrator of the server.
+    ServerAccount,
     /// Not a prompt: the menu of a conversation in the list.
     RowMenu,
     /// Not a prompt: the ways to start a conversation.
@@ -1202,6 +1204,24 @@ const SHOTS: &[Shot] = &[
         security: Security::Members,
     },
     Shot {
+        name: "server-account",
+        width: 1100.,
+        height: 700.,
+        dark: false,
+        demo: true,
+        open: true,
+        security: Security::ServerAccount,
+    },
+    Shot {
+        name: "touch-server-account",
+        width: 390.,
+        height: 800.,
+        dark: true,
+        demo: true,
+        open: true,
+        security: Security::ServerAccount,
+    },
+    Shot {
         name: "row-menu",
         width: 1100.,
         height: 700.,
@@ -1446,6 +1466,7 @@ fn security_events(security: Security) -> Vec<BackendEvent> {
                 )),
             ]
         }
+        Security::ServerAccount => caelum_ui::demo::server_account(),
         Security::NewKey => vec![
             status(DeviceTrust::Verified, RecoveryStatus::Enabled),
             BackendEvent::Encryption(EncryptionEvent::RecoveryKey(
@@ -1489,6 +1510,10 @@ fn open_late(
             }
         }
         Security::Members => view.update(cx, |view, cx| view.demo_members(window, cx)),
+        Security::ServerAccount => {
+            let user = "@kofi:example.org";
+            view.update(cx, |view, cx| view.demo_account(user, window, cx))
+        }
         Security::SpaceSettings => view.update(cx, |view, cx| view.demo_space_settings(window, cx)),
         Security::Poll => view.update(cx, |view, cx| view.demo_poll(window, cx)),
         Security::Location => view.update(cx, |view, cx| view.demo_location(window, cx)),

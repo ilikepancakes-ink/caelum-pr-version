@@ -341,6 +341,7 @@ impl CaelumApp {
                     .children(pictures)
                     .children(pinned)
                     .children(self.render_own_name(info, window, cx))
+                    .children(self.render_info_account(info, cx))
                     .children(self.render_danger(info, cx))
                     .child(div().h(px(24.)))
                     .child(self.info_keep.apply(keyboard)),
@@ -683,6 +684,16 @@ impl CaelumApp {
                 }
                 info.section("Rooms in common".into()).child(list)
             })
+    }
+
+    /// What an administrator of the person's server does about their account
+    /// on it.
+    fn render_info_account(&self, info: &Info, cx: &Context<Self>) -> Option<gpui::Div> {
+        let user = info.other_person()?;
+        let account =
+            self.render_server_account(&user, &info.conversation.name, info.palette, cx)?;
+        let title = super::server_accounts::title(&user);
+        Some(info.section(title).child(account))
     }
 
     /// The name the user goes by in an XMPP group chat, or gives a contact.

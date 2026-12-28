@@ -190,6 +190,9 @@ pub(super) struct OpenConversation {
     pub folded: HashMap<String, Rc<HashSet<usize>>>,
     /// The undecryptable message whose explanation shows.
     pub decryption_help: Option<String>,
+    /// From where the person shown was seen is listed, to an administrator
+    /// of their server.
+    pub shows_seen: bool,
     /// Searches again once older messages have loaded.
     pub search_reload: bool,
 

@@ -81,6 +81,11 @@ impl Session {
             AccountCommand::RemoveAddress(address) => self.remove_address(address).await?,
             AccountCommand::SearchUsers(query) => self.search_users(query),
             AccountCommand::ListMutualRooms(user) => self.list_mutual_rooms(user)?,
+            AccountCommand::LookUpServerAccount(user) => self.look_up_account(user)?,
+            AccountCommand::SetSuspended { user, suspended } => {
+                self.suspend_account(user, suspended).await?
+            }
+            AccountCommand::SetLocked { user, locked } => self.lock_account(user, locked).await?,
         }
         Ok(())
     }

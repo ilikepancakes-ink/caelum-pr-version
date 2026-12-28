@@ -59,7 +59,10 @@ impl Session {
             | AccountCommand::ConfirmAddress { .. }
             | AccountCommand::CancelAddress
             | AccountCommand::RemoveAddress(_)
-            | AccountCommand::ListMutualRooms(_)) => {
+            | AccountCommand::ListMutualRooms(_)
+            | AccountCommand::LookUpServerAccount(_)
+            | AccountCommand::SetSuspended { .. }
+            | AccountCommand::SetLocked { .. }) => {
                 caelum_core::unsupported(Protocol::Xmpp, &command)
             }
         }

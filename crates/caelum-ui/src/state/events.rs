@@ -807,6 +807,12 @@ impl ChatState {
             AccountEvent::MutualRooms { user, rooms } => {
                 account.mutual_rooms.insert(user, rooms);
             }
+            AccountEvent::ServerAccount {
+                user,
+                account: found,
+            } => {
+                account.server_accounts.insert(user, found);
+            }
             AccountEvent::OwnPresence(presence) => account.presence = Some(presence),
             AccountEvent::TimeZone(zone) => account.time_zone = Some(zone),
             AccountEvent::SharesCalls(shares) => account.shares_calls = Some(shares),

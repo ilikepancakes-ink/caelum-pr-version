@@ -562,6 +562,12 @@ pub enum AccountEvent {
         user: String,
         rooms: Option<Vec<ConversationId>>,
     },
+    /// What the user, an administrator of the server, may know of someone's
+    /// account on it. Nothing comes for those who are none.
+    ServerAccount {
+        user: String,
+        account: ServerAccount,
+    },
     /// People whose messages and invitations the user does not see.
     IgnoredUsers(Vec<String>),
     /// The account's sessions, this device's first, answering

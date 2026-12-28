@@ -204,6 +204,7 @@ mod room_settings;
 mod rooms;
 mod row_menu;
 mod search;
+mod server_accounts;
 mod setup;
 mod share;
 mod shortcuts;
@@ -387,6 +388,7 @@ impl CaelumApp {
         self.open.confirm_leave = false;
         self.open.confirm = None;
         self.open.member = None;
+        self.open.shows_seen = false;
         self.open.panel = None;
         self.open.emoji = None;
         let (group, peer) = {
@@ -403,8 +405,12 @@ impl CaelumApp {
         if group {
             self.chat.update(cx, |chat, _| chat.list_members());
         } else if let Some(peer) = peer {
-            // A person's details show the rooms shared with them.
-            self.chat.update(cx, |chat, _| chat.list_mutual_rooms(peer));
+            // A person's details show the rooms shared with them, and what
+            // an administrator of their server may do about them.
+            self.chat.update(cx, |chat, _| {
+                chat.list_mutual_rooms(peer.clone());
+                chat.look_up_server_account(peer);
+            });
         }
         self.fill_details(window, cx);
         cx.notify();

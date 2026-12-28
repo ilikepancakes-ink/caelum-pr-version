@@ -794,6 +794,22 @@ pub enum AccountCommand {
     /// The rooms the user shares with a person (Matrix user ID); answered
     /// by `MutualRooms`.
     ListMutualRooms(String),
+    /// What the user is told as an administrator of the server about someone
+    /// else's account on it (Matrix); answered by `ServerAccount`, if there
+    /// is anything.
+    LookUpServerAccount(String),
+    /// Suspend someone's account on the user's server, or lift that
+    /// (Matrix); answered likewise.
+    SetSuspended {
+        user: String,
+        suspended: bool,
+    },
+    /// Lock someone's account on the user's server, or unlock it (Matrix);
+    /// answered likewise.
+    SetLocked {
+        user: String,
+        locked: bool,
+    },
     /// Stop or start seeing someone's messages and invitations.
     SetIgnored {
         user: String,

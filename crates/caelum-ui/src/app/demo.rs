@@ -201,6 +201,14 @@ impl CaelumApp {
         self.open_side(SideTab::Members, window, cx);
     }
 
+    /// Shows what an administrator of the server knows of someone in the
+    /// open conversation.
+    pub fn demo_account(&mut self, user: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_side(SideTab::Members, window, cx);
+        self.choose_member(user, cx);
+        self.open.shows_seen = true;
+    }
+
     /// Opens the menu of the call button, drawn at `at`.
     pub fn demo_call_menu(&mut self, at: Bounds<Pixels>, cx: &mut Context<Self>) {
         self.chat.update(cx, |chat, _| chat.demo_call_device());

@@ -41,6 +41,7 @@ impl Protocol {
             Protocol::Matrix => Capabilities {
                 user_directory: true,
                 mutual_rooms: true,
+                server_accounts: true,
                 image_packs: true,
                 own_stickers: false,
                 forwards_stickers: true,
@@ -92,6 +93,7 @@ impl Protocol {
             Protocol::Xmpp => Capabilities {
                 user_directory: true,
                 mutual_rooms: false,
+                server_accounts: false,
                 image_packs: true,
                 own_stickers: true,
                 forwards_stickers: false,
@@ -150,6 +152,8 @@ pub struct Capabilities {
     pub user_directory: bool,
     /// The server can tell which rooms the user shares with a person.
     pub mutual_rooms: bool,
+    /// The server's administrators can look after the accounts on it.
+    pub server_accounts: bool,
     /// Conversations have custom emoji or stickers.
     pub image_packs: bool,
     /// The sticker packs are the account's own: it can add those of others
@@ -262,6 +266,7 @@ impl Capabilities {
     pub const NONE: Capabilities = Capabilities {
         user_directory: false,
         mutual_rooms: false,
+        server_accounts: false,
         image_packs: false,
         own_stickers: false,
         forwards_stickers: false,
@@ -2390,6 +2395,30 @@ pub struct Device {
     pub current: bool,
     /// The account's identity vouches for it: `None` when unknown.
     pub verified: Option<bool>,
+}
+
+/// What an administrator of the homeserver is told of an account on it
+/// (Matrix).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ServerAccount {
+    /// It can read, but not write or join; `None` where the user can't
+    /// change that.
+    pub suspended: Option<bool>,
+    /// It can't be used at all; `None` where the user can't change that.
+    pub locked: Option<bool>,
+    /// From where it was used, the latest first; `None` where the server
+    /// does not say.
+    pub seen: Option<Vec<SeenFrom>>,
+}
+
+/// An address and an app that an account was used from.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SeenFrom {
+    pub ip: Option<String>,
+    /// What the app said it is.
+    pub user_agent: Option<String>,
+    /// When it last was, in milliseconds since the Unix epoch.
+    pub last_seen_ms: Option<i64>,
 }
 
 /// What to report to the homeserver's administrators.

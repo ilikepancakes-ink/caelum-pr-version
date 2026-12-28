@@ -56,6 +56,7 @@ mod reset;
 mod retention;
 mod revisions;
 mod search;
+mod server_accounts;
 mod sieve;
 mod space_order;
 mod spaces;
@@ -933,6 +934,8 @@ struct Session {
     live_locations: live_location::LiveLocations,
     calls: calls::Calls,
     in_call: in_call::InCall,
+    /// The server said that the user is none of its administrators.
+    no_admin: Arc<std::sync::atomic::AtomicBool>,
     /// Looks for expired messages again.
     retention_check: Arc<tokio::sync::Notify>,
     /// How long the opened rooms last kept messages, where they limit it.
@@ -1196,6 +1199,7 @@ impl Session {
             calls,
             in_call,
             retention: retention::follow(client_for_retention, retention_check.clone()),
+            no_admin: Arc::default(),
             retention_check,
             lifetimes: Default::default(),
             index_reach: tokio::sync::watch::channel(search::Reach::default()).1,

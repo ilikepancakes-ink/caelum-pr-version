@@ -49,6 +49,10 @@ pub(super) enum Confirm {
     SetLevel {
         user: String,
     },
+    /// Suspending someone's account on the user's server.
+    Suspend(String),
+    /// Locking it.
+    Lock(String),
     Encrypt,
     /// Deleting messages once they are this many milliseconds old.
     Expire(u64),

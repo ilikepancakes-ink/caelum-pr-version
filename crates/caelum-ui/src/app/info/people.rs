@@ -14,7 +14,7 @@ use gpui::{
 };
 
 use super::{CaelumApp, Detail, Info, SideTab};
-use crate::app::WIDE_LAYOUT;
+use crate::app::{WIDE_LAYOUT, server_accounts};
 use crate::layout::Edge as _;
 use crate::theme::{Palette, Type as _};
 use crate::widgets::{Face, RowsInSight, avatar_or_image, rows_in_sight, tag};
@@ -105,17 +105,56 @@ impl CaelumApp {
                 }))
                 .child(self.render_info_members(run.members, actions, cx))
                 .children(run.chosen.map(|member| {
-                    div().pl(px(40.)).pb_2().child(self.render_member_actions(
-                        member,
-                        &own_id,
-                        info.room(),
-                        ignored.contains(&member.id),
-                        palette,
-                        window,
-                        cx,
-                    ))
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .pl(px(40.))
+                        .pb_2()
+                        .child(self.render_member_actions(
+                            member,
+                            &own_id,
+                            info.room(),
+                            ignored.contains(&member.id),
+                            palette,
+                            window,
+                            cx,
+                        ))
+                        .children(
+                            self.render_server_account(&member.id, &member.name, palette, cx)
+                                .map(|account| {
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .gap_2()
+                                        .pt_1()
+                                        .child(
+                                            div()
+                                                .t_meta()
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(muted)
+                                                .child(server_accounts::title(&member.id)),
+                                        )
+                                        .child(account)
+                                }),
+                        )
                 }))
         }))
+    }
+
+    /// Shows what can be done about a member, or no longer does.
+    pub(in crate::app) fn choose_member(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.open.confirm = None;
+        self.open.shows_seen = false;
+        self.open.member = match self.open.member.as_deref() == Some(id) {
+            true => None,
+            false => Some(id.to_owned()),
+        };
+        if let Some(user) = self.open.member.clone() {
+            self.chat
+                .update(cx, |chat, _| chat.look_up_server_account(user));
+        }
+        cx.notify();
     }
 
     /// Members one under the other, by their places among all.
@@ -179,15 +218,7 @@ impl CaelumApp {
                 .when(actions, |d| {
                     d.cursor_pointer()
                         .hover(|s| s.bg(palette.accent))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.open.member = if this.open.member.as_ref() == Some(&id) {
-                                None
-                            } else {
-                                Some(id.clone())
-                            };
-                            this.open.confirm = None;
-                            cx.notify();
-                        }))
+                        .on_click(cx.listener(move |this, _, _, cx| this.choose_member(&id, cx)))
                 })
                 .child(avatar_or_image(
                     account.and_then(|a| {
