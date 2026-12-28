@@ -20,6 +20,7 @@ impl ChatState {
         let Some(account) = self.account_mut(&id) else {
             return;
         };
+        let of = id.clone();
         match event {
             BackendEvent::Timeline(event) => self.apply_timeline(id, event, cx),
             BackendEvent::Room(event) => {
@@ -116,6 +117,7 @@ impl ChatState {
             BackendEvent::Notify(notification) => self.notify(id, notification, cx),
             BackendEvent::Done(text) => self.set_notice(text, cx),
         }
+        self.follow_connection(&of, cx);
     }
 
     /// What happens in the messages of conversations and threads.

@@ -39,6 +39,16 @@ pub enum Connection {
     Offline(String),
 }
 
+/// How long an account is offline before its conversations say so: less is
+/// often a phone that changes networks.
+const LOST_FOR_LONG: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// A connection that is lost.
+struct Lost {
+    for_long: bool,
+    _wait: Task<()>,
+}
+
 /// Progress of a recovery step started from the UI.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum RecoveryTask {
@@ -140,6 +150,8 @@ pub struct Account {
     /// MXID or JID; what the user typed until the server confirms it.
     pub user_id: String,
     pub connection: Connection,
+    /// Set while the connection is lost.
+    lost: Option<Lost>,
     /// Short sync status line, empty when idle.
     pub status: String,
     /// `true` from login start until the first `LoggedIn`.
@@ -295,6 +307,15 @@ impl Account {
             Connection::Connecting | Connection::Online => self.status.clone(),
             Connection::Offline(reason) if reason.is_empty() => "Offline".to_owned(),
             Connection::Offline(reason) => format!("Offline: {reason}"),
+        }
+    }
+
+    /// Why the account is offline, once it has been for longer than it often
+    /// takes to connect again, and unless the user has to sign in.
+    pub fn offline_for_long(&self) -> Option<&str> {
+        match &self.connection {
+            Connection::Offline(why) if self.lost.as_ref().is_some_and(|l| l.for_long) => Some(why),
+            _ => None,
         }
     }
 
@@ -983,6 +1004,31 @@ impl ChatState {
         Ok(dir.join(stamp.to_string()))
     }
 
+    /// Notes when an account's connection is lost and back.
+    fn follow_connection(&mut self, id: &AccountId, cx: &mut Context<Self>) {
+        let Some(account) = self.account_mut(id) else {
+            return;
+        };
+        let lost = matches!(account.connection, Connection::Offline(_)) && account.ended.is_none();
+        if lost == account.lost.is_some() {
+            return;
+        }
+        let id = id.clone();
+        account.lost = lost.then(|| Lost {
+            for_long: false,
+            _wait: cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(LOST_FOR_LONG).await;
+                let _ = this.update(cx, |chat, cx| {
+                    let lost = chat.account_mut(&id).and_then(|a| a.lost.as_mut());
+                    if let Some(lost) = lost {
+                        lost.for_long = true;
+                        cx.notify();
+                    }
+                });
+            }),
+        });
+    }
+
     /// Shows `text` for a few seconds.
     pub fn set_notice(&mut self, text: String, cx: &mut Context<Self>) {
         self.notice = Some(text.clone());
@@ -1120,6 +1166,7 @@ impl ChatState {
             protocol,
             user_id,
             connection: Connection::Connecting,
+            lost: None,
             status: String::new(),
             signing_in,
             ended: None,
@@ -3760,6 +3807,7 @@ impl ChatState {
             protocol,
             user_id: user_id.to_owned(),
             connection: Connection::Connecting,
+            lost: None,
             status: String::new(),
             signing_in: false,
             ended: None,

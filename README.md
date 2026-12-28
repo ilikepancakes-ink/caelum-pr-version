@@ -53,6 +53,7 @@ What both apps do is below. Their READMEs say what each does besides:
   to it, the message it replies to and whom it mentions.
 - A message that was not sent says so, and **Try again** beside it sends it once
   more, encrypted if its conversation is.
+- While an account is offline, its conversations say so, and why.
 - **Forward** a message, its text, file or poll, to another conversation of the
   same account from the message's actions.
 - Search the open conversation from the magnifier in its header, and tap a

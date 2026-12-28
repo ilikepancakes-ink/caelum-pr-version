@@ -5961,3 +5961,45 @@ fn an_edit_leaves_the_reply_being_written(cx: &mut TestAppContext) {
         assert_eq!(app.composer.read(cx).value().as_ref(), "half");
     });
 }
+
+#[gpui::test]
+fn a_conversation_says_when_the_account_is_offline(cx: &mut TestAppContext) {
+    let (mut cx, _app, chat, _rx, _dir, id) = chat_fixture(cx);
+    let tell = |cx: &mut VisualTestContext, event| {
+        chat.update(cx, |chat, cx| chat.apply_test_event(id.clone(), event, cx));
+        cx.run_until_parked();
+        draw(cx);
+    };
+    let wait = |cx: &mut VisualTestContext, seconds| {
+        cx.executor().advance_clock(Duration::from_secs(seconds));
+        cx.run_until_parked();
+        draw(cx);
+    };
+    let lost = || BackendEvent::Disconnected("the server cannot be reached".into());
+    // Not for a moment only.
+    tell(&mut cx, lost());
+    wait(&mut cx, 1);
+    assert!(shown(&mut cx, "offline-bar").is_none());
+    tell(&mut cx, BackendEvent::Status(String::new()));
+    wait(&mut cx, 5);
+    assert!(shown(&mut cx, "offline-bar").is_none());
+
+    tell(&mut cx, lost());
+    // Failing to connect again does not start the wait anew.
+    wait(&mut cx, 2);
+    tell(&mut cx, lost());
+    wait(&mut cx, 2);
+    assert!(shown(&mut cx, "offline-bar").is_some());
+    tell(&mut cx, BackendEvent::Status("Connecting…".into()));
+    assert!(shown(&mut cx, "offline-bar").is_some());
+    tell(&mut cx, BackendEvent::Status(String::new()));
+    assert!(shown(&mut cx, "offline-bar").is_none());
+
+    // Signing in again has a place of its own.
+    tell(
+        &mut cx,
+        BackendEvent::SessionEnded(caelum_core::SessionEnd::DeviceKept),
+    );
+    wait(&mut cx, 5);
+    assert!(shown(&mut cx, "offline-bar").is_none());
+}

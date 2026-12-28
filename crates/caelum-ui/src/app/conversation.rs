@@ -485,6 +485,7 @@ impl CaelumApp {
             .is_some_and(|e| e.device == DeviceTrust::Verified);
         let typing = chat.active_timeline().and_then(|t| typing_line(&t.typing));
         let ended = account.ended.map(|_| account.id.clone());
+        let offline = render_offline(account, palette);
         let past = chat.shown_past().map(|past| past.from_ms);
         let room = details
             .and_then(|d| d.room.as_ref())
@@ -513,6 +514,7 @@ impl CaelumApp {
                 },
             )
             .child(self.render_header(conversation, details, palette, narrow, window, cx))
+            .children(offline)
             .children(self.render_call_stage(cx))
             .children(self.render_ongoing_call(palette, cx))
             .children(self.render_contact_banner(conversation, own_verified, palette, cx))
@@ -1272,6 +1274,20 @@ fn loading_history(palette: &Palette) -> gpui::Div {
                 .child(icon(Icon::Loader, 12., palette.muted_foreground))
                 .child("Loading history…"),
         )
+}
+
+/// Under the header while the account is offline, as phones show the list
+/// and how the account is connected elsewhere.
+fn render_offline(account: &crate::state::Account, palette: &Palette) -> Option<gpui::Div> {
+    let why = crate::errors::readable(account.offline_for_long()?);
+    let text = match why.trim_end_matches('.') {
+        "" => "You are offline.".to_owned(),
+        why => format!("You are offline: {why}."),
+    };
+    Some(
+        notice(Tone::Warning, Icon::CloudOff, text, Vec::new(), palette)
+            .debug_selector(|| "offline-bar".into()),
+    )
 }
 
 /// The words, and their icon, for a conversation without messages.
