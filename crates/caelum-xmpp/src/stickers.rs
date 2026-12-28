@@ -967,7 +967,8 @@ impl Session {
                     key: None,
                     thumbnail: None,
                 };
-                crate::media::upload(&http, &slot.put.url, &headers, bytes, &file.mime).await?;
+                crate::media::upload(&http, &slot.put.url, &headers, bytes, &file.mime, None)
+                    .await?;
                 anyhow::Ok(share)
             };
             let result = result

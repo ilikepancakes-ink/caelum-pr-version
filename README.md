@@ -60,7 +60,8 @@ What both apps do is below. Their READMEs say what each does besides:
 - The pointer on a reaction shows who sent it, and **Who reacted** in the
   message's menu lists everyone who did.
 - Files to send show in the composer first, pictures as such. The attach button
-  takes several at once, and they can be dropped or pasted there too.
+  takes several at once, and they can be dropped or pasted there too. A file on
+  its way says how much of it is uploaded, except in the browser version.
 - **Forward** a message, its text, file or poll, to another conversation of the
   same account from the message's actions.
 - Search the open conversation from the magnifier in its header, and tap a

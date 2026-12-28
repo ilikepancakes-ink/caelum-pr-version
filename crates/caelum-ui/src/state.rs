@@ -741,6 +741,9 @@ pub struct ChatState {
     /// How far attachments of the open conversation have downloaded, by
     /// message id: bytes received, and the size where known.
     downloads: HashMap<String, (u64, Option<u64>)>,
+    /// How far files of the open conversation have uploaded, by message id:
+    /// how much is sent, and of how much.
+    uploads: HashMap<String, (u64, u64)>,
     /// Attachments being saved, by the path they go to: their message ids.
     saving: HashMap<PathBuf, String>,
     /// Conversations with a system notification showing.
@@ -888,6 +891,7 @@ impl ChatState {
             asked_pictures: HashSet::new(),
             uncovered: HashSet::new(),
             downloads: HashMap::new(),
+            uploads: HashMap::new(),
             saving: HashMap::new(),
             notified: HashSet::new(),
             can_scan_qr: Arc::new(can_scan_qr.into()),
@@ -1369,6 +1373,7 @@ impl ChatState {
         self.asked_pictures.clear();
         self.uncovered.clear();
         self.downloads.clear();
+        self.uploads.clear();
         cx.emit(ChatEvent::TimelineChanged(
             account_id.clone(),
             conversation.clone(),
@@ -1417,6 +1422,7 @@ impl ChatState {
             self.asked_pictures.clear();
             self.uncovered.clear();
             self.downloads.clear();
+            self.uploads.clear();
             cx.emit(ChatEvent::TimelineChanged(
                 account_id.clone(),
                 conversation.clone(),
@@ -2085,6 +2091,7 @@ impl ChatState {
         self.asked_pictures.clear();
         self.uncovered.clear();
         self.downloads.clear();
+        self.uploads.clear();
         self.search = None;
         cx.notify();
     }
@@ -2486,6 +2493,15 @@ impl ChatState {
     /// known.
     pub fn download(&self, message_id: &str) -> Option<(u64, Option<u64>)> {
         self.downloads.get(message_id).copied()
+    }
+
+    /// What to say of a file of the open conversation that is being sent:
+    /// how far it has come, where that is known.
+    pub fn uploading(&self, message_id: &str) -> String {
+        match self.uploads.get(message_id) {
+            Some((sent, total)) => format!("Uploading… {}%", sent * 100 / total),
+            None => "Uploading…".to_owned(),
+        }
     }
 
     /// A save finished or failed: its download no longer shows.

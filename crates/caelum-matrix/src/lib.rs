@@ -44,6 +44,7 @@ mod policies;
 mod policy_server;
 mod poll;
 mod preview;
+mod progress;
 mod push;
 mod qr_login;
 mod recent_emoji;
@@ -1261,6 +1262,7 @@ impl Session {
         let mut updates = self.client.subscribe_to_all_room_updates();
         let mut unread = threads::Unread::restore(&self.client).await;
         self.sync.start().await;
+        self.client.send_queue().enable_upload_progress(true);
         // What was still to be sent when the app closed.
         self.client.send_queue().set_enabled(true).await;
         let mut sync_state = self.sync.state();
@@ -1943,6 +1945,8 @@ impl Session {
         let fetcher = timeline.clone();
         let mut sieve = self.sieve(&room);
         let mut waiting = self.uploads.waiting();
+        let mut uploaded = self.uploads.progress();
+        let mut progress = progress::Progress::new(events.clone(), id.clone());
         let task = caelum_core::rt::spawn(async move {
             // Dropping the guard (when the task ends) stops typing updates.
             let _typing_guard = _typing_guard;
@@ -1968,8 +1972,12 @@ impl Session {
                 tokio::select! {
                     diffs = stream.next() => {
                         let Some(diffs) = diffs else { break };
+                        let only_progress = progress.took(&diffs, &items);
                         for diff in diffs {
                             diff.apply(&mut items);
+                        }
+                        if only_progress {
+                            continue;
                         }
                         name_readers(&room, &items, &shown.own.user, &mut shown.readers).await;
                         if !events.send(shown.reset(&items, &sieve, &waiting.borrow())) {
@@ -1989,6 +1997,9 @@ impl Session {
                         if !events.send(shown.reset(&items, &sieve, &current)) {
                             break;
                         }
+                    }
+                    Ok(()) = uploaded.changed() => {
+                        progress.follow(&uploaded.borrow_and_update(), &items);
                     }
                     // Something may have become of a call.
                     Some(came) = about_calls.next() => {
@@ -2304,6 +2315,8 @@ impl Session {
         let (id, first) = (conversation.clone(), root.clone());
         let mut sieve = self.sieve(&room);
         let mut waiting = self.uploads.waiting();
+        let mut uploaded = self.uploads.progress();
+        let mut progress = progress::Progress::new(events.clone(), id.clone());
         // In a room the user is not in, the SDK knows nobody's name.
         let names = self.visit_to(&conversation).map(visit::OpenVisit::names);
         let names = names.unwrap_or_default();
@@ -2341,8 +2354,12 @@ impl Session {
                 tokio::select! {
                     diffs = stream.next() => {
                         let Some(diffs) = diffs else { break };
+                        let only_progress = progress.took(&diffs, &items);
                         for diff in diffs {
                             diff.apply(&mut items);
+                        }
+                        if only_progress {
+                            continue;
                         }
                         name_readers(&there, &items, &user, &mut readers).await;
                         if !send(&items, &readers, &sieve, &waiting.borrow()) {
@@ -2367,6 +2384,9 @@ impl Session {
                         if !send(&items, &readers, &sieve, &current) {
                             break;
                         }
+                    }
+                    Ok(()) = uploaded.changed() => {
+                        progress.follow(&uploaded.borrow_and_update(), &items);
                     }
                 }
             }

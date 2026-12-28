@@ -1439,12 +1439,20 @@ pub fn file_of(id: &str) -> (&str, usize) {
         .unwrap_or((id, 0))
 }
 
+/// The id of file `n` of a message, as [`file_of`] reads it.
+pub fn file_id(message: &str, n: usize) -> String {
+    match n {
+        0 => message.to_owned(),
+        n => format!("{message}{FILE_MARK}{n}"),
+    }
+}
+
 impl Message {
     /// Each file after the first as a message of its own, with an id that
     /// backends load and save that file by.
     pub fn further_files(&self) -> impl Iterator<Item = Message> + '_ {
         self.more_files.iter().zip(1..).map(|(file, n)| Message {
-            id: format!("{}{FILE_MARK}{n}", self.id),
+            id: file_id(&self.id, n),
             body: String::new(),
             formatted: None,
             previewed: PreviewedLink::default(),

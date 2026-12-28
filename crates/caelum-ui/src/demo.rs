@@ -573,6 +573,53 @@ pub fn threads() -> BackendEvent {
     })
 }
 
+/// A picture and a file of the user on their way to the design review room,
+/// and how far they are.
+pub fn uploads() -> Vec<BackendEvent> {
+    let conversation = ConversationId("!design:example.org".into());
+    let sending = |id: &str, body: &str, attachment| {
+        let mut m = message(id, "@me:example.org", "Me", body, 0, true);
+        m.state = MessageState::Sending;
+        m.attachment = Some(attachment);
+        m
+    };
+    let picture = Attachment {
+        kind: AttachmentKind::Image,
+        name: "evening.bmp".into(),
+        mime: Some("image/bmp".into()),
+        size: Some(4_800_000),
+        dimensions: Some((320, 200)),
+        ..Default::default()
+    };
+    let file = Attachment {
+        kind: AttachmentKind::File,
+        name: "release-notes.pdf".into(),
+        mime: Some("application/pdf".into()),
+        size: Some(1_300_000),
+        ..Default::default()
+    };
+    let progress = |message_id: &str, sent| {
+        BackendEvent::Media(caelum_core::MediaEvent::UploadProgress {
+            conversation: conversation.clone(),
+            message_id: message_id.into(),
+            sent,
+            total: 100,
+        })
+    };
+    vec![
+        TimelineEvent::MessagesUpserted {
+            conversation: conversation.clone(),
+            messages: vec![
+                sending("up1", "And one for the evening", picture),
+                sending("up2", "", file),
+            ],
+        }
+        .into(),
+        progress("up1", 42),
+        progress("up2", 8),
+    ]
+}
+
 /// The design review room's picture failing to load.
 pub fn failed_picture() -> BackendEvent {
     BackendEvent::Media(MediaEvent::Media {

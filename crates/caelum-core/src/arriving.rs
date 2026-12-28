@@ -2,7 +2,7 @@
 // Additional permission under AGPLv3 section 7: see LICENSE-EXCEPTION.md.
 
 //! Files whose start can be used while the rest still downloads, and
-//! telling the UI how far a download has come.
+//! telling the UI how far a download or an upload has come.
 
 use std::fmt;
 use std::fs::File;
@@ -14,8 +14,23 @@ use web_time::{Duration, Instant};
 
 use crate::{ConversationId, EventSink, MediaEvent};
 
-/// How often the UI hears how far a download has come.
+/// How often the UI hears how far a download or an upload has come.
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
+
+/// Keeps the UI from hearing of every few bytes of a download or an upload.
+#[derive(Default)]
+pub struct Pace(Option<Instant>);
+
+impl Pace {
+    /// Whether the UI may hear again, which it then does.
+    pub fn is_due(&mut self) -> bool {
+        let due = self.0.is_none_or(|at| at.elapsed() >= PROGRESS_INTERVAL);
+        if due {
+            self.0 = Some(Instant::now());
+        }
+        due
+    }
+}
 
 /// A file on its way, which a [`Sender`] adds to.
 pub struct Arriving {
@@ -231,7 +246,7 @@ pub struct Download {
     pub events: EventSink,
     pub conversation: ConversationId,
     pub message_id: String,
-    reported: Option<Instant>,
+    pace: Pace,
 }
 
 impl Download {
@@ -240,20 +255,16 @@ impl Download {
             events,
             conversation,
             message_id,
-            reported: None,
+            pace: Pace::default(),
         }
     }
 
     /// `received` bytes are here, of `total` where that is known. The UI
     /// only hears so often.
     pub fn report(&mut self, received: u64, total: Option<u64>) {
-        if self
-            .reported
-            .is_some_and(|at| at.elapsed() < PROGRESS_INTERVAL)
-        {
+        if !self.pace.is_due() {
             return;
         }
-        self.reported = Some(Instant::now());
         self.events.send(MediaEvent::DownloadProgress {
             conversation: self.conversation.clone(),
             message_id: self.message_id.clone(),

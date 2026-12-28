@@ -80,6 +80,8 @@ enum Security {
     DetailedList,
     /// A conversation of an account that is offline.
     Offline,
+    /// Files on their way to the server.
+    Uploads,
     /// Not a prompt: an XMPP chat with a delivered and a read message.
     XmppChat,
     Numbers,
@@ -205,6 +207,15 @@ const SHOTS: &[Shot] = &[
         demo: true,
         open: true,
         security: Security::WhoReacted,
+    },
+    Shot {
+        name: "uploads",
+        width: 1100.,
+        height: 700.,
+        dark: false,
+        demo: true,
+        open: true,
+        security: Security::Uploads,
     },
     Shot {
         name: "message-buttons",
@@ -1292,6 +1303,7 @@ fn security_events(security: Security) -> Vec<BackendEvent> {
         | Security::Viewer
         | Security::Pointed
         | Security::Offline
+        | Security::Uploads
         | Security::DetailedList
         | Security::NotCreated
         | Security::MessageMenu
@@ -1462,6 +1474,7 @@ fn open_late(
         Security::NotCreated => view.update(cx, |view, cx| view.demo_not_created(window, cx)),
         Security::DetailedList => view.update(cx, |view, cx| view.demo_detailed_list(cx)),
         Security::Offline => view.update(cx, |view, cx| view.demo_offline(cx)),
+        Security::Uploads => view.update(cx, |view, cx| view.demo_uploads(cx)),
         Security::Playing => view.update(cx, |view, cx| view.demo_playing(cx)),
         Security::About => view.update(cx, |view, cx| view.demo_about(cx)),
         Security::Licenses => view.update(cx, |view, cx| view.demo_licenses(None, cx)),

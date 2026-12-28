@@ -1163,6 +1163,20 @@ fn downloads_show_until_the_file_is_saved(cx: &mut TestAppContext) {
         };
         chat.apply(id.clone(), progress(&room, 250), cx);
         assert_eq!(chat.download("1"), Some((250, Some(1000))));
+        let uploaded = |sent| {
+            BackendEvent::Media(MediaEvent::UploadProgress {
+                conversation: room.clone(),
+                message_id: "2".into(),
+                sent,
+                total: 400,
+            })
+        };
+        assert_eq!(chat.uploading("2"), "Uploading…");
+        chat.apply(id.clone(), uploaded(100), cx);
+        assert_eq!(chat.uploading("2"), "Uploading… 25%");
+        // All of it is sent, but the server has yet to say it is there.
+        chat.apply(id.clone(), uploaded(400), cx);
+        assert_eq!(chat.uploading("2"), "Uploading…");
         // Another conversation's download is not this one's.
         chat.apply(id.clone(), progress(&other, 900), cx);
         assert_eq!(chat.download("1"), Some((250, Some(1000))));

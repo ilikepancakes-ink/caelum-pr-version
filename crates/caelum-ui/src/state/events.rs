@@ -574,6 +574,21 @@ impl ChatState {
                     self.downloads.insert(message_id, (received, total));
                 }
             }
+            MediaEvent::UploadProgress {
+                conversation,
+                message_id,
+                sent,
+                total,
+            } => {
+                if is_active && active_conversation.as_ref() == Some(&conversation) {
+                    if sent < total {
+                        self.uploads.insert(message_id, (sent, total));
+                    } else {
+                        // Now the server has to take it.
+                        self.uploads.remove(&message_id);
+                    }
+                }
+            }
             MediaEvent::Arriving { path, file } => cx.emit(ChatEvent::Arriving(path, file)),
             MediaEvent::Saved(path) => {
                 self.save_ended(&path);

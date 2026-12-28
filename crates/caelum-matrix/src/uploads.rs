@@ -9,6 +9,7 @@
 //! on after a restart. Until it is done, the message shows as sending.
 
 use std::collections::{HashMap, HashSet};
+use std::convert::Infallible;
 use std::io::Read as _;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -16,7 +17,7 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result, anyhow, bail};
 use caelum_core::rt::JoinHandle;
-use caelum_core::{EventSink, Message, MessageState};
+use caelum_core::{EventSink, Message, MessageState, Pace};
 use matrix_sdk::attachment::{AttachmentInfo, Thumbnail};
 use matrix_sdk::config::RequestConfig;
 use matrix_sdk::media::{MediaFormat, MediaRequestParameters};
@@ -41,6 +42,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{Semaphore, broadcast, watch};
 
 use crate::error::SdkResult as _;
+use crate::progress::Share;
 
 /// Smaller files are there soon enough either way.
 const LARGE: usize = 1024 * 1024;
@@ -150,6 +152,8 @@ struct Inner {
     /// As in the state store.
     files: tokio::sync::Mutex<Vec<File>>,
     waiting: watch::Sender<Waiting>,
+    /// How far the ones on their way have come.
+    progress: watch::Sender<HashMap<OwnedMxcUri, Share>>,
     running: Mutex<HashMap<OwnedMxcUri, JoinHandle<()>>>,
     turns: Semaphore,
     /// The server does not do this.
@@ -167,6 +171,7 @@ impl Uploads {
             client,
             events,
             waiting: watch::channel(waiting(&files)).0,
+            progress: watch::channel(HashMap::new()).0,
             files: tokio::sync::Mutex::new(files.clone()),
             running: Mutex::default(),
             turns: Semaphore::new(AT_ONCE),
@@ -184,6 +189,11 @@ impl Uploads {
 
     pub(crate) fn waiting(&self) -> watch::Receiver<Waiting> {
         self.0.waiting.subscribe()
+    }
+
+    /// How far the files on their way have come, by where they are going.
+    pub(crate) fn progress(&self) -> watch::Receiver<HashMap<OwnedMxcUri, Share>> {
+        self.0.progress.subscribe()
     }
 
     /// Stops, to go on another time.
@@ -390,6 +400,8 @@ impl Inner {
 
     /// Nothing is left to do for the file at `uri`.
     async fn forget(&self, uri: &MxcUri) -> Option<File> {
+        self.progress
+            .send_if_modified(|files| files.remove(uri).is_some());
         let mut found = None;
         self.change(|files| {
             if let Some(ix) = files.iter().position(|file| *file.uri == *uri) {
@@ -466,7 +478,25 @@ impl Inner {
             let mut request = create_content_async::v3::Request::from_url(&file.uri, bytes)?;
             request.content_type = Some(file.mime.clone());
             let once = RequestConfig::new().disable_retry().timeout(slowest);
-            let e = match self.client.send(request).with_request_config(once).await {
+            let mut sending = self.client.send(request).with_request_config(once);
+            let mut sent = sending.subscribe_to_send_progress();
+            let tell = async {
+                let mut pace = Pace::default();
+                while let Some(sent) = sent.next().await {
+                    if pace.is_due() {
+                        let share = (sent.current as u64, sent.total as u64);
+                        self.progress.send_modify(|files| {
+                            files.insert(file.uri.clone(), share);
+                        });
+                    }
+                }
+                std::future::pending::<Infallible>().await
+            };
+            let answer = tokio::select! {
+                answer = sending => answer,
+                never = tell => match never {},
+            };
+            let e = match answer {
                 Ok(_) => return Ok(()),
                 Err(e) => e,
             };

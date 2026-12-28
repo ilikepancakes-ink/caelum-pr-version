@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::{Result, anyhow, bail};
-use caelum_core::{Arriving, Download, MediaEvent};
+use caelum_core::{Arriving, ConversationId, Download, EventSink, MediaEvent, Pace};
 use caelum_omemo::payload::{FileKey, open_file};
 
 use crate::sharing::{self, Remote};
@@ -198,6 +198,13 @@ async fn fetch(
     Ok(arrived.finish())
 }
 
+/// Whose file an upload is, to tell the UI how far it has come.
+pub struct Upload {
+    pub events: EventSink,
+    pub conversation: ConversationId,
+    pub message_id: String,
+}
+
 /// Uploads a file to the PUT URL of an upload slot, with the headers the
 /// slot names. Only the headers XEP-0363 allows are sent.
 pub async fn upload(
@@ -206,10 +213,22 @@ pub async fn upload(
     headers: &[(&'static str, String)],
     body: Vec<u8>,
     mime: &str,
+    watch: Option<Upload>,
 ) -> Result<()> {
     if !put_url.starts_with("https://") {
         bail!("the server offered an upload address without HTTPS");
     }
+    put(client, put_url, headers, body, mime, watch).await
+}
+
+async fn put(
+    client: &reqwest::Client,
+    put_url: &str,
+    headers: &[(&'static str, String)],
+    body: Vec<u8>,
+    mime: &str,
+    watch: Option<Upload>,
+) -> Result<()> {
     let mut request = client
         .put(put_url)
         .header(reqwest::header::CONTENT_TYPE, mime)
@@ -221,8 +240,44 @@ pub async fn upload(
         }
         request = request.header(*name, value);
     }
+    let body = match watch {
+        Some(watch) => watched(body, watch),
+        None => body.into(),
+    };
     request.body(body).send().await?.error_for_status()?;
     Ok(())
+}
+
+/// `body` in parts, telling the UI as each is on its way.
+#[cfg(not(target_family = "wasm"))]
+fn watched(body: Vec<u8>, watch: Upload) -> reqwest::Body {
+    /// Small enough for a slow connection.
+    const PART: usize = 16 * 1024;
+    let total = body.len() as u64;
+    let mut rest = bytes::Bytes::from(body);
+    let mut pace = Pace::default();
+    let parts = std::iter::from_fn(move || {
+        if rest.is_empty() {
+            return None;
+        }
+        let part = rest.split_to(rest.len().min(PART));
+        if pace.is_due() {
+            watch.events.send(MediaEvent::UploadProgress {
+                conversation: watch.conversation.clone(),
+                message_id: watch.message_id.clone(),
+                sent: total - rest.len() as u64,
+                total,
+            });
+        }
+        Some(Ok::<_, std::convert::Infallible>(part))
+    });
+    reqwest::Body::wrap_stream(futures_util::stream::iter(parts))
+}
+
+/// The browser takes a file as a whole, and does not say how far it is.
+#[cfg(target_family = "wasm")]
+fn watched(body: Vec<u8>, _: Upload) -> reqwest::Body {
+    body.into()
 }
 
 #[cfg(test)]
@@ -284,6 +339,50 @@ mod tests {
             });
             assert_eq!(arriving, early);
         }
+    }
+
+    #[tokio::test]
+    async fn an_upload_says_how_far_it_is_and_arrives_whole() {
+        use std::io::{Read as _, Write as _};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let (mut head, mut body) = (Vec::new(), vec![0; 100_000]);
+            while !head.ends_with(b"\r\n\r\n") {
+                let mut byte = [0];
+                stream.read_exact(&mut byte).unwrap();
+                head.push(byte[0]);
+            }
+            stream.read_exact(&mut body).unwrap();
+            let answer = "HTTP/1.1 201 Created\r\nContent-Length: 0\r\n\r\n";
+            stream.write_all(answer.as_bytes()).unwrap();
+            (String::from_utf8(head).unwrap().to_lowercase(), body)
+        });
+        let body: Vec<u8> = (0..100_000u32).map(|n| n as u8).collect();
+        let (sender, received) = async_channel::unbounded();
+        let account = caelum_core::AccountId::generate(caelum_core::Protocol::Xmpp);
+        let watch = Upload {
+            events: EventSink::new(account, sender),
+            conversation: ConversationId("bo@example.org".into()),
+            message_id: "m1".into(),
+        };
+        let url = format!("http://{address}/clip.mp4");
+        put(&client(), &url, &[], body.clone(), "video/mp4", Some(watch))
+            .await
+            .unwrap();
+        let (head, arrived) = server.join().unwrap();
+        // Servers refuse an upload that does not say how large it is.
+        assert!(head.contains("content-length: 100000"), "{head}");
+        assert!(!head.contains("transfer-encoding"), "{head}");
+        assert!(arrived == body);
+        let Ok((_, caelum_core::BackendEvent::Media(first))) = received.try_recv() else {
+            panic!("no progress");
+        };
+        let MediaEvent::UploadProgress { sent, total, .. } = first else {
+            panic!("{first:?}");
+        };
+        assert_eq!((sent, total), (16 * 1024, 100_000));
     }
 
     #[test]

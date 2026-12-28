@@ -1242,7 +1242,7 @@ impl CaelumApp {
                     let blurred = blurred(attachment, w, h);
                     let progress = match self.chat.read(cx).download(&message.id) {
                         _ if message.state == MessageState::Sending => {
-                            Some("Uploading…".to_owned())
+                            Some(self.chat.read(cx).uploading(&message.id))
                         }
                         Some((received, total)) => Some(format!(
                             "Loading image… {}",
@@ -1271,7 +1271,7 @@ impl CaelumApp {
         }
         let download = self.chat.read(cx).download(&message.id);
         let detail = match (attachment.size, message.state) {
-            (_, MessageState::Sending) => "Uploading…".to_owned(),
+            (_, MessageState::Sending) => self.chat.read(cx).uploading(&message.id),
             _ if let Some((received, total)) = download => {
                 format!("Downloading… {}", media::progress(received, total))
             }

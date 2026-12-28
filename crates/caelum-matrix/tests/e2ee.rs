@@ -9899,8 +9899,13 @@ async fn large_files_follow_their_messages() {
     }
     // In whichever order.
     let mut going: Vec<&ConversationId> = rooms.iter().map(|(_, id)| id).collect();
+    let mut progress = None;
     anemo
         .expect("the files sent", |e| {
+            if let BackendEvent::Media(MediaEvent::UploadProgress { sent, total, .. }) = e {
+                assert!(sent <= total);
+                progress = Some(*total);
+            }
             let BackendEvent::Timeline(TimelineEvent::TimelineReset {
                 conversation,
                 messages,
@@ -9916,6 +9921,8 @@ async fn large_files_follow_their_messages() {
             going.is_empty().then_some(())
         })
         .await;
+    // How far they were was told meanwhile.
+    assert_eq!(progress, Some(data.len() as u64));
 
     // One the server will not have after all is deleted.
     status.store(403, Ordering::Relaxed);

@@ -1959,6 +1959,7 @@ impl Session {
         let http = self.http.clone();
         let done = self.internal_tx.clone();
         let stills = self.ctx.read_still.clone();
+        let events = self.ctx.events.clone();
         caelum_core::rt::spawn(async move {
             let headers: Vec<(&'static str, String)> = slot
                 .put
@@ -2001,7 +2002,12 @@ impl Session {
                     Some(_) => ENCRYPTED_MIME,
                     None => &upload.file.mime,
                 };
-                media::upload(&http, &slot.put.url, &headers, body, mime).await?;
+                let watch = media::Upload {
+                    events,
+                    conversation: ConversationId(upload.conversation.to_string()),
+                    message_id: upload.id.clone(),
+                };
+                media::upload(&http, &slot.put.url, &headers, body, mime, Some(watch)).await?;
                 anyhow::Ok(Share {
                     name: upload.file.name.clone(),
                     mime: upload.file.mime.clone(),

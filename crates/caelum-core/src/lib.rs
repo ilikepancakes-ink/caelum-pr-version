@@ -38,7 +38,7 @@ pub use app::{
     ANEMO, AppInfo, Backend, BackendFuture, ChatLink, VIREO, app, chat_link, licenses,
     live_share_until, run_account, set_licenses, start_app,
 };
-pub use arriving::{Arriving, Download, Part};
+pub use arriving::{Arriving, Download, Pace, Part};
 pub use backend::{
     AccountHandle, BackendContext, BackendTask, EventSink, Runtime, StartMode, account_channels,
     unsupported,

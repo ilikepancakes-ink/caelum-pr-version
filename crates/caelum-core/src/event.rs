@@ -400,6 +400,15 @@ pub enum MediaEvent {
         received: u64,
         total: Option<u64>,
     },
+    /// How far the upload of a file of a message has come, while that is
+    /// being sent: so many of `total` bytes, or of other parts where the
+    /// protocol's library counts those. The browser does not tell.
+    UploadProgress {
+        conversation: ConversationId,
+        message_id: String,
+        sent: u64,
+        total: u64,
+    },
     /// The file `SaveMedia` asked for `early` at this path is on its way.
     /// Never sent for an encrypted one, which only shows once whole that
     /// nobody changed it.

@@ -960,8 +960,10 @@ impl CaelumApp {
                     format_duration(d)
                 )
             }
+            (_, _) if message.state == MessageState::Sending => {
+                self.chat.read(cx).uploading(&message.id)
+            }
             (_, Some(d)) => format_duration(d),
-            (_, None) if message.state == MessageState::Sending => "Uploading…".to_owned(),
             (_, None) => String::new(),
         };
         let sendable = !matches!(message.state, MessageState::Sending);

@@ -410,6 +410,17 @@ impl CaelumApp {
         self.chat.update(cx, |chat, cx| chat.demo_offline(cx));
     }
 
+    /// Sends a picture and a file, which are still on their way.
+    pub fn demo_uploads(&mut self, cx: &mut Context<Self>) {
+        let image = crate::demo::sample_image();
+        self.chat.update(cx, |chat, cx| {
+            for event in crate::demo::uploads() {
+                chat.demo_event(Protocol::Matrix, event, cx);
+            }
+            chat.demo_previews(&image, cx);
+        });
+    }
+
     /// Plays a voice message of a conversation that is not the open one.
     pub fn demo_playing(&mut self, cx: &mut Context<Self>) {
         self.play_elsewhere(cx);
