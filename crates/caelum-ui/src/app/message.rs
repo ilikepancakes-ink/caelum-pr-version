@@ -51,6 +51,10 @@ const TILE_GAP: f32 = 4.;
 /// message has room for 128 of these (see [`message_order`]).
 const CAPTION_TEXTS: u64 = 1 << 9;
 
+/// The widest that a message's text gets: the eye loses its place between
+/// longer lines.
+pub(super) const LINE: f32 = 760.;
+
 /// How high a reaction under a message is.
 const REACTION: f32 = 24.;
 
@@ -544,8 +548,10 @@ impl CaelumApp {
         // its own (see `selectable`).
         div()
             .id("body")
+            .debug_selector(|| format!("msg-text-{}", message.id))
             .when(cfg!(not(target_os = "android")), |d| d.focusable())
             .min_w_0()
+            .max_w(px(LINE))
             .t_body()
             .text_color(colors.text)
             .map(|d| match emoticons {

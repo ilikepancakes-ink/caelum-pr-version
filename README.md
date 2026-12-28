@@ -73,6 +73,7 @@ What both apps do is below. Their READMEs say what each does besides:
   The browser version leaves out some that are joined from others, such as
   couples, as it cannot draw them.
 - Spoilers: write `||like this||` to hide text until readers tap it.
+- A button on a block of code copies all of it.
 - **Voice and video calls**, from the handset in a conversation's header,
   which asks what kind of call. Whoever calls rings on all of your devices
   until you answer or decline on one. The call shows over its conversation, or

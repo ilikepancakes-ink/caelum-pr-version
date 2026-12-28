@@ -3640,6 +3640,28 @@ fn stickers_and_polls_are_forwarded(cx: &mut TestAppContext) {
     }
 }
 
+/// Lines stay short enough to read, however wide the window is.
+#[gpui::test]
+fn a_long_message_does_not_fill_a_wide_window(cx: &mut TestAppContext) {
+    let (mut cx, _app, chat, _rx, _dir, id) = chat_fixture(cx);
+    cx.simulate_resize(gpui::size(gpui::px(2000.), gpui::px(800.)));
+    let long = "a few words ".repeat(100);
+    let reset = TimelineEvent::TimelineReset {
+        conversation: ConversationId("!a:example.org".into()),
+        messages: vec![Message::text("m1", "@bo:example.org", &long, 1)],
+    };
+    chat.update(&mut cx, |chat, cx| {
+        chat.apply_test_event(id, reset.into(), cx)
+    });
+    draw(&mut cx);
+    let widest = gpui::px(super::message::LINE);
+    let text = cx.debug_bounds("msg-text-m1").unwrap();
+    assert!(text.size.width <= widest);
+    assert!(text.size.width > widest * 0.9);
+    let row = cx.debug_bounds("msg-content-m1").unwrap();
+    assert!(row.size.width > widest);
+}
+
 /// The menu lists who reacted, and leads back to what can be done.
 #[gpui::test]
 fn the_menu_says_who_reacted(cx: &mut TestAppContext) {

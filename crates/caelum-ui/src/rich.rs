@@ -10,20 +10,23 @@ use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
+use std::time::Duration;
 
 use crate::zoom::px;
 use caelum_core::markup::{Block, BlockKind, Rich, Style};
 use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, CursorStyle, Element, ElementId, FontStyle,
-    FontWeight, GlobalElementId, HighlightStyle, Hitbox, HitboxBehavior, Hsla, InspectorElementId,
-    InteractiveElement as _, IntoElement as _, LayoutId, MouseButton, MouseDownEvent, MouseUpEvent,
-    ParentElement as _, Pixels, Point, SharedString, StatefulInteractiveElement as _,
-    StrikethroughStyle, Styled as _, StyledText, UnderlineStyle, Window, div, point, size,
+    AnyElement, App, AvailableSpace, Bounds, ClipboardItem, CursorStyle, Element, ElementId,
+    FontStyle, FontWeight, GlobalElementId, HighlightStyle, Hitbox, HitboxBehavior, Hsla,
+    InspectorElementId, InteractiveElement as _, IntoElement, LayoutId, MouseButton,
+    MouseDownEvent, MouseUpEvent, ParentElement as _, Pixels, Point, RenderOnce, SharedString,
+    StatefulInteractiveElement as _, StrikethroughStyle, Styled as _, StyledText, Task,
+    UnderlineStyle, Window, div, point, size,
 };
 
 use crate::icons::{Icon, icon};
 use crate::images::Picture;
-use crate::theme::{EMOTICON_FAMILY, Type as _, legible};
+use crate::theme::{EMOTICON_FAMILY, Palette, Type as _, legible};
+use crate::widgets::{icon_button_in, target_size};
 
 /// Opens a link's address.
 pub type LinkHandler = Rc<dyn Fn(&str, &mut Window, &mut App)>;
@@ -122,19 +125,88 @@ pub fn render(
                         .border_l_2()
                         .border_color(colors.text.opacity(0.45))
                         .opacity(0.9),
-                    BlockKind::Code => cell
-                        .px_2()
-                        .py_1()
-                        .rounded(px(6.))
-                        .bg(colors.code)
-                        .font_family(mono.clone())
-                        // layout: the code font is wider than the text's
-                        .text_size(px(13.))
-                        .line_height(px(19.)),
+                    BlockKind::Code => {
+                        let copy = CopyCode {
+                            ix,
+                            code: block.text.clone().into(),
+                            color: colors.text,
+                        };
+                        let code = cell
+                            .flex_1()
+                            .px_2()
+                            .py_1()
+                            .font_family(mono.clone())
+                            // layout: the code font is wider than the text's
+                            .text_size(px(13.))
+                            .line_height(px(19.));
+                        div()
+                            .flex()
+                            .items_start()
+                            .min_w_0()
+                            .rounded(px(6.))
+                            .bg(colors.code)
+                            .child(code)
+                            .child(copy)
+                    }
                 };
                 cell.ml(indent(block)).into_any_element()
             }),
     )
+}
+
+/// How large the button that copies a code block shows: the block with one
+/// line of code is no taller for it.
+const COPY: f32 = 27.;
+
+/// How long that button says that the code was copied.
+const COPIED: Duration = Duration::from_secs(2);
+
+/// The button beside a code block that copies all of it.
+#[derive(IntoElement)]
+struct CopyCode {
+    ix: usize,
+    code: SharedString,
+    color: Hsla,
+}
+
+impl RenderOnce for CopyCode {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Self { ix, code, color } = self;
+        // The time until the button is itself again.
+        let copied = window.use_keyed_state(("copied-code", ix), cx, |_, _| None::<Task<()>>);
+        let (sign, label) = if copied.read(cx).is_some() {
+            (Icon::Check, "Copied")
+        } else {
+            (Icon::Copy, "Copy code")
+        };
+        let palette = Palette::get(cx);
+        icon_button_in(
+            ("copy-code", ix),
+            sign,
+            14.,
+            color.opacity(0.7),
+            label,
+            &palette,
+            move |_, _, cx| {
+                // The message around the code must not also open its actions.
+                cx.stop_propagation();
+                cx.write_to_clipboard(ClipboardItem::new_string(code.to_string()));
+                copied.update(cx, |copied, cx| {
+                    *copied = Some(cx.spawn(async move |copied, cx| {
+                        cx.background_executor().timer(COPIED).await;
+                        let _ = copied.update(cx, |copied, cx| {
+                            *copied = None;
+                            cx.notify();
+                        });
+                    }));
+                    cx.notify();
+                });
+            },
+        )
+        .w(target_size(COPY))
+        .tap_height(COPY)
+        .debug_selector(move || format!("copy-code-{ix}"))
+    }
 }
 
 fn indent(block: &Block) -> Pixels {
@@ -845,6 +917,21 @@ mod tests {
         clicked.set(false);
         assert_eq!(copied(true), "before\nThe log\ninside\nNothing");
         assert_eq!(copied(true), "before\nThe log\nNothing");
+        assert!(!clicked.get());
+    }
+
+    #[gpui::test]
+    fn a_button_copies_a_whole_code_block(cx: &mut TestAppContext) {
+        let mut rich = Rich::plain("run this:");
+        let code = "cargo build\ncargo test";
+        rich.blocks.push(Block::new(BlockKind::Code, code));
+        let Opened {
+            mut cx, clicked, ..
+        } = open(rich, Pictures::default(), cx);
+        let button = cx.debug_bounds("copy-code-1").unwrap();
+        cx.simulate_click(button.center(), Modifiers::default());
+        let copied = cx.read_from_clipboard().and_then(|item| item.text());
+        assert_eq!(copied.as_deref(), Some(code));
         assert!(!clicked.get());
     }
 
