@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Additional permission under AGPLv3 section 7: see LICENSE-EXCEPTION.md.
 
-//! Going to a day in the open conversation: the calendar to pick it from, and
+//! Going to a day in the open conversation or thread: the calendar to pick it from, and
 //! the messages from then on, in place of the newest.
 
 use chrono::{Local, TimeZone as _};
@@ -50,6 +50,22 @@ fn start_of_day(year: i32, month: u32, day: u32) -> Option<i64> {
 }
 
 impl CaelumApp {
+    /// Whether the open conversation or thread can show its messages from a
+    /// day on.
+    pub(super) fn finds_days(&self, cx: &gpui::App) -> bool {
+        let chat = self.chat.read(cx);
+        let conversation = chat
+            .active()
+            .zip(chat.active_conversation.as_ref())
+            .and_then(|(account, id)| account.conversations.get(id));
+        chat.capabilities().finds_dates && conversation.is_some_and(|c| c.joined())
+    }
+
+    pub(super) fn close_days(&mut self) {
+        self.open.panel = None;
+        self.open.calendar = None;
+    }
+
     /// Shows the calendar to pick a day from.
     pub(super) fn pick_day(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let calendar = cx.new(|cx| {
@@ -78,12 +94,11 @@ impl CaelumApp {
         cx.notify();
     }
 
-    /// Shows the open conversation from this time on.
+    /// Shows the open conversation or thread from this time on.
     pub(super) fn go_to_day(&mut self, from_ms: i64, window: &mut Window, cx: &mut Context<Self>) {
-        self.open.panel = None;
-        self.open.calendar = None;
+        self.close_days();
         let chat = self.chat.read(cx);
-        let timeline = chat.active_timeline().filter(|_| chat.past.is_none());
+        let timeline = chat.active_timeline().filter(|_| !chat.shows_past());
         // Among the messages loaded already.
         let near = timeline.is_some_and(|t| {
             let oldest = t.messages().iter().map(|m| m.timestamp_ms).min();
@@ -138,7 +153,7 @@ impl CaelumApp {
     /// show, nor before them.
     pub(super) fn is_after_past(&self, sent_ms: Option<i64>, cx: &gpui::App) -> bool {
         let chat = self.chat.read(cx);
-        let Some(past) = chat.past.as_ref().filter(|_| chat.shows_past()) else {
+        let Some(past) = chat.shown_past() else {
             return false;
         };
         let oldest = past.timeline.messages().iter().map(|m| m.timestamp_ms);
@@ -247,8 +262,7 @@ impl CaelumApp {
                             "Close",
                             palette,
                             cx.listener(|this, _, _, cx| {
-                                this.open.panel = None;
-                                this.open.calendar = None;
+                                this.close_days();
                                 cx.notify();
                             }),
                         )),

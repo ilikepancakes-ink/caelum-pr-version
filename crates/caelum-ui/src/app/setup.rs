@@ -501,6 +501,9 @@ impl CaelumApp {
                     this.kept_alive = Some(signed_in);
                     this.hooks.keep_alive(signed_in);
                 }
+                if chat.read(cx).active_conversation.is_none() {
+                    this.messages.leave();
+                }
                 this.update_push(cx);
                 this.follow_image_packs(cx);
                 cx.notify()
@@ -541,10 +544,8 @@ impl CaelumApp {
                     }
                 }
             }
-            ChatEvent::ReadUpTo(account, conversation, event_id) => {
-                if self.chat.read(cx).is_open(account, conversation) {
-                    self.messages.read_up_to(event_id.clone());
-                }
+            ChatEvent::ReadUpTo(place, event_id) => {
+                self.messages.read_up_to(place, event_id.clone())
             }
             ChatEvent::PreviewChanged(account, conversation, message_id) => {
                 if self.chat.read(cx).is_open(account, conversation) {

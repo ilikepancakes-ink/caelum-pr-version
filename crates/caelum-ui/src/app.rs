@@ -293,13 +293,18 @@ pub struct CaelumApp {
 impl CaelumApp {
     /// Shows the messages the active timeline has now.
     fn sync_timeline(&mut self, cx: &mut Context<Self>) {
-        let messages = self
-            .chat
-            .read(cx)
+        let chat = self.chat.read(cx);
+        // Notifications and links open conversations and threads as well.
+        if let Some(place) = chat.place().filter(|place| !self.messages.is_of(place)) {
+            let unread = chat.unread_in(&place);
+            let told = chat.capabilities().fresh_timelines;
+            self.messages.open(place, unread, told);
+        }
+        let messages = chat
             .active_timeline()
             .map(|t| t.messages().to_vec())
             .unwrap_or_default();
-        let past = self.chat.read(cx).shows_past();
+        let past = chat.shows_past();
         self.messages.set_past(past);
         self.messages.sync(messages, cx.background_executor().now());
         if past {

@@ -159,22 +159,27 @@ pub enum ConversationCommand {
         conversation: ConversationId,
         message: String,
     },
-    /// Show a conversation's messages from a time on, in place of its newest,
-    /// which its timeline still gets; answered by `PastReset`s or
-    /// `PastFailed`. Only where
+    /// Show the messages of a conversation, or of its open thread, from a
+    /// time on, in place of its newest, which its timeline still gets;
+    /// answered by `PastReset`s or `PastFailed`. Only where
     /// [`Capabilities::finds_dates`](crate::Capabilities::finds_dates).
     OpenPast {
         conversation: ConversationId,
+        thread: Option<String>,
         from_ms: i64,
     },
     /// Load more of the messages `OpenPast` showed, older or newer ones;
     /// answered by `PastPage`.
     LoadPast {
         conversation: ConversationId,
+        thread: Option<String>,
         older: bool,
     },
     /// Back to the newest messages.
-    ClosePast(ConversationId),
+    ClosePast {
+        conversation: ConversationId,
+        thread: Option<String>,
+    },
     /// Choose what in a conversation notifies the user.
     SetNotify {
         conversation: ConversationId,

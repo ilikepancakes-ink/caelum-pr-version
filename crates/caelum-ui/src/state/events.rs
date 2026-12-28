@@ -154,8 +154,9 @@ impl ChatState {
             }
             TimelineEvent::ReadUpTo {
                 conversation,
+                thread,
                 event_id,
-            } => cx.emit(ChatEvent::ReadUpTo(id, conversation, event_id)),
+            } => cx.emit(ChatEvent::ReadUpTo((id, conversation, thread), event_id)),
             TimelineEvent::Receipt {
                 conversation,
                 message_id,
@@ -260,23 +261,26 @@ impl ChatState {
             }
             TimelineEvent::PastReset {
                 conversation,
+                thread,
                 from_ms,
                 messages,
             } => {
                 account.request_pictures(&conversation, &messages);
-                self.past_reset(id, conversation, from_ms, messages, cx);
+                self.past_reset((id, conversation, thread), from_ms, messages, cx);
             }
             TimelineEvent::PastFailed {
                 conversation,
+                thread,
                 from_ms,
                 reason,
-            } => self.past_failed(&id, &conversation, from_ms, reason, cx),
+            } => self.past_failed(&(id, conversation, thread), from_ms, reason, cx),
             TimelineEvent::PastPage {
                 conversation,
+                thread,
                 older,
                 end,
                 error,
-            } => self.past_page(id, conversation, older, end, error, cx),
+            } => self.past_page((id, conversation, thread), older, end, error, cx),
             TimelineEvent::LiveShares(shares) => account.live_shares = shares,
             TimelineEvent::UnreadThreads { conversation, any } => {
                 match any {

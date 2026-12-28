@@ -485,8 +485,7 @@ impl CaelumApp {
             .is_some_and(|e| e.device == DeviceTrust::Verified);
         let typing = chat.active_timeline().and_then(|t| typing_line(&t.typing));
         let ended = account.ended.map(|_| account.id.clone());
-        let past = chat.past.as_ref().filter(|_| !in_thread);
-        let past = past.map(|past| past.from_ms);
+        let past = chat.shown_past().map(|past| past.from_ms);
         let room = details
             .and_then(|d| d.room.as_ref())
             .filter(|_| !in_thread && !pending);

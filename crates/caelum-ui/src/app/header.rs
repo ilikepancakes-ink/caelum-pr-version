@@ -189,6 +189,24 @@ impl CaelumApp {
                     cx.listener(|this, _, window, cx| this.open_search(window, cx)),
                 ))
             })
+            // The conversation has it in its menu.
+            .when(in_thread && self.finds_days(cx), |d| {
+                d.child(icon_button_in(
+                    "thread-days",
+                    Icon::CalendarDays,
+                    18.,
+                    palette.muted_foreground,
+                    "Go to a day",
+                    palette,
+                    cx.listener(|this, _, window, cx| match this.open.panel {
+                        Some(Panel::Days) => {
+                            this.close_days();
+                            cx.notify();
+                        }
+                        _ => this.pick_day(window, cx),
+                    }),
+                ))
+            })
             .when_some(
                 chat.thread
                     .as_ref()

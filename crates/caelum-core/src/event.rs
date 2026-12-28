@@ -176,12 +176,14 @@ pub enum TimelineEvent {
         message_id: String,
         state: MessageState,
     },
-    /// How far the user had read a conversation, on any device, as it opened:
-    /// the last event they read. Its messages follow. Only where backends
+    /// How far the user had read a conversation, or a thread in it, on any
+    /// device, as it opened: the last event they read. Its messages follow.
+    /// Only where backends
     /// send those anew
     /// ([`Capabilities::fresh_timelines`](crate::Capabilities::fresh_timelines)).
     ReadUpTo {
         conversation: ConversationId,
+        thread: Option<String>,
         event_id: Option<String>,
     },
     /// Who is typing in a conversation now, by display name; empty when
@@ -230,18 +232,21 @@ pub enum TimelineEvent {
     /// the ones around that time, and those `LoadPast` loaded.
     PastReset {
         conversation: ConversationId,
+        thread: Option<String>,
         from_ms: i64,
         messages: Vec<Message>,
     },
     /// `OpenPast` found nothing to show.
     PastFailed {
         conversation: ConversationId,
+        thread: Option<String>,
         from_ms: i64,
         reason: String,
     },
     /// A `LoadPast` finished.
     PastPage {
         conversation: ConversationId,
+        thread: Option<String>,
         older: bool,
         /// There are no more that way.
         end: bool,

@@ -841,7 +841,8 @@ struct Session {
     timelines: HashMap<ConversationId, OpenTimeline>,
     threads: HashMap<ConversationId, OpenThread>,
     /// The rooms that show their messages from a day on.
-    pasts: HashMap<ConversationId, past::OpenPast>,
+    /// By their conversation, and the thread in it if they are of one.
+    pasts: HashMap<(ConversationId, Option<String>), past::OpenPast>,
     /// The room the user reads without being in it.
     visit: Option<visit::OpenVisit>,
     /// Whether the app is in front, for what is only worth asking then.
@@ -1885,6 +1886,7 @@ impl Session {
         // Before the UI marks it read.
         self.ctx.events.send(TimelineEvent::ReadUpTo {
             conversation: id.clone(),
+            thread: None,
             event_id: timeline.fully_read_event_id().map(|id| id.to_string()),
         });
         let (items, mut stream) = timeline.subscribe().await;
@@ -2252,7 +2254,7 @@ impl Session {
                 .map(|t| t.timeline.clone())
                 .ok_or_else(|| anyhow!("that thread is no longer open"))?
         } else if message_id.starts_with(past::PAST_IDS) {
-            self.past_timeline(conversation)?
+            self.past_timeline(conversation, message_id)?
         } else if message_id.starts_with(visit::VISIT_IDS) {
             self.visit_to(conversation)
                 .ok_or_else(|| anyhow!("that room is no longer open"))?
@@ -2288,6 +2290,14 @@ impl Session {
                 matrix_sdk::ruma::TransactionId::new()
             ));
         let timeline = Arc::new(build(timeline).await?);
+        // Before the UI marks it read.
+        self.ctx.events.send(TimelineEvent::ReadUpTo {
+            conversation: conversation.clone(),
+            thread: Some(root.clone()),
+            event_id: threads::read_up_to(&room, &thread_id)
+                .await
+                .map(|id| id.to_string()),
+        });
         let (items, mut stream) = timeline.subscribe().await;
         let events = self.ctx.events.clone();
         let fetcher = timeline.clone();
@@ -2372,6 +2382,8 @@ impl Session {
     }
 
     fn close_thread(&mut self, conversation: &ConversationId) {
+        self.pasts
+            .retain(|(id, thread), _| id != conversation || thread.is_none());
         if let Some(thread) = self.threads.remove(conversation) {
             thread.task.abort();
             thread.follow.abort();

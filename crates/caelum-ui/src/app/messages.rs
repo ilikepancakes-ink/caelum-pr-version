@@ -9,10 +9,14 @@ use caelum_core::{Message, MessageKind};
 use gpui::{FollowMode, ListState};
 use web_time::Instant;
 
+use crate::state::Place;
+
 /// What the list shows, kept beside its scroll position so that a change
 /// only touches the rows it is about.
 pub(super) struct MessageList {
     pub list: ListState,
+    /// The conversation or thread they are of.
+    place: Option<Place>,
     /// The messages the list currently shows, to compute splices. A run of
     /// changes to the room is one of them (see `changes`).
     pub shown: Vec<Message>,
@@ -21,6 +25,8 @@ pub(super) struct MessageList {
     /// The first message that was unread when the conversation opened,
     /// which a "New messages" line stands above: its event ID, or its own.
     unread_marker: Option<String>,
+    /// That of the conversation, while a thread of it shows.
+    outer_marker: Option<String>,
     /// Where to look for it, until it has loaded.
     unread_pending: Option<Unread>,
     /// The user scrolled up from the newest messages.
@@ -72,9 +78,11 @@ impl MessageList {
     pub fn new(list: ListState) -> Self {
         Self {
             list,
+            place: None,
             shown: Vec::new(),
             open_changes: HashSet::new(),
             unread_marker: None,
+            outer_marker: None,
             unread_pending: None,
             away_from_end: false,
             missed: 0,
@@ -91,18 +99,45 @@ impl MessageList {
         self.list.reset(0);
     }
 
-    /// Empties the list for a conversation with this many unread messages.
-    /// If `told`, the backend says by [`Self::read_up_to`] what was read.
-    pub fn start(&mut self, unread: u64, told: bool) {
+    /// Whether the messages are those of this conversation or thread.
+    pub fn is_of(&self, place: &Place) -> bool {
+        self.place.as_ref() == Some(place)
+    }
+
+    /// Forgets which conversation the messages were of, as it closed.
+    pub fn leave(&mut self) {
+        self.place = None;
+    }
+
+    /// Empties the list for a conversation or thread with this many unread
+    /// messages. If `told`, the backend says by [`Self::read_up_to`] what was
+    /// read. A conversation that the user comes back to from a thread keeps
+    /// its "New messages" line.
+    pub fn open(&mut self, place: Place, unread: u64, told: bool) {
         self.clear();
+        self.away_from_end = false;
+        self.missed = 0;
+        let into_thread = place.2.is_some();
+        let from = self.place.replace(place.clone());
+        let from = from.filter(|from| (&from.0, &from.1) == (&place.0, &place.1));
+        match from {
+            Some((.., Some(_))) if !into_thread => {
+                self.unread_marker = self.outer_marker.take();
+                return;
+            }
+            // From one thread to another.
+            Some((.., Some(_))) => {}
+            Some((.., None)) if into_thread => self.outer_marker = self.unread_marker.take(),
+            // It never closed.
+            Some((.., None)) => return,
+            None => self.outer_marker = None,
+        }
         self.unread_marker = None;
         self.unread_pending = Some(Unread {
             count: unread,
             read: None,
             waits: told,
         });
-        self.away_from_end = false;
-        self.missed = 0;
     }
 
     /// Whether the messages are those from a day on.
@@ -116,10 +151,12 @@ impl MessageList {
         }
     }
 
-    /// The conversation that just opened was read up to this event, on any
-    /// of the user's devices. Its messages follow.
-    pub fn read_up_to(&mut self, event_id: Option<String>) {
-        if let Some(unread) = self.unread_pending.as_mut().filter(|unread| unread.waits) {
+    /// The conversation or thread that just opened was read up to this event,
+    /// on any of the user's devices. Its messages follow.
+    pub fn read_up_to(&mut self, place: &Place, event_id: Option<String>) {
+        let here = self.is_of(place);
+        let pending = self.unread_pending.as_mut().filter(|_| here);
+        if let Some(unread) = pending.filter(|unread| unread.waits) {
             unread.read = event_id;
             unread.waits = false;
         }
@@ -301,19 +338,39 @@ mod tests {
             message.event_id = Some(format!("${id}"));
             message
         };
-        messages.start(1, true);
+        let place = |thread: Option<&str>| -> Place {
+            let account = caelum_core::AccountId("a".into());
+            let conversation = caelum_core::ConversationId("!a:example.org".into());
+            (account, conversation, thread.map(str::to_owned))
+        };
+        messages.open(place(None), 1, true);
         // Left from when the conversation was open before.
         messages.sync(vec![sent(1, "a"), sent(1, "b")], Instant::now());
         assert!(messages.unread_marker.is_none());
-        messages.read_up_to(Some("$b".into()));
+        messages.read_up_to(&place(Some("$a")), Some("$a".into()));
+        assert!(messages.unread_pending.as_ref().unwrap().waits);
+        messages.read_up_to(&place(None), Some("$b".into()));
         let news = vec![sent(2, "a"), sent(2, "b"), sent(2, "c")];
         messages.sync(news.clone(), Instant::now());
         assert!(messages.starts_unread(&news[2]));
         assert!(!messages.starts_unread(&news[1]));
         // Where it stands does not change while the conversation is open.
-        messages.read_up_to(Some("$c".into()));
+        messages.read_up_to(&place(None), Some("$c".into()));
         messages.sync(news.clone(), Instant::now());
         assert!(messages.starts_unread(&news[2]));
+
+        // A thread has a line of its own, and the room keeps its.
+        messages.open(place(Some("$a")), 1, true);
+        messages.read_up_to(&place(Some("$a")), Some("$r1".into()));
+        let replies = vec![sent(3, "a"), sent(3, "r1"), sent(3, "r2")];
+        messages.sync(replies.clone(), Instant::now());
+        assert!(messages.starts_unread(&replies[2]));
+        messages.open(place(Some("$b")), 0, true);
+        assert!(messages.unread_marker.is_none());
+        messages.open(place(None), 0, true);
+        messages.sync(news.clone(), Instant::now());
+        assert!(messages.starts_unread(&news[2]));
+        assert!(!messages.starts_unread(&news[1]));
     }
 
     #[test]

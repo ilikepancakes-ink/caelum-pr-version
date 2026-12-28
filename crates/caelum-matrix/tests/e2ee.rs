@@ -877,6 +877,7 @@ async fn what_was_read_is_known_on_all_devices() {
         .expect("how far it was read", |e| match e {
             BackendEvent::Timeline(TimelineEvent::ReadUpTo {
                 conversation,
+                thread: None,
                 event_id,
             }) if *conversation == id => Some(event_id.clone()),
             _ => None,
@@ -950,6 +951,7 @@ async fn a_room_shows_its_messages_from_a_day_on() {
             .expect(what, |e| match e {
                 BackendEvent::Timeline(TimelineEvent::PastReset {
                     conversation,
+                    thread: None,
                     from_ms: from,
                     messages,
                 }) if *conversation == id && *from == from_ms && want(messages) => {
@@ -962,6 +964,7 @@ async fn a_room_shows_its_messages_from_a_day_on() {
     let page = async |older: bool| {
         anemo.handle.send(ConversationCommand::LoadPast {
             conversation: id.clone(),
+            thread: None,
             older,
         });
         anemo
@@ -983,6 +986,7 @@ async fn a_room_shows_its_messages_from_a_day_on() {
     let conversation = id.clone();
     anemo.handle.send(ConversationCommand::OpenPast {
         conversation,
+        thread: None,
         from_ms,
     });
     let shown = expect("that day", &|messages| !messages.is_empty()).await;
@@ -1035,6 +1039,7 @@ async fn a_room_shows_its_messages_from_a_day_on() {
     let later = caelum_core::now_ms() + 86_400_000;
     anemo.handle.send(ConversationCommand::OpenPast {
         conversation: id.clone(),
+        thread: None,
         from_ms: later,
     });
     let reason = anemo
@@ -1042,6 +1047,177 @@ async fn a_room_shows_its_messages_from_a_day_on() {
             BackendEvent::Timeline(TimelineEvent::PastFailed {
                 from_ms, reason, ..
             }) if *from_ms == later => Some(reason.clone()),
+            _ => None,
+        })
+        .await;
+    assert_eq!(reason, "There are no messages from that day on.");
+}
+
+/// A thread says how far it was read as it opens, and shows its replies from a
+/// day on, among many messages of the room.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs CAELUM_TEST_HOMESERVER"]
+async fn a_thread_shows_its_replies_from_a_day_on() {
+    let hs = homeserver();
+    let (user, friend) = (unique("user"), unique("friend"));
+    for name in [&user, &friend] {
+        register(&hs, name).await;
+    }
+    let friend = OtherDevice::sign_in(&hs, &friend).await.client;
+    let there = OtherDevice::sign_in(&hs, &user).await.client;
+    let mut request = create_room::v3::Request::new();
+    request.preset = Some(create_room::v3::RoomPreset::PublicChat);
+    let room = friend.create_room(request).await.unwrap();
+    let id = ConversationId(room.room_id().to_string());
+    let theirs = there.join_room_by_id(room.room_id()).await.unwrap();
+    let say = async |body: String, root: Option<&matrix_sdk::ruma::OwnedEventId>| {
+        let mut content = RoomMessageEventContent::text_plain(body);
+        content.relates_to =
+            root.map(|root| Relation::Thread(Thread::plain(root.clone(), root.clone())));
+        room.send(content).await.unwrap().response.event_id
+    };
+    let root = say("a topic".into(), None).await;
+    let mut replies = Vec::new();
+    for n in 0..30 {
+        replies.push(say(format!("before {n}"), Some(&root)).await);
+    }
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let from_ms = caelum_core::now_ms();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    // More than what loads around a message.
+    for n in 0..50 {
+        say(format!("beside {n}"), None).await;
+    }
+    for n in 0..30 {
+        replies.push(say(format!("after {n}"), Some(&root)).await);
+    }
+    // They read some of it on another device.
+    theirs
+        .send_single_receipt(
+            ReceiptType::Read,
+            ReceiptThread::Thread(root.clone()),
+            replies[57].clone(),
+        )
+        .await
+        .unwrap();
+
+    let anemo = Anemo::sign_in(&hs, &user);
+    expect_listed(&anemo, "the room", &id, Some(&|c| c.invite.is_none())).await;
+    anemo
+        .handle
+        .send(ConversationCommand::OpenConversation(id.clone()));
+    let thread = Some(root.to_string());
+    anemo.handle.send(ThreadCommand::OpenThread {
+        conversation: id.clone(),
+        root: root.to_string(),
+    });
+    let read = anemo
+        .expect("how far the thread was read", |e| match e {
+            BackendEvent::Timeline(TimelineEvent::ReadUpTo {
+                conversation,
+                thread: Some(of),
+                event_id,
+            }) if *conversation == id && *of == root => Some(event_id.clone()),
+            _ => None,
+        })
+        .await;
+    assert_eq!(read.as_deref(), Some(replies[57].as_str()));
+
+    let open = |from_ms| {
+        anemo.handle.send(ConversationCommand::OpenPast {
+            conversation: id.clone(),
+            thread: thread.clone(),
+            from_ms,
+        })
+    };
+    let shown = async |what: &str, want: &dyn Fn(&[Message]) -> bool| {
+        anemo
+            .expect(what, |e| match e {
+                BackendEvent::Timeline(TimelineEvent::PastReset {
+                    thread: of,
+                    messages,
+                    ..
+                }) if *of == thread && want(messages) => Some(messages.clone()),
+                _ => None,
+            })
+            .await
+    };
+    open(from_ms);
+    let messages = shown("that day", &|messages| {
+        let has = |body: &str| messages.iter().any(|m| m.body == body);
+        has("before 29") && has("after 0")
+    })
+    .await;
+    let bodies: Vec<&str> = messages.iter().map(|m| m.body.as_str()).collect();
+    assert!(
+        !bodies.iter().any(|b| b.starts_with("beside")),
+        "{bodies:?}"
+    );
+    let first = messages.iter().find(|m| m.timestamp_ms >= from_ms).unwrap();
+    assert_eq!(first.body, "after 0");
+
+    // What is there can be acted on, and the rest loads.
+    anemo.handle.send(MessageCommand::ToggleReaction {
+        conversation: id.clone(),
+        message_id: first.id.clone(),
+        key: "👍".into(),
+    });
+    for older in [false, true] {
+        let mut pages = 0;
+        loop {
+            anemo.handle.send(ConversationCommand::LoadPast {
+                conversation: id.clone(),
+                thread: thread.clone(),
+                older,
+            });
+            let end = anemo
+                .expect("a page", |e| match e {
+                    BackendEvent::Timeline(TimelineEvent::PastPage {
+                        thread: of,
+                        older: which,
+                        end,
+                        error,
+                        ..
+                    }) if *of == thread && *which == older => {
+                        assert_eq!(*error, None);
+                        Some(*end)
+                    }
+                    _ => None,
+                })
+                .await;
+            if end {
+                break;
+            }
+            pages += 1;
+            assert!(pages < 20, "the end is never reached");
+        }
+    }
+    anemo.handle.send(MessageCommand::ToggleReaction {
+        conversation: id.clone(),
+        message_id: first.id.clone(),
+        key: "🎉".into(),
+    });
+    let all = shown("all of it", &|messages| {
+        messages.iter().any(|m| m.reactions.len() == 2)
+    })
+    .await;
+    let expected = ["before", "after"].map(|when| (0..30).map(move |n| format!("{when} {n}")));
+    let expected = ["a topic".to_owned()]
+        .into_iter()
+        .chain(expected.into_iter().flatten());
+    let bodies: Vec<String> = all.iter().map(|m| m.body.clone()).collect();
+    assert_eq!(bodies, expected.collect::<Vec<_>>());
+
+    // The room went on, and the thread did not.
+    let later = caelum_core::now_ms();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    say("beside 50".into(), None).await;
+    open(later);
+    let reason = anemo
+        .expect("nothing there", |e| match e {
+            BackendEvent::Timeline(TimelineEvent::PastFailed {
+                thread: of, reason, ..
+            }) if *of == thread => Some(reason.clone()),
             _ => None,
         })
         .await;

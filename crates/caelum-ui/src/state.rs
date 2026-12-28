@@ -524,7 +524,7 @@ pub enum ChatEvent {
     /// The timeline of this conversation changed.
     TimelineChanged(AccountId, ConversationId),
     /// How far the user had read this conversation as it opened.
-    ReadUpTo(AccountId, ConversationId, Option<String>),
+    ReadUpTo(Place, Option<String>),
     /// The preview of a message's image loaded or failed.
     PreviewChanged(AccountId, ConversationId, String),
     /// What a link in the conversation shows changed.
@@ -612,11 +612,17 @@ impl Preview {
     }
 }
 
+/// What has messages of its own to show: a conversation of an account, or the
+/// thread in it that a message starts.
+pub type Place = (AccountId, ConversationId, Option<String>);
+
 /// A thread shown in place of the open conversation's timeline.
 pub struct OpenThread {
     /// The Matrix event ID of the thread root.
     pub root: String,
     pub timeline: Timeline,
+    /// Its messages from a day on, if those show instead.
+    pub past: Option<past::Past>,
     /// Whether its replies notify the user, where the server keeps that.
     pub followed: Option<bool>,
 }
@@ -1160,11 +1166,31 @@ impl ChatState {
     pub fn active_timeline(&self) -> Option<&Timeline> {
         let account = self.active()?;
         let conversation = self.active_conversation.as_ref()?;
-        match (&self.thread, &self.past) {
-            (Some(thread), _) => Some(&thread.timeline),
-            (None, Some(past)) => Some(&past.timeline),
+        match (self.shown_past(), &self.thread) {
+            (Some(past), _) => Some(&past.timeline),
+            (None, Some(thread)) => Some(&thread.timeline),
             (None, None) => account.timelines.get(conversation),
         }
+    }
+
+    /// What is open.
+    pub fn place(&self) -> Option<Place> {
+        Some((
+            self.active_account.clone()?,
+            self.active_conversation.clone()?,
+            self.thread_root(),
+        ))
+    }
+
+    /// How many messages the user has not seen there.
+    pub fn unread_in(&self, (account, conversation, thread): &Place) -> u64 {
+        let conversation = self
+            .account(account)
+            .and_then(|a| a.conversations.get(conversation));
+        conversation.map_or(0, |c| match thread {
+            Some(root) => c.thread_unread.get(root).copied().unwrap_or(0),
+            None => c.unread.saturating_sub(c.thread_unread.values().sum()),
+        })
     }
 
     pub fn list_threads(&mut self, more: bool, cx: &mut Context<Self>) {
@@ -1213,6 +1239,7 @@ impl ChatState {
         self.thread = Some(OpenThread {
             root,
             timeline,
+            past: None,
             followed: None,
         });
         self.marked_read = None;
@@ -2989,6 +3016,14 @@ impl ChatState {
         let Some(account_id) = self.active_account.clone() else {
             return;
         };
+        if let Some(past) = self.shown_past_mut() {
+            if !past.timeline.at_start && !past.timeline.loading_older {
+                past.timeline.loading_older = true;
+                self.load_past(true);
+                cx.notify();
+            }
+            return;
+        }
         if let Some(thread) = &mut self.thread {
             if thread.timeline.at_start || thread.timeline.loading_older {
                 return;
@@ -2998,14 +3033,6 @@ impl ChatState {
                 account.send(ThreadCommand::LoadOlderInThread(conversation));
             }
             cx.notify();
-            return;
-        }
-        if let Some(past) = &mut self.past {
-            if !past.timeline.at_start && !past.timeline.loading_older {
-                past.timeline.loading_older = true;
-                self.load_past(true);
-                cx.notify();
-            }
             return;
         }
         let Some(account) = self.account_mut(&account_id) else {

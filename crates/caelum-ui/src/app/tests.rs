@@ -2240,6 +2240,7 @@ fn the_messages_from_a_day_on_show_in_place_of_the_newest(cx: &mut TestAppContex
     };
     let reset = |from_ms, messages: Vec<Message>| TimelineEvent::PastReset {
         conversation: conversation.clone(),
+        thread: None,
         from_ms,
         messages,
     };
@@ -2320,6 +2321,7 @@ fn the_messages_from_a_day_on_show_in_place_of_the_newest(cx: &mut TestAppContex
         &mut cx,
         TimelineEvent::PastPage {
             conversation: conversation.clone(),
+            thread: None,
             older: false,
             end: true,
             error: None,
@@ -2338,7 +2340,7 @@ fn the_messages_from_a_day_on_show_in_place_of_the_newest(cx: &mut TestAppContex
     });
     let asked = conversation_commands(&rx);
     assert!(
-        matches!(asked[0], ConversationCommand::ClosePast(_)),
+        matches!(asked[0], ConversationCommand::ClosePast { .. }),
         "{asked:?}"
     );
 
@@ -2362,6 +2364,7 @@ fn the_messages_from_a_day_on_show_in_place_of_the_newest(cx: &mut TestAppContex
         &mut cx,
         TimelineEvent::PastFailed {
             conversation: conversation.clone(),
+            thread: None,
             from_ms: 2050,
             reason: why.into(),
         },
@@ -2372,6 +2375,123 @@ fn the_messages_from_a_day_on_show_in_place_of_the_newest(cx: &mut TestAppContex
         assert_eq!(chat.notice.as_deref(), Some(why));
         assert_eq!(app.messages.shown.last().unwrap().id, "m99");
     });
+}
+
+#[gpui::test]
+fn a_thread_shows_what_is_new_and_goes_to_a_day(cx: &mut TestAppContext) {
+    let (mut cx, app, chat, rx, _dir, id) = chat_fixture(cx);
+    let conversation = ConversationId("!a:example.org".into());
+    let message = |id: &str, sent: i64| {
+        let mut m = Message::text(id, "@bo:example.org", format!("{id}\nof\nlines"), sent);
+        m.event_id = Some(format!("${id}"));
+        m
+    };
+    let run = |ids: std::ops::Range<i64>| {
+        ids.map(|n| message(&format!("m{n}"), n * 100))
+            .collect::<Vec<_>>()
+    };
+    let apply = |cx: &mut VisualTestContext, event: TimelineEvent| {
+        chat.update(cx, |chat, cx| {
+            chat.apply_test_event(id.clone(), BackendEvent::Timeline(event), cx)
+        });
+        draw(cx);
+    };
+    let read = |thread: Option<&str>, event: &str| TimelineEvent::ReadUpTo {
+        conversation: conversation.clone(),
+        thread: thread.map(str::to_owned),
+        event_id: Some(event.into()),
+    };
+    let starts = |cx: &VisualTestContext| {
+        app.read_with(cx, |app, _| {
+            let mut shown = app.messages.shown.iter();
+            let first = shown.find(|m| app.messages.starts_unread(m));
+            first.map(|m| m.id.clone())
+        })
+    };
+    let root = "$m1".to_owned();
+    let thread = Some(root.clone());
+    app.update_in(&mut cx, |app, window, cx| {
+        app.close_open(window, cx);
+        app.open_conversation(conversation.clone(), cx);
+    });
+    apply(&mut cx, read(None, "$m2"));
+    apply(
+        &mut cx,
+        TimelineEvent::TimelineReset {
+            conversation: conversation.clone(),
+            messages: run(1..5),
+        },
+    );
+    assert_eq!(starts(&cx).as_deref(), Some("m3"));
+
+    // The thread has a line of its own.
+    app.update_in(&mut cx, |app, window, cx| {
+        app.open_thread(root.clone(), window, cx)
+    });
+    draw(&mut cx);
+    let in_thread = |messages| TimelineEvent::ThreadReset {
+        conversation: conversation.clone(),
+        root: root.clone(),
+        messages,
+    };
+    apply(&mut cx, read(thread.as_deref(), "$m75"));
+    apply(&mut cx, in_thread(run(70..100)));
+    assert_eq!(starts(&cx).as_deref(), Some("m76"));
+
+    // It goes to a day, too.
+    conversation_commands(&rx);
+    assert!(cx.debug_bounds("thread-days").is_some());
+    app.update_in(&mut cx, |app, window, cx| app.go_to_day(2050, window, cx));
+    draw(&mut cx);
+    let asked = conversation_commands(&rx);
+    assert!(
+        matches!(
+            &asked[..],
+            [ConversationCommand::OpenPast { from_ms: 2050, thread: of, .. }] if *of == thread
+        ),
+        "{asked:?}"
+    );
+    let reset = |thread: Option<String>, messages| TimelineEvent::PastReset {
+        conversation: conversation.clone(),
+        thread,
+        from_ms: 2050,
+        messages,
+    };
+    // What comes for the room is not shown there.
+    apply(&mut cx, reset(None, run(1..9)));
+    assert!(app.read_with(&cx, |app, _| app.messages.shown.is_empty()));
+    apply(&mut cx, reset(thread.clone(), run(10..60)));
+    app.read_with(&cx, |app, _| {
+        let top = app.messages.list.logical_scroll_top().item_ix;
+        assert_eq!(app.messages.shown[top].id, "m21");
+    });
+    assert!(cx.debug_bounds("past-close").is_some());
+    chat.update(&mut cx, |chat, cx| chat.load_older(cx));
+    let asked = conversation_commands(&rx);
+    assert!(
+        matches!(
+            &asked[..],
+            [ConversationCommand::LoadPast { older: true, thread: of, .. }] if *of == thread
+        ),
+        "{asked:?}"
+    );
+
+    // Back to its newest, and then to the room, whose line is still there.
+    app.update_in(&mut cx, |app, window, cx| app.back(window, cx));
+    draw(&mut cx);
+    app.read_with(&cx, |app, cx| {
+        assert!(app.chat.read(cx).thread.is_some());
+        assert_eq!(app.messages.shown.last().unwrap().id, "m99");
+    });
+    let asked = conversation_commands(&rx);
+    assert!(
+        matches!(&asked[0], ConversationCommand::ClosePast { thread: of, .. } if *of == thread),
+        "{asked:?}"
+    );
+    app.update_in(&mut cx, |app, window, cx| app.back(window, cx));
+    draw(&mut cx);
+    assert!(chat.read_with(&cx, |chat, _| chat.thread.is_none()));
+    assert_eq!(starts(&cx).as_deref(), Some("m3"));
 }
 
 #[gpui::test]

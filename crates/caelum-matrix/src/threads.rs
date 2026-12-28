@@ -15,7 +15,7 @@ use futures_util::{
 };
 use matrix_sdk::{
     Client, Room,
-    ruma::{OwnedEventId, OwnedRoomId, RoomId},
+    ruma::{EventId, OwnedEventId, OwnedRoomId, RoomId},
 };
 use matrix_sdk_ui::timeline::Timeline;
 use matrix_sdk_ui::timeline::thread_list_service::{ThreadListPaginationState, ThreadListService};
@@ -127,6 +127,24 @@ pub fn watch_followed(
             while changes.next().now_or_never().flatten().is_some() {}
         }
     })
+}
+
+/// The last event of a thread that the user read, on any device, as far as
+/// the SDK knows. Something of their own counts too.
+pub async fn read_up_to(room: &Room, root: &EventId) -> Option<OwnedEventId> {
+    let client = room.client();
+    let (thread, _) = client
+        .event_cache()?
+        .thread(room.room_id(), root)
+        .await
+        .inspect_err(|e| log::warn!("the thread {root}: {e}"))
+        .ok()?;
+    let receipts = thread
+        .read_receipts()
+        .await
+        .inspect_err(|e| log::warn!("what is read of {root}: {e}"))
+        .ok()?;
+    Some(receipts.latest_active?.event_id)
 }
 
 /// Has the replies in a thread notify the user, or no longer.

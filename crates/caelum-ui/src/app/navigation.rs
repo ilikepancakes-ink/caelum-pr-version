@@ -48,12 +48,13 @@ impl CaelumApp {
             return;
         }
         self.open = Default::default();
-        let unread = chat
-            .active()
-            .and_then(|a| a.conversations.get(&id))
-            .map_or(0, |c| c.unread);
-        let told = chat.capabilities().fresh_timelines;
-        self.messages.start(unread, told);
+        if let Some(account) = &chat.active_account {
+            // Counted before it is marked read.
+            let place = (account.clone(), id.clone(), None);
+            let unread = chat.unread_in(&place);
+            let told = chat.capabilities().fresh_timelines;
+            self.messages.open(place, unread, told);
+        }
         self.chat
             .update(cx, |chat, cx| chat.open_conversation(id, cx));
         self.sync_timeline(cx);
@@ -109,6 +110,9 @@ impl CaelumApp {
         self.open.jumped = None;
         self.open.seeking = None;
         self.open.replying_to = None;
+        if self.open.panel == Some(super::open::Panel::Days) {
+            self.close_days();
+        }
         self.messages.clear();
     }
 
@@ -257,23 +261,25 @@ impl CaelumApp {
         self.leave_timeline(window, cx);
         self.open = Default::default();
         self.chat.update(cx, |chat, cx| chat.close_conversation(cx));
+        self.messages.leave();
         cx.notify();
     }
 
     pub(super) fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let chat = self.chat.read(cx);
-        if chat.thread.is_some() || chat.thread_list.is_some() {
-            self.close_thread(window, cx);
-            return;
-        }
-        if chat.past.is_some() {
+        if chat.shows_past() && chat.thread_list.is_none() {
             self.close_past(cx);
             cx.notify();
+            return;
+        }
+        if chat.thread.is_some() || chat.thread_list.is_some() {
+            self.close_thread(window, cx);
             return;
         }
         self.open = Default::default();
         self.chat.update(cx, |chat, cx| chat.close_conversation(cx));
         self.messages.clear();
+        self.messages.leave();
         cx.notify();
     }
 }

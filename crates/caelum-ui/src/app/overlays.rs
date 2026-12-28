@@ -368,10 +368,7 @@ impl CaelumApp {
                 }),
             ));
         }
-        if account.protocol.capabilities().finds_dates
-            && conversation.joined()
-            && chat.thread.is_none()
-        {
+        if self.finds_days(cx) {
             items.push(MenuItem::action(
                 "menu-days",
                 Icon::CalendarDays,
