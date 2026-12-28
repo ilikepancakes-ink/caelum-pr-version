@@ -9,12 +9,15 @@
 //! then those of the spaces it is in. Changes go to that state, where the
 //! user's power level lets them, and are read back once they synced.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, anyhow, bail};
-use caelum_core::{AttachmentKind, ImagePack, LocalFile, PackChange, PackImage, PackUsage};
+use caelum_core::{
+    AttachmentKind, ConversationId, ImagePack, LocalFile, PackChange, PackImage, PackUsage,
+};
 use matrix_sdk::Room;
 use matrix_sdk::ruma::events::StateEventType;
 use matrix_sdk::ruma::events::room::ImageInfo;
@@ -24,6 +27,7 @@ use matrix_sdk_ui::Timeline;
 use matrix_sdk_ui::image_packs::{self, ImagePack as RoomPack};
 use matrix_sdk_ui::spaces::SpaceService;
 use serde_json::{Map, Value, json};
+use tokio::sync::OwnedMutexGuard;
 
 use crate::error::SdkResult as _;
 use crate::html::{escape, unescape};
@@ -133,6 +137,35 @@ pub enum Edit {
         pack: String,
         change: PackChange,
     },
+}
+
+/// The changes the user asked for that are not made yet. Each starts from the
+/// one before, so they are made one at a time and in the order they came,
+/// whichever of the tasks that make them runs first.
+#[derive(Clone, Default)]
+pub struct Edits {
+    waiting: Arc<Mutex<VecDeque<Waiting>>>,
+    /// Held while one is made.
+    making: Arc<tokio::sync::Mutex<()>>,
+}
+
+/// A change to the packs that a room can use, and the conversation it is.
+type Waiting = (Room, ConversationId, Edit);
+
+impl Edits {
+    /// Puts a change behind the others, for a task that takes the
+    /// [`next`](Self::next) one.
+    pub fn add(&self, edit: Waiting) {
+        self.waiting.lock().unwrap().push_back(edit);
+    }
+
+    /// Waits until no change is being made, and gives the one whose turn it
+    /// is. The next one waits until the guard is dropped.
+    pub async fn next(&self) -> Option<(Waiting, OwnedMutexGuard<()>)> {
+        let making = self.making.clone().lock_owned().await;
+        let edit = self.waiting.lock().unwrap().pop_front()?;
+        Some((edit, making))
+    }
 }
 
 pub async fn edit(room: &Room, spaces: &SpaceService, edit: Edit) -> Result<()> {

@@ -885,8 +885,8 @@ struct Session {
     missed: missed::Missed,
     /// The spaces the user joined, and the rooms in them.
     spaces: Arc<SpaceService>,
-    /// Held while a change to an image pack is on its way (see `packs`).
-    pack_edits: Arc<tokio::sync::Mutex<()>>,
+    /// The changes to image packs that are on their way.
+    pack_edits: packs::Edits,
     /// The emoji the user picked, on their way to the account's list.
     picked_emoji: recent_emoji::Picked,
     /// The rooms of the space the user browses.
@@ -1172,7 +1172,7 @@ impl Session {
             notifier,
             missed,
             spaces,
-            pack_edits: Arc::default(),
+            pack_edits: Default::default(),
             picked_emoji: Default::default(),
             space_listing: None,
             avatar_fetches: Arc::new(tokio::sync::Semaphore::new(AVATAR_FETCHES)),
