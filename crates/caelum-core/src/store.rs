@@ -42,17 +42,23 @@ impl Timeline {
     }
 
     /// Inserts or replaces messages by id and keeps the list sorted by
-    /// timestamp. Messages with equal timestamps keep arrival order. A
+    /// timestamp, also where that of a message is another now. Messages with
+    /// equal timestamps keep arrival order. A
     /// receipt already applied survives a plain "sent" copy of the message,
     /// such as one from the archive.
     pub fn upsert(&mut self, incoming: impl IntoIterator<Item = Message>) {
         for mut message in incoming {
-            if let Some(existing) = self.messages.iter_mut().find(|m| m.id == message.id) {
+            if let Some(at) = self.messages.iter().position(|m| m.id == message.id) {
+                let existing = &mut self.messages[at];
                 if existing.state.is_receipt() && message.state == MessageState::Sent {
                     message.state = existing.state;
                 }
-                *existing = message;
-                continue;
+                if existing.timestamp_ms == message.timestamp_ms {
+                    *existing = message;
+                    continue;
+                }
+                // Sent again, it goes after what came since.
+                self.messages.remove(at);
             }
             // Most messages arrive newest-last, so search from the back.
             let pos = self
@@ -275,6 +281,14 @@ mod tests {
         let mut t = Timeline::default();
         t.upsert([msg("1", 7), msg("2", 7), msg("3", 7)]);
         assert_eq!(ids(&t), ["1", "2", "3"]);
+    }
+
+    #[test]
+    fn a_message_sent_again_moves_to_its_new_time() {
+        let mut t = Timeline::default();
+        t.upsert([msg("a", 1), msg("b", 2), msg("c", 3)]);
+        t.upsert([msg("a", 4)]);
+        assert_eq!(ids(&t), ["b", "c", "a"]);
     }
 
     #[test]

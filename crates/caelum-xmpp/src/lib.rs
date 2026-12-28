@@ -221,7 +221,24 @@ struct Listed {
     groups: Vec<tokio_xmpp::parsers::roster::Group>,
 }
 
+/// A text to send, as the user wrote it.
+#[derive(Clone)]
+struct Wrote {
+    body: String,
+    reply_to: Option<String>,
+    /// As for [`Outgoing`].
+    thread: Option<String>,
+    mentions: Vec<Member>,
+}
+
+/// What an own message was sent from, for another try.
+enum Asked {
+    Text(Wrote),
+    File(Outgoing),
+}
+
 /// A file to send, and what goes with it.
+#[derive(Clone)]
 struct Outgoing {
     path: PathBuf,
     caption: String,
@@ -230,6 +247,8 @@ struct Outgoing {
     thread: Option<String>,
     mentions: Vec<Member>,
     voice: Option<Recording>,
+    /// The message that failed, if this tries again.
+    again: Option<String>,
 }
 
 impl Outgoing {
@@ -242,7 +261,16 @@ impl Outgoing {
             thread: None,
             mentions: Vec::new(),
             voice: None,
+            again: None,
         }
+    }
+}
+
+/// The text of a message as its sender typed it.
+fn typed(message: &Message) -> String {
+    match message.kind {
+        MessageKind::Emote => format!("/me {}", message.body),
+        _ => message.body.clone(),
     }
 }
 
@@ -318,6 +346,8 @@ struct Session {
     mam_iqs: HashMap<String, String>,
     /// Sent messages not yet confirmed, for error reporting.
     pending: HashMap<String, BareJid>,
+    /// What the messages sent in this run were sent from, by message id.
+    asked: HashMap<String, Asked>,
     /// Messages known here, for corrections, reactions and replies.
     timelines: Timelines,
     /// What is kept of them on this device.
@@ -473,6 +503,7 @@ impl Session {
             mam_queries: HashMap::new(),
             mam_iqs: HashMap::new(),
             pending: HashMap::new(),
+            asked: HashMap::new(),
             timelines: Timelines::default(),
             messages: Default::default(),
             read_offline: HashSet::new(),
@@ -753,6 +784,21 @@ impl Session {
         self.sent_states.clear();
         self.stickers.stream_started();
         self.forget_pages();
+        self.fail_unanswered();
+    }
+
+    /// Nobody answers for what was on its way as the stream was lost. If a
+    /// message did arrive, its copy from the archive says so.
+    fn fail_unanswered(&mut self) {
+        let uploads = self.slots.drain().map(|(_, u)| (u.id, u.conversation));
+        let unsent = uploads.chain(self.pending.clone()).filter(|(id, to)| {
+            let message = self.timelines.get(to, id);
+            message.is_some_and(|m| m.state == MessageState::Sending)
+        });
+        for (id, to) in unsent.collect::<Vec<_>>() {
+            self.pending.remove(&id);
+            self.show_failed(&to, &id, Some("The connection was lost".to_owned()));
+        }
     }
 
     fn on_first_login(&mut self) -> Result<()> {
@@ -1049,6 +1095,7 @@ impl Session {
             parsed.message.sender_avatar = sender.as_ref().and_then(|j| self.avatar_of(j));
         }
         self.pending.remove(&parsed.message.id);
+        self.asked.remove(&parsed.message.id);
         parsed.message.mentions_user =
             parsed.action == Action::New && !parsed.message.own && self.mentions_user(&parsed);
         if archive_query.is_none() && parsed.action == Action::New {
@@ -1603,7 +1650,10 @@ impl Session {
             return;
         };
         if let Some(conversation) = self.pending.remove(&id) {
-            self.show_state(&conversation, &id, MessageState::Failed);
+            let error = message.payloads.iter().find(|p| p.name() == "error");
+            let error = error.and_then(|e| StanzaError::try_from(e.clone()).ok());
+            let reason = error.map(|e| omemo::error_text(&e));
+            self.show_failed(&conversation, &id, reason);
         }
     }
 
@@ -2119,8 +2169,60 @@ impl Session {
     }
 
     fn upload_failed(&mut self, conversation: &BareJid, id: &str, error: &str) {
-        self.show_state(conversation, id, MessageState::Failed);
+        self.show_failed(conversation, id, Some(error.to_owned()));
         self.ctx.events.error(error);
+    }
+
+    /// An own message did not go out, and why, where that is known.
+    fn show_failed(&mut self, conversation: &BareJid, id: &str, reason: Option<String>) {
+        self.timelines.set_failure(conversation, id, reason);
+        self.show_state(conversation, id, MessageState::Failed);
+    }
+
+    /// Tries again to send an own message that failed. It goes as it was
+    /// written, encrypted if the chat is now, and after what came since.
+    async fn send_again(&mut self, to: BareJid, id: String) -> Result<()> {
+        self.load_messages(&to);
+        let message = self.timelines.get(&to, &id);
+        let failed = message.filter(|m| m.own && m.state == MessageState::Failed);
+        let Some(message) = failed else {
+            return Ok(());
+        };
+        let asked = match self.asked.remove(&id) {
+            Some(asked) => asked,
+            // It is from an earlier run, which did not keep whom it mentions.
+            None => {
+                let of_file = message.attachment.is_some();
+                let text = Wrote {
+                    body: typed(message),
+                    reply_to: self.timelines.answered(&to, &id),
+                    thread: self
+                        .timelines
+                        .thread_of(&to, &id)
+                        .is_some()
+                        .then(|| id.clone()),
+                    mentions: Vec::new(),
+                };
+                anyhow::ensure!(
+                    !of_file,
+                    "The file is no longer at hand. Delete the message and attach it again."
+                );
+                Asked::Text(text)
+            }
+        };
+        let result = match &asked {
+            Asked::Text(text) => self.say(&to, id.clone(), text.clone(), true).await,
+            Asked::File(file) => {
+                let file = Outgoing {
+                    again: Some(id.clone()),
+                    ..file.clone()
+                };
+                self.send_file(to, file).await
+            }
+        };
+        // For the next try.
+        self.asked.entry(id).or_insert(asked);
+        result
     }
 
     fn show_state(&mut self, conversation: &BareJid, id: &str, state: MessageState) {
@@ -2139,6 +2241,7 @@ impl Session {
             self.waiting_files.push((to, outgoing));
             return Ok(());
         }
+        let asked = Asked::File(outgoing.clone());
         let Outgoing {
             path,
             caption,
@@ -2146,6 +2249,7 @@ impl Session {
             thread,
             mentions,
             voice,
+            again,
         } = outgoing;
         let file = LocalFile::read(&path)?;
         let service = self
@@ -2166,8 +2270,9 @@ impl Session {
             );
         }
         let group = self.rooms.contains_key(&to);
-        let id = self.next_id("msg");
+        let id = again.clone().unwrap_or_else(|| self.next_id("msg"));
         let (draft, shown, reply) = self.compose(&to, &id, caption, reply_to, thread, &mentions)?;
+        self.asked.insert(id.clone(), asked);
         let own_sender = self.own_sender(&to);
         let mut echo = Message::text(id.clone(), own_sender, shown.body, now_ms());
         echo.kind = shown.kind;
@@ -2190,6 +2295,9 @@ impl Session {
         });
         if let Some(room) = self.rooms.get(&to) {
             echo.sender_name = room.nick.clone();
+        }
+        if again.is_some() {
+            self.timelines.renew(&to, &echo);
         }
         self.touch_conversation(&to, group, &echo, false, false);
         self.apply(Parsed {
@@ -2235,8 +2343,14 @@ impl Session {
                 draft: Box::new(draft),
             },
         );
-        self.send(Iq::from_get(iq_id, request).with_to(service.jid).into())
-            .await
+        let request = Iq::from_get(iq_id.clone(), request).with_to(service.jid);
+        if let Err(e) = self.send(request.into()).await
+            && let Some(upload) = self.slots.remove(&iq_id)
+        {
+            let error = format!("Could not upload {}: {e:#}", upload.file.name);
+            self.upload_failed(&upload.conversation, &upload.id, &error);
+        }
+        Ok(())
     }
 
     /// Loads an attachment for the UI: an own upload from its file, others
@@ -2444,10 +2558,7 @@ impl Session {
         ) {
             anyhow::bail!("that message cannot be forwarded");
         }
-        let body = match message.kind {
-            MessageKind::Emote => format!("/me {}", message.body),
-            _ => message.body,
-        };
+        let body = typed(&message);
         let Some(attachment) = message.attachment else {
             return self.send_text(to, body, None, None, &[]).await;
         };
@@ -2847,10 +2958,30 @@ impl Session {
         thread: Option<String>,
         mentions: &[Member],
     ) -> Result<()> {
-        self.require_sendable(&to)?;
-        let group = self.rooms.contains_key(&to);
+        let text = Wrote {
+            body,
+            reply_to,
+            thread,
+            mentions: mentions.to_vec(),
+        };
         let id = self.next_id("msg");
-        let (draft, shown, reply) = self.compose(&to, &id, body, reply_to, thread, mentions)?;
+        self.say(&to, id, text, false).await
+    }
+
+    /// Sends a text as the message `id`, which shows already if it is sent
+    /// `again`.
+    async fn say(&mut self, to: &BareJid, id: String, text: Wrote, again: bool) -> Result<()> {
+        self.require_sendable(to)?;
+        let to = to.clone();
+        let group = self.rooms.contains_key(&to);
+        let asked = Asked::Text(text.clone());
+        let Wrote {
+            body,
+            reply_to,
+            thread,
+            mentions,
+        } = text;
+        let (draft, shown, reply) = self.compose(&to, &id, body, reply_to, thread, &mentions)?;
         let Draft {
             mut stanza,
             body: wire_body,
@@ -2878,6 +3009,10 @@ impl Session {
         echo.encrypted = encrypted;
         if group {
             echo.sender_name = self.rooms[&to].nick.clone();
+        }
+        self.asked.insert(id.clone(), asked);
+        if again {
+            self.timelines.renew(&to, &echo);
         }
         self.touch_conversation(&to, group, &echo, false, false);
         self.apply(Parsed {
@@ -3530,6 +3665,126 @@ mod tests {
             s.roster[&to].last_message.as_deref(),
             Some("old text"),
             "sidebar still contains deleted message"
+        );
+    }
+
+    /// The error a server answers the message `id` with.
+    fn bounced(id: &str) -> XmppMessage {
+        let error = StanzaError::new(
+            tokio_xmpp::parsers::stanza_error::ErrorType::Wait,
+            tokio_xmpp::parsers::stanza_error::DefinedCondition::ResourceConstraint,
+            "en",
+            "Too many messages",
+        );
+        let mut message = XmppMessage::error(None).with_payload(error);
+        message.id = Some(MessageId(id.to_owned()));
+        message
+    }
+
+    /// Without a connection, whatever is sent fails.
+    #[tokio::test]
+    async fn a_message_that_failed_goes_out_again() {
+        let (_dir, mut s, rx) = test_session();
+        s.open_omemo();
+        tokio::time::pause();
+        let to = BareJid::new("carol@example.org").unwrap();
+        let first = Message::text("first", to.as_str(), "Tea?", 1);
+        s.apply(Parsed::own(to.clone(), false, first, Action::New));
+        let answers = Some("first".to_owned());
+        s.send_text(to.clone(), "/me nods".into(), answers, None, &[])
+            .await
+            .unwrap();
+        let id = s.asked.keys().next().unwrap().clone();
+        let own = |s: &Session| s.timelines.get(&to, &id).unwrap().clone();
+        let sent = own(&s);
+        assert_eq!(sent.state, MessageState::Failed);
+        // As a server refuses one that did go out.
+        s.pending.insert(id.clone(), to.clone());
+        s.on_message_error(&bounced(&id));
+        assert_eq!(own(&s).failure.as_deref(), Some("Too many messages"));
+
+        // Meanwhile another came, which it goes after.
+        std::thread::sleep(Duration::from_millis(2));
+        while rx.try_recv().is_ok() {}
+        s.send_again(to.clone(), id.clone()).await.unwrap();
+        let again = own(&s);
+        assert_eq!((again.state, &again.failure), (MessageState::Failed, &None));
+        assert!(again.timestamp_ms > sent.timestamp_ms);
+        assert_eq!((again.kind, &again.body), (MessageKind::Emote, &sent.body));
+        let shown = std::iter::from_fn(|| rx.try_recv().ok()).find_map(|(_, event)| match event {
+            BackendEvent::Timeline(TimelineEvent::MessagesUpserted { messages, .. }) => {
+                messages.into_iter().find(|m| m.id == id)
+            }
+            _ => None,
+        });
+        let shown = shown.unwrap();
+        assert_eq!(shown.state, MessageState::Sending);
+        assert_eq!(shown.reply_to.unwrap().id.as_deref(), Some("first"));
+
+        // One that is on its way is not sent twice.
+        s.show_state(&to, &id, MessageState::Sending);
+        s.send_again(to.clone(), id.clone()).await.unwrap();
+        assert_eq!(own(&s).timestamp_ms, again.timestamp_ms);
+        // Losing the connection fails it.
+        s.pending.insert(id.clone(), to.clone());
+        s.forget_stream_state();
+        assert_eq!(own(&s).state, MessageState::Failed);
+        assert!(own(&s).failure.is_some());
+
+        // The next run knows the text, but not a file.
+        s.asked.clear();
+        assert_eq!(s.timelines.answered(&to, &id).as_deref(), Some("first"));
+        std::thread::sleep(Duration::from_millis(2));
+        s.send_again(to.clone(), id.clone()).await.unwrap();
+        assert!(own(&s).timestamp_ms > again.timestamp_ms);
+        assert_eq!(own(&s).kind, MessageKind::Emote);
+        let mut photo = Message::text("photo", s.own_sender(&to), "", 1);
+        photo.own = true;
+        photo.state = MessageState::Failed;
+        photo.attachment = Some(Attachment::default());
+        s.apply(Parsed::own(to.clone(), false, photo, Action::New));
+        let error = s.send_again(to, "photo".into()).await.unwrap_err();
+        assert!(error.to_string().contains("attach it again"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn a_file_that_failed_is_uploaded_again() {
+        let (dir, mut s, rx) = test_session();
+        s.open_omemo();
+        tokio::time::pause();
+        s.awaiting_items = false;
+        s.upload = Some(UploadService {
+            jid: Jid::new("upload.example.org").unwrap(),
+            max_size: None,
+        });
+        let to = BareJid::new("carol@example.org").unwrap();
+        let path = dir.path().join("notes.txt");
+        std::fs::write(&path, b"notes").unwrap();
+        s.send_file(to.clone(), Outgoing::new(path, "Read this".into()))
+            .await
+            .unwrap();
+        let id = s.asked.keys().next().unwrap().clone();
+        assert!(s.slots.is_empty());
+        let failed = s.timelines.get(&to, &id).unwrap().clone();
+        assert_eq!(failed.state, MessageState::Failed);
+        assert!(failed.failure.unwrap().contains("notes.txt"));
+
+        while rx.try_recv().is_ok() {}
+        s.send_again(to.clone(), id.clone()).await.unwrap();
+        let states: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok())
+            .filter_map(|(_, event)| match event {
+                BackendEvent::Timeline(TimelineEvent::MessagesUpserted { messages, .. }) => {
+                    Some(messages)
+                }
+                _ => None,
+            })
+            .flatten()
+            .map(|m| (m.id, m.body, m.state))
+            .collect();
+        let state = |state| (id.clone(), "Read this".to_owned(), state);
+        assert_eq!(
+            states,
+            [state(MessageState::Sending), state(MessageState::Failed)]
         );
     }
 }

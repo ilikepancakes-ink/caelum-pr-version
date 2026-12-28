@@ -61,6 +61,7 @@ impl Session {
                     thread,
                     mentions,
                     voice: None,
+                    again: None,
                 };
                 self.send_file(BareJid::new(&conversation.0)?, file).await?
             }
@@ -105,9 +106,15 @@ impl Session {
                 self.forward(conversation, message_id, BareJid::new(&to.0)?)
                     .await?
             }
-            // Matrix polls, and trying again.
-            command @ (MessageCommand::ResendMessage { .. }
-            | MessageCommand::StartLiveLocation { .. }
+            MessageCommand::ResendMessage {
+                conversation,
+                message_id,
+            } => {
+                self.send_again(BareJid::new(&conversation.0)?, message_id)
+                    .await?
+            }
+            // Matrix polls and the like.
+            command @ (MessageCommand::StartLiveLocation { .. }
             | MessageCommand::StopLiveLocation(_)
             | MessageCommand::SendFiles { .. }
             | MessageCommand::CreatePoll { .. }

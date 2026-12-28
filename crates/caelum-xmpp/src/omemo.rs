@@ -443,7 +443,7 @@ fn first_item<'a>(items: &'a Element, ns: &str) -> Option<&'a Element> {
         .and_then(|item| item.children().next())
 }
 
-fn error_text(error: &StanzaError) -> String {
+pub(crate) fn error_text(error: &StanzaError) -> String {
     error
         .texts
         .values()
@@ -889,8 +889,9 @@ impl Session {
         let elements = match encrypted {
             Ok(e) => e,
             Err(e) => {
-                self.show_state(&to, &id, MessageState::Failed);
-                self.ctx.events.error(format!("{e:#}"));
+                let reason = format!("{e:#}");
+                self.show_failed(&to, &id, Some(reason.clone()));
+                self.ctx.events.error(reason);
                 return;
             }
         };

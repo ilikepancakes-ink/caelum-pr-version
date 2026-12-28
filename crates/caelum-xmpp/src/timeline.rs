@@ -264,6 +264,42 @@ impl Timelines {
         Some(conversation.render(id))
     }
 
+    /// Notes why an own message did not go out.
+    pub fn set_failure(&mut self, conversation: &BareJid, id: &str, reason: Option<String>) {
+        let conversation = self.conversations.get_mut(conversation);
+        if let Some(record) = conversation.and_then(|c| c.records.get_mut(id)) {
+            record.message.failure = reason;
+        }
+    }
+
+    /// An own message that failed goes out again, as `echo` shows it: it is
+    /// as new as any sent now.
+    pub fn renew(&mut self, conversation: &BareJid, echo: &Message) {
+        let Some(conversation) = self.conversations.get_mut(conversation) else {
+            return;
+        };
+        let Some(record) = conversation.records.get_mut(&echo.id) else {
+            return;
+        };
+        conversation.order += 1;
+        record.order = conversation.order;
+        let message = &mut record.message;
+        message.timestamp_ms = echo.timestamp_ms;
+        message.sender_id = echo.sender_id.clone();
+        message.sender_name = echo.sender_name.clone();
+        message.encrypted = echo.encrypted;
+        message.state = echo.state;
+        message.failure = None;
+        conversation.changed.insert(echo.id.clone());
+    }
+
+    /// The message that `id` answers, as it is known here.
+    pub fn answered(&self, conversation: &BareJid, id: &str) -> Option<String> {
+        let conversation = self.conversations.get(conversation)?;
+        let answers = &conversation.records.get(id)?.reply.as_ref()?.id;
+        conversation.ids.get(answers).cloned()
+    }
+
     /// Notes the recipient's receipt for the own message `id`, as the UI
     /// does: `Read` also counts for those before it.
     pub fn receipt(&mut self, conversation: &BareJid, id: &str, state: MessageState) {

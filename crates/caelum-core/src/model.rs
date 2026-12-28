@@ -28,11 +28,7 @@ impl Protocol {
     /// What the UI may offer for this protocol's messages.
     pub fn features(self) -> Features {
         match self {
-            Protocol::Matrix => Features::ALL,
-            Protocol::Xmpp => Features {
-                resends: false,
-                ..Features::ALL
-            },
+            Protocol::Matrix | Protocol::Xmpp => Features::ALL,
         }
     }
 
