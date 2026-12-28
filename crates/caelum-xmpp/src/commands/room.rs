@@ -79,6 +79,7 @@ impl Session {
             | RoomCommand::CreateSpace { .. }
             | RoomCommand::SetInSpace { .. }
             | RoomCommand::MoveInSpace { .. }
+            | RoomCommand::MoveSpace { .. }
             | RoomCommand::SetSuggested { .. }
             | RoomCommand::PreviewRoom { .. }
             | RoomCommand::Visit(_)) => caelum_core::unsupported(Protocol::Xmpp, &command),

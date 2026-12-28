@@ -444,7 +444,7 @@ impl CaelumApp {
                     .into_any_element(),
             };
             let id = space.id.clone();
-            rail = rail.child(rail_tile(
+            let tile = rail_tile(
                 format!("rail-space-{}", space.id),
                 space.name.clone(),
                 top.is_some_and(|t| t.id == space.id),
@@ -457,7 +457,28 @@ impl CaelumApp {
                     this.chat
                         .update(cx, |chat, cx| chat.select_space(Some(id), cx));
                 }),
-            ));
+            );
+            let id = space.id.clone();
+            let held = space.id.clone();
+            let app = cx.entity().downgrade();
+            rail = rail.child(
+                div()
+                    .relative()
+                    .flex_none()
+                    .w_full()
+                    .child(tile)
+                    .on_mouse_down(
+                        gpui::MouseButton::Right,
+                        cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                            this.open_space_menu(id.clone(), event.position, cx);
+                            cx.stop_propagation();
+                        }),
+                    )
+                    .child(on_long_press(move |at, _, cx| {
+                        app.update(cx, |this, cx| this.open_space_menu(held.clone(), at, cx))
+                            .ok();
+                    })),
+            );
         }
         if account.protocol.capabilities().spaces {
             rail = rail.child(rail_rule(palette)).child(rail_action(

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Additional permission under AGPLv3 section 7: see LICENSE-EXCEPTION.md.
 
-//! The menu of a conversation in the list: what can be done with it without
-//! opening it.
+//! The menu of a conversation in the list, and of a space on the rail: what
+//! can be done with it without opening it.
 
 use caelum_core::{
     Conversation, ConversationCommand, ConversationId, ConversationKind, ConversationTag,
@@ -28,6 +28,45 @@ impl CaelumApp {
         self.menu_row = Some(id);
         self.open.menu = Some((MenuKind::Row, Bounds::new(at, Default::default())));
         cx.notify();
+    }
+
+    /// Opens the menu of the top-level space `id` at `at`, if there is
+    /// another to move it past.
+    pub(super) fn open_space_menu(
+        &mut self,
+        id: ConversationId,
+        at: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.chat.read(cx).space_can_move(&id) == (false, false) {
+            return;
+        }
+        self.menu_row = Some(id);
+        self.open.menu = Some((MenuKind::Space, Bounds::new(at, Default::default())));
+        cx.notify();
+    }
+
+    pub(super) fn space_menu(&self, cx: &Context<Self>) -> Vec<MenuItem> {
+        let Some(space) = &self.menu_row else {
+            return Vec::new();
+        };
+        let (up, down) = self.chat.read(cx).space_can_move(space);
+        let step = |id: &'static str, glyph, label: &'static str, up| {
+            let space = space.clone();
+            let action = self.menu_action(cx, move |this, _, cx| {
+                this.chat
+                    .update(cx, |chat, cx| chat.move_space(&space, up, cx))
+            });
+            MenuItem::action(id, glyph, label, action)
+        };
+        let mut items = Vec::new();
+        if up {
+            items.push(step("space-up", Icon::ChevronUp, "Move up", true));
+        }
+        if down {
+            items.push(step("space-down", Icon::ChevronDown, "Move down", false));
+        }
+        items
     }
 
     /// Whether `id`'s menu is open.

@@ -506,6 +506,13 @@ pub enum RoomCommand {
         room: ConversationId,
         after: Option<ConversationId>,
     },
+    /// Move one of the user's own top-level spaces to right after another,
+    /// or to the start, on all their devices (Matrix). The new order comes
+    /// with [`RoomEvent::Spaces`](crate::RoomEvent::Spaces).
+    MoveSpace {
+        space: ConversationId,
+        after: Option<ConversationId>,
+    },
     /// Suggest one of a space's rooms to its members, or no longer
     /// (Matrix).
     SetSuggested {

@@ -89,6 +89,8 @@ enum MenuKind {
     RowNotify,
     /// Whether to leave that one.
     RowLeave,
+    /// A space's actions on the rail, for [`CaelumApp::menu_row`].
+    Space,
     /// The kinds of call to the open conversation.
     Call,
     /// The open conversation's actions.
@@ -237,7 +239,8 @@ pub struct CaelumApp {
     /// The message whose menu (react, reply, edit, delete) is open, or was
     /// last open: it stays while the menu fades away.
     selected: Option<String>,
-    /// The conversation in the list whose menu is open, or was.
+    /// The conversation in the list, or the space on the rail, whose menu is
+    /// open, or was.
     menu_row: Option<caelum_core::ConversationId>,
     /// Keeps the focused field of the side panel's tabs, and of the room's
     /// settings, above the keyboard.

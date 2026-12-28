@@ -77,7 +77,8 @@ spec features and MSCs one by one.
   tap or click a message for its actions.
 - The emoji you pick lately come first in the picker on all of your devices
   (MSC4356).
-- Spaces: the rail at the window's edge holds Home and your spaces. A space's
+- Spaces: the rail at the window's edge holds Home and your spaces, in the order
+  you like: right-click one, or hold it, to move it up or down. A space's
   rooms show in the sidebar, those of the spaces inside it, however deep, under
   headings that open these spaces' pages, and the grid button beside its name opens the space's page, with
   all of its rooms, joined or not, to join them. Create spaces, and on their

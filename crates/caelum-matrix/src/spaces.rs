@@ -10,8 +10,9 @@ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use anyhow::{Context as _, Result, anyhow};
 use caelum_core::{BackendEvent, RoomEvent, rt::JoinHandle};
 use caelum_core::{ConversationId, EventSink, JoinRule, RoomPreview, Space, SpaceChild};
-use futures_util::StreamExt as _;
+use futures_util::{StreamExt as _, future::join_all};
 use matrix_sdk::room_preview::RoomPreview as SdkPreview;
+use matrix_sdk::ruma::api::client::config::get_room_account_data;
 use matrix_sdk::ruma::api::client::room::create_room;
 use matrix_sdk::ruma::api::client::space::get_hierarchy;
 use matrix_sdk::ruma::api::error::ErrorKind;
@@ -19,10 +20,13 @@ use matrix_sdk::ruma::events::room::history_visibility::{
     HistoryVisibility, RoomHistoryVisibilityEventContent,
 };
 use matrix_sdk::ruma::events::room::power_levels::RoomPowerLevels;
-use matrix_sdk::ruma::events::{InitialStateEvent, StateEventType};
+use matrix_sdk::ruma::events::space_order::SpaceOrderEventContent;
+use matrix_sdk::ruma::events::{InitialStateEvent, RoomAccountDataEventType, StateEventType};
 use matrix_sdk::ruma::room::{JoinRuleSummary, RoomType};
 use matrix_sdk::ruma::serde::Raw;
-use matrix_sdk::ruma::{OwnedRoomId, OwnedServerName, RoomOrAliasId, UserId, uint};
+use matrix_sdk::ruma::{
+    OwnedRoomId, OwnedServerName, RoomOrAliasId, SpaceChildOrder, UserId, uint,
+};
 use matrix_sdk::{Client, RoomState};
 use matrix_sdk_ui::spaces::room_list::SpaceRoomListPaginationState;
 use matrix_sdk_ui::spaces::{SpaceFilter, SpaceRoom, SpaceService};
@@ -178,6 +182,70 @@ impl Session {
             }
         }
         Ok(())
+    }
+
+    /// Puts one of the user's top-level spaces right after another, or
+    /// first. The UI already shows it there: where that did not work out it
+    /// gets the order as it is.
+    pub(crate) async fn move_space(
+        &self,
+        space: &ConversationId,
+        after: Option<ConversationId>,
+    ) -> Result<()> {
+        let result = self.place_space(space, after.as_ref()).await;
+        if !matches!(result, Ok(true)) {
+            let filters = self.spaces.space_filters().await;
+            let spaces = spaces(&self.client, filters.iter()).await;
+            self.ctx.events.send(RoomEvent::Spaces(spaces));
+        }
+        result.map(drop).context("moving the space")
+    }
+
+    /// Whether that changed anything.
+    async fn place_space(
+        &self,
+        space: &ConversationId,
+        after: Option<&ConversationId>,
+    ) -> Result<bool> {
+        let tops = self.spaces.top_level_joined_spaces().await;
+        let entries = join_all(tops.into_iter().map(|top| self.space_entry(top.room_id)))
+            .await
+            .into_iter()
+            .collect::<Result<Vec<_>>>()?;
+        let orders = space_order::place(entries, &space.0, after.map(|a| a.0.as_str()))
+            .ok_or_else(|| anyhow!("it is no longer among your spaces"))?;
+        let changes = !orders.is_empty();
+        for (space, order) in orders {
+            let content = SpaceOrderEventContent::new(SpaceChildOrder::parse(order.as_str())?);
+            self.room(&ConversationId(space))?
+                .set_account_data(content)
+                .await
+                .into_anyhow()?;
+        }
+        Ok(changes)
+    }
+
+    /// Where the user has a top-level space, as the server has it now: a
+    /// change made a moment ago may not have synced yet.
+    async fn space_entry(&self, space: OwnedRoomId) -> Result<Entry> {
+        let own = self.client.user_id().context("not signed in")?.to_owned();
+        let kind = RoomAccountDataEventType::SpaceOrder;
+        let request = get_room_account_data::v3::Request::new(own, space.clone(), kind);
+        let order = match self.client.send(request).await {
+            Ok(response) => response
+                .account_data
+                .deserialize_as_unchecked::<SpaceOrderEventContent>()
+                .ok()
+                .map(|content| content.order.to_string()),
+            Err(e) if e.client_api_error_kind() == Some(&ErrorKind::NotFound) => None,
+            Err(e) => return Err(e).into_anyhow(),
+        };
+        Ok(Entry {
+            room: space.to_string(),
+            order,
+            // Those without an order go by their ID.
+            since: 0,
+        })
     }
 
     /// Suggests a room of a space to its members or no longer does, and

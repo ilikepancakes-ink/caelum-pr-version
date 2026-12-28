@@ -481,6 +481,7 @@ impl CaelumApp {
             MenuKind::Row => self.row_menu(cx),
             MenuKind::RowNotify => self.row_notify_menu(cx),
             MenuKind::RowLeave => self.row_leave_menu(cx),
+            MenuKind::Space => self.space_menu(cx),
             MenuKind::Call => self.call_menu(cx),
             MenuKind::Room => self.room_menu(narrow, cx),
             MenuKind::Message => self.message_menu(cx),
@@ -524,11 +525,15 @@ impl CaelumApp {
         }
         let top = px(bars.top);
         let bottom = viewport.height - px(bars.bottom) - keyboard;
-        // The menu of a message or a row opens at the pointer, as context
+        // The menu of a message, row or space opens at the pointer, as context
         // menus do; the others under the button that opened them.
         let context = matches!(
             kind,
-            MenuKind::Message | MenuKind::Row | MenuKind::RowNotify | MenuKind::RowLeave
+            MenuKind::Message
+                | MenuKind::Row
+                | MenuKind::RowNotify
+                | MenuKind::RowLeave
+                | MenuKind::Space
         );
         let gap = px(4.);
         // Rightward from the pointer or the button's left edge, else

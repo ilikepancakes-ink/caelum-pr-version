@@ -2,7 +2,8 @@
 // Additional permission under AGPLv3 section 7: see LICENSE-EXCEPTION.md.
 
 //! The order of the rooms in a space: each has a text to sort by, `order`
-//! in its `m.space.child`, and those without one come last.
+//! in its `m.space.child`, and those without one come last. The user's own
+//! top-level spaces sort the same way, by the account data of MSC3230.
 
 use std::cmp::Ordering;
 

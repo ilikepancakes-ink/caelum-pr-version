@@ -4637,6 +4637,85 @@ fn a_right_click_or_a_held_touch_opens_a_rows_menu(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_top_level_spaces_move_past_each_other(cx: &mut TestAppContext) {
+    let (mut cx, app, chat, rx, _dir, id) = chat_fixture(cx);
+    let space = |name: &str, level| Space {
+        id: ConversationId(format!("!{name}:example.org")),
+        name: name.into(),
+        level,
+        ..Default::default()
+    };
+    let list = |cx: &mut VisualTestContext, spaces| {
+        let event = BackendEvent::Room(RoomEvent::Spaces(spaces));
+        chat.update(cx, |chat, cx| chat.apply_test_event(id.clone(), event, cx));
+        draw(cx);
+    };
+    let right_click = |cx: &mut VisualTestContext, tile: &str| {
+        let at = cx
+            .debug_bounds(tile.to_owned().leak())
+            .expect("the space's tile")
+            .center();
+        let button = gpui::MouseButton::Right;
+        cx.simulate_mouse_down(at, button, gpui::Modifiers::default());
+        cx.simulate_mouse_up(at, button, gpui::Modifiers::default());
+        draw(cx);
+        let items = app.update(cx, |app, cx| {
+            let items = match app.open.menu.take() {
+                Some((MenuKind::Space, _)) => app.space_menu(cx).len(),
+                _ => 0,
+            };
+            cx.notify();
+            items
+        });
+        draw(cx);
+        items
+    };
+    // The only one has nowhere to go, and one inside it is not a top one.
+    list(&mut cx, vec![space("a", 0), space("inner", 1)]);
+    assert_eq!(right_click(&mut cx, "rail-space-!a:example.org"), 0);
+    list(
+        &mut cx,
+        vec![
+            space("a", 0),
+            space("inner", 1),
+            space("b", 0),
+            space("c", 0),
+        ],
+    );
+    assert_eq!(right_click(&mut cx, "rail-space-!a:example.org"), 1);
+    assert_eq!(right_click(&mut cx, "rail-space-!b:example.org"), 2);
+    let _ = room_commands(&rx);
+    let [a, b, c] = ["a", "b", "c"].map(|name| space(name, 0).id);
+    chat.update(&mut cx, |chat, cx| {
+        chat.move_space(&a, true, cx);
+        chat.move_space(&a, false, cx);
+        chat.move_space(&a, false, cx);
+        chat.move_space(&c, true, cx);
+        let tops = chat.active().unwrap().spaces.iter();
+        let tops: Vec<_> = tops
+            .filter(|s| s.level == 0)
+            .map(|s| s.id.clone())
+            .collect();
+        assert_eq!(tops, [&c, &b, &a].map(Clone::clone));
+    });
+    let sent: Vec<_> = room_commands(&rx)
+        .into_iter()
+        .filter_map(|command| match command {
+            RoomCommand::MoveSpace { space, after } => Some((space, after)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            (a.clone(), Some(b.clone())),
+            (a.clone(), Some(c.clone())),
+            (c, None),
+        ]
+    );
+}
+
+#[gpui::test]
 fn a_page_of_rooms_gives_the_conversation_back(cx: &mut TestAppContext) {
     let (mut cx, app, chat, _rx, _dir, _id) = chat_fixture(cx);
     let [a, b] = ["!a:example.org", "!b:example.org"].map(|id| ConversationId(id.into()));

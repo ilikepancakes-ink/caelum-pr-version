@@ -31,6 +31,7 @@ impl Session {
             RoomCommand::MoveInSpace { space, room, after } => {
                 self.move_in_space(space, room, after).await?
             }
+            RoomCommand::MoveSpace { space, after } => self.move_space(&space, after).await?,
             RoomCommand::SetSuggested {
                 space,
                 room,

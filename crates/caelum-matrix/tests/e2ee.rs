@@ -5905,6 +5905,70 @@ async fn a_space_is_arranged_and_described() {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs CAELUM_TEST_HOMESERVER"]
+async fn the_users_spaces_move_on_all_devices() {
+    let hs = homeserver();
+    let alice = unique("alice");
+    register(&hs, &alice).await;
+    let anemo = Anemo::sign_in(&hs, &alice);
+    for name in ["A", "B", "C"] {
+        anemo.handle.send(RoomCommand::CreateSpace {
+            name: name.into(),
+            private: true,
+            invite: Vec::new(),
+            space: None,
+        });
+        anemo.ready("a space").await;
+    }
+    let ordered = async |what: &str, on: &Anemo| {
+        on.expect(what, |e| match e {
+            BackendEvent::Room(RoomEvent::Spaces(spaces)) if spaces.len() == 3 => {
+                Some(spaces.iter().map(|s| s.id.clone()).collect::<Vec<_>>())
+            }
+            _ => None,
+        })
+        .await
+    };
+    // Unordered ones go by their ID.
+    let start = ordered("all spaces", &anemo).await;
+    let [first, second, third] = &start[..] else {
+        unreachable!()
+    };
+    assert!(start.is_sorted_by_key(|id| &id.0));
+    let other = Anemo::sign_in(&hs, &alice);
+    assert_eq!(ordered("them on another device", &other).await, start);
+
+    let place = |space: &ConversationId, after: Option<&ConversationId>| {
+        anemo.handle.send(RoomCommand::MoveSpace {
+            space: space.clone(),
+            after: after.cloned(),
+        });
+    };
+    let expect_order = async |on: &Anemo, want: [&ConversationId; 3]| {
+        on.expect("the new order", |e| match e {
+            BackendEvent::Room(RoomEvent::Spaces(spaces)) => {
+                spaces.iter().map(|s| &s.id).eq(want).then_some(())
+            }
+            _ => None,
+        })
+        .await;
+    };
+    place(third, None);
+    expect_order(&anemo, [third, first, second]).await;
+    expect_order(&other, [third, first, second]).await;
+    // Two moves in a row, the second before the first syncs.
+    place(third, Some(second));
+    place(second, None);
+    expect_order(&anemo, [second, first, third]).await;
+    expect_order(&other, [second, first, third]).await;
+    // Nothing to move gives the order as it is, for the UI to show again.
+    place(second, None);
+    expect_order(&anemo, [second, first, third]).await;
+    anemo.stop().await;
+    other.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs CAELUM_TEST_HOMESERVER"]
 async fn spaces_are_created_inside_spaces() {
     let hs = homeserver();
     let alice = unique("alice");

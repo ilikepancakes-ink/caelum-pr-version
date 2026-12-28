@@ -1422,6 +1422,49 @@ impl ChatState {
         cx.notify();
     }
 
+    /// Whether a top-level space has one above it and one below it to move
+    /// past.
+    pub fn space_can_move(&self, space: &ConversationId) -> (bool, bool) {
+        let tops: Vec<&ConversationId> = self
+            .active()
+            .into_iter()
+            .flat_map(|account| &account.spaces)
+            .filter(|s| s.level == 0)
+            .map(|s| &s.id)
+            .collect();
+        match tops.iter().position(|id| *id == space) {
+            Some(ix) => (ix > 0, ix + 1 < tops.len()),
+            None => (false, false),
+        }
+    }
+
+    /// Moves a top-level space one up or down on the rail.
+    pub fn move_space(&mut self, space: &ConversationId, up: bool, cx: &mut Context<Self>) {
+        let Some(account) = self.active_mut() else {
+            return;
+        };
+        let spaces = &mut account.spaces;
+        let tops: Vec<usize> = (0..spaces.len())
+            .filter(|ix| spaces[*ix].level == 0)
+            .collect();
+        let Some(from) = tops.iter().position(|ix| spaces[*ix].id == *space) else {
+            return;
+        };
+        let to = match up {
+            true => from.checked_sub(1),
+            false => Some(from + 1).filter(|to| *to < tops.len()),
+        };
+        let Some(to) = to else { return };
+        // Shown at once; the backend lists them again after.
+        spaces.swap(tops[from], tops[to]);
+        let command = RoomCommand::MoveSpace {
+            space: space.clone(),
+            after: to.checked_sub(1).map(|ix| spaces[tops[ix]].id.clone()),
+        };
+        account.send(command);
+        cx.notify();
+    }
+
     /// Whether rooms to join show, a space's or a server's, in the place of
     /// a conversation.
     pub fn page_open(&self) -> bool {
