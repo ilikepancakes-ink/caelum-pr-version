@@ -2357,7 +2357,7 @@ fn recent_emoji_are_shared_with_the_account(cx: &mut TestAppContext) {
 #[gpui::test]
 fn emoji_and_faces_wait_where_pictures_are_hidden(cx: &mut TestAppContext) {
     use caelum_core::Reaction;
-    use caelum_core::markup::{Block, BlockKind, Rich, Span, Style};
+    use caelum_core::markup::{Block, BlockKind, Rich, Span, Style, TextPicture};
     let dir = tempfile::tempdir().unwrap();
     let storage = Storage::new(dir.path(), false).unwrap();
     let chat = cx.new(|cx| ChatState::new(storage, cx));
@@ -2370,10 +2370,19 @@ fn emoji_and_faces_wait_where_pictures_are_hidden(cx: &mut TestAppContext) {
         };
         let mut message = Message::text("1", "@ann:example.org", ":wave:", 1);
         message.sender_avatar = Some("mxc://example.org/ann".into());
-        let mut text = Block::new(BlockKind::Paragraph, ":wave:");
+        let mut text = Block::new(BlockKind::Paragraph, ":wave: photo");
         text.spans.push(Span {
             range: 0..6,
             style: Style::Emoticon("mxc://example.org/wave".into()),
+        });
+        text.spans.push(Span {
+            range: 7..12,
+            style: Style::Picture(Arc::new(TextPicture {
+                key: "mxc://example.org/photo".into(),
+                own_line: false,
+                width: None,
+                height: Some(24),
+            })),
         });
         message.formatted = Some(Rich { blocks: vec![text] });
         message.reactions = ["mxc://example.org/theirs", "mxc://example.org/mine", "👍"]
@@ -2400,7 +2409,9 @@ fn emoji_and_faces_wait_where_pictures_are_hidden(cx: &mut TestAppContext) {
             let mut asked: Vec<String> = std::iter::from_fn(|| commands.try_recv().ok())
                 .filter_map(|c| match c {
                     BackendCommand::Media(
-                        MediaCommand::FetchImage(key) | MediaCommand::FetchAvatar(key),
+                        MediaCommand::FetchImage(key)
+                        | MediaCommand::FetchPicture(key)
+                        | MediaCommand::FetchAvatar(key),
                     ) => Some(key.trim_start_matches("mxc://example.org/").to_owned()),
                     _ => None,
                 })
@@ -2411,7 +2422,7 @@ fn emoji_and_faces_wait_where_pictures_are_hidden(cx: &mut TestAppContext) {
         assert_eq!(asked(), ["mine"]);
         assert!(chat.hides_emoji_of(&message));
         chat.show_pictures_of(&message);
-        assert_eq!(asked(), ["theirs", "wave"]);
+        assert_eq!(asked(), ["photo", "theirs", "wave"]);
         assert!(!chat.hides_emoji_of(&message) && chat.shows_pictures_of(&message));
 
         // Someone the user talks to alone is no stranger.

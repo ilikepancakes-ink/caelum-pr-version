@@ -32,6 +32,7 @@ mod in_call;
 mod links;
 mod live_location;
 mod manage;
+mod math;
 mod media;
 mod mention;
 mod missed;

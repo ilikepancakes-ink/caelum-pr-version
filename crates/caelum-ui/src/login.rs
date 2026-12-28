@@ -227,6 +227,7 @@ impl LoginView {
                     ChatEvent::TimelineChanged(..)
                     | ChatEvent::ReadUpTo(..)
                     | ChatEvent::PreviewChanged(..)
+                    | ChatEvent::TextPictureLoaded(_)
                     | ChatEvent::LinkPreviewChanged(..)
                     | ChatEvent::RoomLinked(..)
                     | ChatEvent::ConversationReady(..)

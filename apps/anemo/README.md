@@ -104,6 +104,8 @@ spec features and MSCs one by one.
   and end your own polls, or change them until someone votes. The votes show
   once you have voted, or for some polls once they end.
 - Stickers, as small pictures.
+- Formulas (MSC2191) and pictures in the text of messages show as such. A
+  formula copies as its TeX. Anemo does not write any itself.
 - Custom emoji and stickers from image packs: the room's, its spaces', and
   those you enabled everywhere. The emoji picker lists them after the recently
   used emoji; a custom emoji goes in a message as its `:shortcode:`, which is

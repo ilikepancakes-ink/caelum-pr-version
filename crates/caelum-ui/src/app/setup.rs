@@ -597,6 +597,15 @@ impl CaelumApp {
                     }
                 }
             }
+            ChatEvent::TextPictureLoaded(key) => {
+                let shows = |m: &caelum_core::Message| {
+                    let mut texts = m.formatted_texts();
+                    texts.any(|rich| rich.picture_keys().any(|other| other == key))
+                };
+                if self.messages.remeasure(shows) {
+                    cx.notify();
+                }
+            }
             ChatEvent::LinkPreviewChanged(account, conversation, link) => {
                 if self.chat.read(cx).is_open(account, conversation) {
                     self.messages

@@ -26,6 +26,7 @@ impl Session {
             }
             MediaCommand::FetchAvatar(key) => self.fetch_picture(key, convert::avatar_request),
             MediaCommand::FetchImage(key) => self.fetch_picture(key, convert::image_request),
+            MediaCommand::FetchPicture(key) => self.fetch_picture(key, convert::text_picture),
             MediaCommand::FetchLinkPreview {
                 conversation,
                 url,

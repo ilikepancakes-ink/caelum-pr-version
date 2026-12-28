@@ -2109,6 +2109,43 @@ async fn custom_emoji_and_stickers_from_the_rooms_pack() {
     .await;
     assert_eq!(alone.1, [(blob.clone(), ":blob:".to_owned())]);
 
+    // A picture in the text, and a formula.
+    room.send(RoomMessageEventContent::text_html(
+        "a photo of x^2",
+        format!("<img src=\"{blob}\" alt=\"a photo\"> of <span data-mx-maths=\"x^2\">x^2</span>"),
+    ))
+    .await
+    .unwrap();
+    expect_timeline(
+        &anemo,
+        "the friend's picture and formula",
+        &id,
+        |messages| {
+            use caelum_core::markup::Style;
+            let m = messages.iter().find(|m| m.body == "a photo of x^2")?;
+            let blocks = &m.formatted.as_ref()?.blocks;
+            assert!(
+                matches!(blocks[0].figure(), Some(Style::Picture(picture)) if picture.key == blob),
+                "{blocks:?}"
+            );
+            let math =
+                |style: &Style| matches!(style, Style::Math(formula) if formula.tex == "x^2");
+            assert!(blocks[1].spans.iter().any(|span| math(&span.style)));
+            Some(())
+        },
+    )
+    .await;
+    anemo.handle.send(MediaCommand::FetchPicture(blob.clone()));
+    anemo
+        .expect("the picture in the text", |e| match e {
+            BackendEvent::Media(MediaEvent::Avatar { key, result }) if *key == blob => {
+                assert!(result.is_ok(), "{result:?}");
+                Some(())
+            }
+            _ => None,
+        })
+        .await;
+
     // Reacting with it.
     anemo.handle.send(MessageCommand::ToggleReaction {
         conversation: id.clone(),

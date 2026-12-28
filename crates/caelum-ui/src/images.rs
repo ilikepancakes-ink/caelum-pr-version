@@ -106,6 +106,13 @@ impl Picture {
         (self.kind, self.bytes.clone())
     }
 
+    /// How wide and tall it is, in its own pixels.
+    pub fn size(&self) -> Option<(f32, f32)> {
+        let size = imagesize::blob_size(&self.bytes).ok()?;
+        let (width, height) = (size.width as f32, size.height as f32);
+        (width > 0. && height > 0.).then_some((width, height))
+    }
+
     pub fn cover(self, width: f32, height: f32) -> gpui::Img {
         self.cover_after(None, width, height)
     }

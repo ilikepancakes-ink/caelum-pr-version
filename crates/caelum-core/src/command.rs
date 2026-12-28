@@ -436,6 +436,9 @@ pub enum MediaCommand {
     /// Load a custom emoji or sticker by its key, whole rather than cropped
     /// to a square; answered by `Avatar`.
     FetchImage(String),
+    /// Load a picture among a message's text by its key, larger than those;
+    /// answered by `Avatar`.
+    FetchPicture(String),
     /// What a link in a message of the conversation points at, answered
     /// by `LinkPreview`. Without `asked`, the backend answers `AskFirst`
     /// where fetching it would tell someone not trusted about the user.

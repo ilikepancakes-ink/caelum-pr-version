@@ -28,6 +28,7 @@ mod mention;
 mod motion;
 mod pages;
 mod rich;
+mod room;
 mod security;
 pub mod select_handles;
 mod settings;

@@ -377,11 +377,11 @@ pub const EMOTICON_FONT: &[u8] = include_bytes!("../assets/emoticon/CaelumEmotic
 /// Register the UI faces before opening any windows or choosing a fallback
 /// for systems without a monospace font.
 pub fn apply_ui_font(cx: &mut App) {
-    if let Err(error) = cx
-        .text_system()
-        .add_fonts(vec![std::borrow::Cow::Borrowed(EMOTICON_FONT)])
-    {
-        log::error!("cannot load the custom emoji font: {error:#}");
+    if let Err(error) = cx.text_system().add_fonts(vec![
+        std::borrow::Cow::Borrowed(EMOTICON_FONT),
+        std::borrow::Cow::Borrowed(crate::room::ROOM_FONT),
+    ]) {
+        log::error!("cannot load the fonts that make room for pictures: {error:#}");
     }
     #[cfg(not(target_family = "wasm"))]
     if let Err(error) = cx.text_system().add_fonts(

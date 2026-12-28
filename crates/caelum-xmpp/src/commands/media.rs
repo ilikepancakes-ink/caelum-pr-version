@@ -33,7 +33,9 @@ impl Session {
                 self.fetch_link_preview(conversation, url, source, asked)
                     .await?
             }
-            MediaCommand::FetchImage(key) => self.fetch_sticker(key),
+            MediaCommand::FetchImage(key) | MediaCommand::FetchPicture(key) => {
+                self.fetch_sticker(key)
+            }
             MediaCommand::ListImagePacks(conversation) => self.list_stickers(conversation).await?,
             MediaCommand::CreatePack { name, pictures, .. } => {
                 self.create_pack(name, pictures).await?

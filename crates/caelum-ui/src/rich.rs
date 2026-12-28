@@ -3,29 +3,32 @@
 
 //! Message text with its formatting: paragraphs, quotes and code blocks,
 //! bold, italic, struck-through, colored and code ranges, links that open
-//! when clicked, custom emoji among the words, and parts that unfold.
+//! when clicked, custom emoji, pictures and formulas, and parts that unfold.
 
 use std::cell::Cell;
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use crate::zoom::px;
-use caelum_core::markup::{Block, BlockKind, Rich, Style};
+use caelum_core::markup::{Block, BlockKind, Formula, Rich, Style, TextPicture};
 use gpui::accesskit::{Action, Node, NodeId, Role};
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     A11ySubtreeBuilder, AnyElement, App, AvailableSpace, Bounds, ClipboardItem, CursorStyle,
     Element, ElementId, FontStyle, FontWeight, GlobalElementId, HighlightStyle, Hitbox,
     HitboxBehavior, Hsla, InspectorElementId, InteractiveElement as _, IntoElement, LayoutId,
     MouseButton, MouseDownEvent, MouseUpEvent, ParentElement as _, Pixels, Point, RenderOnce,
     SharedString, StatefulInteractiveElement as _, StrikethroughStyle, Styled as _, StyledText,
-    Task, UnderlineStyle, Window, div, point, size,
+    Task, TransformationMatrix, UnderlineStyle, Window, div, point, size,
 };
 
 use crate::icons::{Icon, icon};
 use crate::images::Picture;
+use crate::room::{ROOM_FAMILY, room};
 use crate::theme::{EMOTICON_FAMILY, Palette, Type as _, legible};
 use crate::widgets::{icon_button_in, target_size};
 
@@ -58,7 +61,7 @@ enum Target {
     Reveal,
 }
 
-/// The loaded pictures of custom emoji, by key.
+/// The loaded pictures of custom emoji and others in the text, by key.
 pub type Pictures = HashMap<String, Picture>;
 
 /// How formatted text looks inside a bubble.
@@ -82,9 +85,9 @@ const INDENTS: usize = 5;
 /// way of copying a message.
 const SELECTABLE: bool = cfg!(not(target_os = "android"));
 
-/// `rich` as blocks one under another. Custom emoji whose picture is in
-/// `pictures` show as that picture. The blocks are at `order` and after among
-/// the texts a selection takes in (see
+/// `rich` as blocks one under another. Custom emoji and pictures show as
+/// such where `pictures` has them, else as their text. The blocks are at
+/// `order` and after among the texts a selection takes in (see
 /// [`selectable_in_order`](crate::widgets::selectable_in_order)).
 pub fn render(
     rich: &Rich,
@@ -105,16 +108,30 @@ pub fn render(
     div().flex().flex_col().gap_1().min_w_0().children(
         rich.unfolded(|ix| clicks.folded.contains(&ix))
             .map(|(ix, block, open)| {
-                let text = LinkText::new(
-                    ("block", ix),
-                    block,
-                    colors,
-                    italic,
-                    clicks.clone(),
-                    pictures,
-                )
-                .in_order(order + ix as u64);
-                let cell = div().min_w_0().cursor_text().child(text);
+                let order = order + ix as u64;
+                let cell = div().min_w_0().cursor_text();
+                let cell = match figure(ix, block, colors, &clicks, pictures, order) {
+                    Some(figure) => cell.child(figure),
+                    None => {
+                        let text = LinkText::new(
+                            ("block", ix),
+                            block,
+                            colors,
+                            italic,
+                            clicks.clone(),
+                            pictures,
+                        )
+                        .in_order(order);
+                        let line = text.line();
+                        // Around the text alone, to win over the block's own.
+                        cell.child(
+                            div()
+                                .min_w_0()
+                                .when_some(line, |d, line| d.line_height(gpui::relative(line)))
+                                .child(text),
+                        )
+                    }
+                };
                 let cell = match block.kind {
                     BlockKind::Paragraph => cell,
                     BlockKind::Summary { .. } => {
@@ -289,19 +306,308 @@ fn emoticons(block: &Block, pictures: &Pictures) -> Vec<(Range<usize>, Picture)>
     found
 }
 
-/// One block's text, styled, selectable on desktops, with clickable links
-/// and custom emoji among its words.
+/// The line that text of message size is on, in ems.
+const LINE: f32 = 20. / 14.;
+
+/// How much farther the text's font reaches above the line it stands on than
+/// below it, in ems (Inter's).
+const RISE: f32 = (1984. - 494.) / 2048.;
+
+/// The largest a picture in the text shows, in pixels.
+const PICTURE: (f32, f32) = (320., 240.);
+
+/// What shows among words in place of the text that stands for it.
+struct Inset {
+    range: Range<usize>,
+    shows: Shows,
+    /// How wide the room for it is, in ems.
+    room: f32,
+}
+
+enum Shows {
+    Emoticon(Picture),
+    /// A picture of this size, in pixels.
+    Picture(Picture, (f32, f32)),
+    /// A formula in this color.
+    Formula(Arc<Formula>, Hsla),
+}
+
+impl Shows {
+    /// How tall the line has to be for it, in ems.
+    fn line(&self) -> f32 {
+        match self {
+            Shows::Emoticon(_) => LINE,
+            Shows::Picture(_, (_, height)) => (height + 2.) / 14.,
+            // As much above the middle of the line as below it.
+            Shows::Formula(formula, _) => {
+                let ems = |thousandths: i32| thousandths as f32 / 1000.;
+                let (above, below) = (ems(formula.height), ems(formula.depth));
+                (2. * above - RISE).max(2. * below + RISE)
+            }
+        }
+    }
+}
+
+/// How large `picture` shows: as its sender would have it, else as it is,
+/// at most `most`.
+fn shown_size(wanted: &TextPicture, picture: &Picture, most: (f32, f32)) -> Option<(f32, f32)> {
+    let (own_width, own_height) = picture.size()?;
+    let aspect = own_width / own_height;
+    let (width, height) = match (wanted.width, wanted.height) {
+        // Its shape stays, as in browsers it would not.
+        (_, Some(height)) => (height as f32 * aspect, height as f32),
+        (Some(width), None) => (width as f32, width as f32 / aspect),
+        (None, None) => (own_width, own_height),
+    };
+    let scale = (most.0 / width).min(most.1 / height).min(1.);
+    Some((width * scale, height * scale))
+}
+
+/// What shows among the words of `block`, and the text to lay out, which
+/// makes room for it where that takes more than a font.
+fn insets(block: &Block, colors: RichColors, pictures: &Pictures) -> (Vec<Inset>, String) {
+    let mut laid_out = block.text.clone();
+    let mut found: Vec<_> = emoticons(block, pictures)
+        .into_iter()
+        .map(|(range, picture)| Inset {
+            range,
+            shows: Shows::Emoticon(picture),
+            room: 2. * 0.7,
+        })
+        .collect();
+    if block.kind == BlockKind::Code {
+        return (found, laid_out);
+    }
+    for span in &block.spans {
+        let Some(text) = block.text.get(span.range.clone()) else {
+            continue;
+        };
+        let (shows, wide) = match &span.style {
+            Style::Math(formula) => (
+                Shows::Formula(formula.clone(), colors.text),
+                formula.width as f32 / 1000.,
+            ),
+            Style::Picture(wanted) => {
+                let Some(picture) = pictures.get(&wanted.key) else {
+                    continue;
+                };
+                let most = (Formula::WIDEST_AMONG_WORDS as f32 / 1000. * 14., 32.);
+                let Some(size) = shown_size(wanted, picture, most) else {
+                    continue;
+                };
+                (Shows::Picture(picture.clone(), size), size.0 / 14.)
+            }
+            _ => continue,
+        };
+        let Some((filler, room)) = room(text, wide) else {
+            continue;
+        };
+        let apart = |other: &Inset| {
+            other.range.end <= span.range.start || span.range.end <= other.range.start
+        };
+        if found.iter().all(apart) {
+            laid_out.replace_range(span.range.clone(), &filler);
+            found.push(Inset {
+                range: span.range.clone(),
+                shows,
+                room,
+            });
+        }
+    }
+    found.sort_by_key(|inset| inset.range.start);
+    (found, laid_out)
+}
+
+/// Draws `formula` as large as `bounds`.
+fn paint_formula(
+    formula: &Formula,
+    bounds: Bounds<Pixels>,
+    color: Hsla,
+    window: &mut Window,
+    cx: &App,
+) {
+    // The name its drawing is kept by.
+    let name = format!("formula {} {}", formula.own_line, formula.tex);
+    if let Err(error) = window.paint_svg(
+        bounds,
+        name.into(),
+        Some(formula.svg.as_bytes()),
+        TransformationMatrix::unit(),
+        color,
+        cx,
+    ) {
+        log::warn!("cannot draw a formula: {error:#}");
+    }
+}
+
+/// The formula or picture that is all of a block, if it can show.
+fn figure(
+    ix: usize,
+    block: &Block,
+    colors: RichColors,
+    clicks: &Clicks,
+    pictures: &Pictures,
+    order: u64,
+) -> Option<AnyElement> {
+    let (shows, (width, height)) = match block.figure()? {
+        Style::Math(formula) => {
+            let (_, style) = highlights(block, colors, false).into_iter().next()?;
+            let formula = formula.clone();
+            let size = |thousandths: f32| thousandths / 1000. * 14.;
+            let (width, height) = (
+                size(formula.width as f32),
+                size((formula.height + formula.depth) as f32),
+            );
+            let color = style.color.unwrap_or(colors.text);
+            let drawing = gpui::canvas(
+                |_, _, _| {},
+                move |bounds, _, window, cx| paint_formula(&formula, bounds, color, window, cx),
+            );
+            (drawing.size_full().into_any_element(), (width, height))
+        }
+        Style::Picture(wanted) => {
+            let picture = pictures.get(&wanted.key)?;
+            let (width, height) = shown_size(wanted, picture, PICTURE)?;
+            let picture = picture.clone().contain(width, height).max_w_full();
+            (picture.rounded(px(6.)).into_any_element(), (width, height))
+        }
+        _ => return None,
+    };
+    if !(width > 0. && height > 0.) {
+        return None;
+    }
+    // Narrower than its place, or as wide as that and as much less tall.
+    let shows = div()
+        .w(px(width))
+        .max_w_full()
+        .aspect_ratio(width / height)
+        .child(shows);
+    let link = block.spans.iter().find_map(|span| match &span.style {
+        Style::Link(url) if span.range == (0..block.text.len()) => Some(url.clone()),
+        _ => None,
+    });
+    let shows = match link {
+        Some(url) => {
+            let clicks = clicks.clone();
+            shows
+                .id(("figure-link", ix))
+                .role(Role::Link)
+                .aria_label(block.text.clone())
+                .cursor_pointer()
+                .on_click(move |_, window, cx| {
+                    // The bubble around it must not also open its actions.
+                    cx.stop_propagation();
+                    if !gpui_base::TextSelection::has_selection(window, cx) {
+                        (clicks.link)(&url, window, cx);
+                    }
+                })
+                .into_any_element()
+        }
+        None => shows.into_any_element(),
+    };
+    let figure = Figure {
+        id: ("figure", ix).into(),
+        text: block.text.clone().into(),
+        shows,
+        order,
+    };
+    Some(figure.into_any_element())
+}
+
+/// A formula or picture on a line of its own, which a selection takes in
+/// whole, as the text that stands for it.
+struct Figure {
+    id: ElementId,
+    text: SharedString,
+    shows: AnyElement,
+    order: u64,
+}
+
+impl Element for Figure {
+    type RequestLayoutState = Option<gpui_base::TextSelectionHandle>;
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        Some(self.id.clone())
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn a11y_role(&self) -> Option<Role> {
+        Some(Role::Image)
+    }
+
+    fn write_a11y_info(&self, node: &mut Node) {
+        node.set_label(self.text.to_string());
+    }
+
+    fn request_layout(
+        &mut self,
+        global_id: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let state = text_state(
+            global_id.expect("a figure has an id"),
+            &self.text,
+            window,
+            cx,
+        );
+        (self.shows.request_layout(window, cx), state.selection)
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        selection: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.shows.prepaint(window, cx);
+        if let Some(handle) = selection {
+            let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
+            register(handle, hitbox, bounds, self.order, window, cx);
+        }
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        selection: &mut Self::RequestLayoutState,
+        (): &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.shows.paint(window, cx);
+        let selected = selection.as_ref().and_then(|handle| handle.snapshot(cx));
+        if selected.is_some() {
+            let color = gpui_base::Theme::global(cx).tokens.colors.selection;
+            window.paint_quad(gpui::fill(bounds, color));
+        }
+    }
+}
+
+/// One block's text, styled, selectable on desktops, with clickable links,
+/// and custom emoji, pictures and formulas among its words.
 ///
 /// GPUI lays out text without pictures in it, so a custom emoji keeps its
 /// `:shortcode:` as text, drawn in a font of nothing that makes room for the
-/// picture, and the picture is painted there. Selecting and copying it gives
-/// the shortcode, as in other clients.
+/// picture, and the picture is painted there. So it is with the others, with
+/// [`room`] made to measure. Selecting and copying one gives the shortcode, as
+/// in other clients, the picture's description or the formula's TeX.
 pub struct LinkText {
     id: ElementId,
     text: SharedString,
     styled: StyledText,
     links: Vec<(Range<usize>, Target)>,
-    emoticons: Vec<(Range<usize>, Picture)>,
+    insets: Vec<Inset>,
     clicks: Clicks,
     order: u64,
 }
@@ -316,7 +622,7 @@ impl LinkText {
         pictures: &Pictures,
     ) -> Self {
         let text: SharedString = block.text.clone().into();
-        let emoticons = emoticons(block, pictures);
+        let (mut insets, laid_out) = insets(block, colors, pictures);
         let mut highlights = highlights(block, colors, clicks.reveal.is_some());
         if italic {
             if highlights.is_empty() {
@@ -326,20 +632,26 @@ impl LinkText {
                 style.font_style = Some(FontStyle::Italic);
             }
         }
-        // A custom emoji's span edges make it pieces of its own, so its
+        // The edges of its span make each of them pieces of its own, so its
         // color and font take in nothing else.
         for (range, style) in &mut highlights {
-            if emoticons
-                .iter()
-                .any(|(emoticon, _)| emoticon.start <= range.start && range.end <= emoticon.end)
-            {
-                style.color = Some(gpui::transparent_black());
+            let inset = insets
+                .iter_mut()
+                .find(|inset| inset.range.start <= range.start && range.end <= inset.range.end);
+            if let Some(inset) = inset {
+                let color = style.color.replace(gpui::transparent_black());
+                if let (Shows::Formula(_, ink), Some(color)) = (&mut inset.shows, color) {
+                    *ink = color;
+                }
             }
         }
-        let family: SharedString = EMOTICON_FAMILY.into();
-        let fonts: Vec<_> = emoticons
+        let family = |inset: &Inset| match inset.shows {
+            Shows::Emoticon(_) => EMOTICON_FAMILY,
+            Shows::Picture(..) | Shows::Formula(..) => ROOM_FAMILY,
+        };
+        let fonts: Vec<_> = insets
             .iter()
-            .map(|(range, _)| (range.clone(), family.clone()))
+            .map(|inset| (inset.range.clone(), family(inset).into()))
             .collect();
         let links = block
             .spans
@@ -354,15 +666,21 @@ impl LinkText {
             .collect();
         Self {
             id: id.into(),
-            styled: StyledText::new(text.clone())
+            styled: StyledText::new(laid_out)
                 .with_highlights(highlights)
                 .with_font_family_overrides(fonts),
             text,
             links,
-            emoticons,
+            insets,
             clicks,
             order: 0,
         }
+    }
+
+    /// How tall its lines have to be, in ems, where that is more than usual.
+    fn line(&self) -> Option<f32> {
+        let lines = self.insets.iter().map(|inset| inset.shows.line());
+        lines.reduce(f32::max).filter(|line| *line > LINE)
     }
 
     /// Sets where the text is among the texts a selection takes in.
@@ -429,7 +747,7 @@ fn highlight<'a>(
             Style::Spoiler if hidden => secret = true,
             Style::Spoiler => (style.background_color, on) = (Some(colors.code), None),
             // See `LinkText`.
-            Style::Emoticon(_) => {}
+            Style::Emoticon(_) | Style::Math(_) | Style::Picture(_) => {}
             // It looks like a link whatever its sender would rather have.
             Style::Link(_) => link = true,
             Style::Color(value) => color = Some(Hsla::from(gpui::rgb(*value))),
@@ -476,9 +794,62 @@ struct Retained {
     _refresh: Option<gpui::Subscription>,
 }
 
+/// What the text of the element `id` keeps, with `text` as what copying it
+/// gives.
+fn text_state(
+    id: &GlobalElementId,
+    text: &SharedString,
+    window: &mut Window,
+    cx: &mut App,
+) -> TextState {
+    let state = window.with_element_state(id, |retained: Option<Retained>, window| {
+        let retained = retained.unwrap_or_else(|| {
+            let (selection, refresh) = if SELECTABLE {
+                let handle = gpui_base::TextSelectionHandle::new(text.clone(), cx);
+                // A drag changes the selection without a frame of its own.
+                let refresh = handle.refresh_window_on_change(window, cx);
+                (Some(handle), Some(refresh))
+            } else {
+                (None, None)
+            };
+            Retained {
+                state: TextState {
+                    selection,
+                    pressed: Rc::default(),
+                },
+                _refresh: refresh,
+            }
+        });
+        (retained.state.clone(), retained)
+    });
+    if let Some(handle) = &state.selection {
+        handle.set_fallback_copy_text(text.to_string(), cx);
+    }
+    state
+}
+
+/// Lets a selection take in the text of `handle`, at `order` among the
+/// texts, for this frame.
+fn register(
+    handle: &gpui_base::TextSelectionHandle,
+    hitbox: Hitbox,
+    bounds: Bounds<Pixels>,
+    order: u64,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let registration = gpui_base::TextSelectionRegistration::new(hitbox, bounds)
+        .with_document_order(order)
+        .with_text_bounds(vec![bounds])
+        .with_rendered_element(handle, window, cx);
+    handle.register(registration, window, cx);
+}
+
 pub struct LinkPrepaint {
     links: Vec<(Hitbox, usize)>,
     pictures: Vec<AnyElement>,
+    /// Which of the insets are formulas, and where they are.
+    formulas: Vec<(usize, Bounds<Pixels>)>,
     /// The links as a screen reader has them.
     aloud: Vec<(NodeId, usize)>,
 }
@@ -548,32 +919,12 @@ impl Element for LinkText {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
-        let state = window.with_element_state(
+        let state = text_state(
             global_id.expect("LinkText has an id"),
-            |retained: Option<Retained>, window| {
-                let retained = retained.unwrap_or_else(|| {
-                    let (selection, refresh) = if SELECTABLE {
-                        let handle = gpui_base::TextSelectionHandle::new(self.text.clone(), cx);
-                        // A drag changes the selection without a frame of its own.
-                        let refresh = handle.refresh_window_on_change(window, cx);
-                        (Some(handle), Some(refresh))
-                    } else {
-                        (None, None)
-                    };
-                    Retained {
-                        state: TextState {
-                            selection,
-                            pressed: Rc::default(),
-                        },
-                        _refresh: refresh,
-                    }
-                });
-                (retained.state.clone(), retained)
-            },
+            &self.text,
+            window,
+            cx,
         );
-        if let Some(handle) = &state.selection {
-            handle.set_fallback_copy_text(self.text.to_string(), cx);
-        }
         let (layout_id, ()) = self
             .styled
             .request_layout(global_id, inspector_id, window, cx);
@@ -593,11 +944,7 @@ impl Element for LinkText {
             .prepaint(global_id, inspector_id, bounds, &mut (), window, cx);
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
         if let Some(handle) = &state.selection {
-            let registration = gpui_base::TextSelectionRegistration::new(hitbox, bounds)
-                .with_document_order(self.order)
-                .with_text_bounds(vec![bounds])
-                .with_rendered_element(handle, window, cx);
-            handle.register(registration, window, cx);
+            register(handle, hitbox, bounds, self.order, window, cx);
         }
         let layout = self.styled.layout().clone();
         let mut links = Vec::new();
@@ -614,36 +961,58 @@ impl Element for LinkText {
         }
         let line_height = layout.line_height();
         let mut pictures = Vec::new();
-        for (range, picture) in &self.emoticons {
-            let (Some(start), Some(end)) = (
-                layout.position_for_index(range.start),
-                layout.position_for_index(range.end),
+        let mut formulas = Vec::new();
+        for (ix, inset) in self.insets.iter().enumerate() {
+            // Where a line begins with it, its start is taken to be at the
+            // end of the line before.
+            let (Some(end), Some(line)) = (
+                layout.position_for_index(inset.range.end),
+                layout.line_layout_for_index(inset.range.end),
             ) else {
                 continue;
             };
-            // Nothing inside a shortcode lets the line break there.
-            if start.y != end.y {
+            let line = &line.unwrapped_layout;
+            let em = line.font_size;
+            let room = em * inset.room;
+            let left = end.x - room;
+            let (width, height) = match &inset.shows {
+                Shows::Emoticon(_) => {
+                    let side = room.min(line_height);
+                    (side, side)
+                }
+                Shows::Picture(_, (width, height)) => (em * (width / 14.), em * (height / 14.)),
+                Shows::Formula(formula, _) => {
+                    let ems = |thousandths: f32| em * (thousandths / 1000.);
+                    let (above, below) = (ems(formula.height as f32), ems(formula.depth as f32));
+                    // As GPUI places the text itself.
+                    let stands = (line_height - line.ascent - line.descent) / 2. + line.ascent;
+                    let bounds = Bounds::new(
+                        point(left, end.y + stands - above),
+                        size(ems(formula.width as f32), above + below),
+                    );
+                    formulas.push((ix, bounds));
+                    continue;
+                }
+            };
+            let (Shows::Emoticon(picture) | Shows::Picture(picture, _)) = &inset.shows else {
                 continue;
-            }
-            let room = end.x - start.x;
-            let side = room.min(line_height);
-            if side <= Pixels::ZERO {
+            };
+            if width <= Pixels::ZERO || height <= Pixels::ZERO {
                 continue;
             }
             let origin = point(
-                start.x + (room - side) / 2.,
-                start.y + (line_height - side) / 2.,
+                left + (room - width) / 2.,
+                end.y + (line_height - height) / 2.,
             );
+            let zoomed = |side: Pixels| f32::from(side) / crate::zoom::factor();
             let mut element = picture
                 .clone()
-                .contain(
-                    f32::from(side) / crate::zoom::factor(),
-                    f32::from(side) / crate::zoom::factor(),
-                )
+                .contain(zoomed(width), zoomed(height))
+                .debug_selector(|| format!("inset-{ix}"))
                 .into_any_element();
             let space = size(
-                AvailableSpace::Definite(side),
-                AvailableSpace::Definite(side),
+                AvailableSpace::Definite(width),
+                AvailableSpace::Definite(height),
             );
             element.prepaint_as_root(origin, space, window, cx);
             pictures.push(element);
@@ -651,6 +1020,7 @@ impl Element for LinkText {
         LinkPrepaint {
             links,
             pictures,
+            formulas,
             aloud: Vec::new(),
         }
     }
@@ -698,6 +1068,11 @@ impl Element for LinkText {
         );
         for picture in &mut prepaint.pictures {
             picture.paint(window, cx);
+        }
+        for (ix, bounds) in &prepaint.formulas {
+            if let Shows::Formula(formula, color) = &self.insets[*ix].shows {
+                paint_formula(formula, *bounds, *color, window, cx);
+            }
         }
 
         for (node, ix) in prepaint.aloud.drain(..) {
@@ -1083,6 +1458,188 @@ mod tests {
             drag(&mut cx, (1., 8.), (399., 300.)),
             "Ana\nfirst\nhi :wave: https://example.org/a/long/page\nKofi\nlast"
         );
+    }
+
+    fn formula(tex: &str, own_line: bool, [width, height, depth]: [i32; 3]) -> Style {
+        let tall = height + depth;
+        Style::Math(Arc::new(Formula {
+            tex: tex.into(),
+            own_line,
+            svg: format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{tall}"><rect width="{width}" height="{tall}"/></svg>"#
+            ),
+            width: width as u32,
+            height,
+            depth,
+        }))
+    }
+
+    fn block(text: &str, spans: &[(&str, Style)]) -> Block {
+        let mut block = Block::new(BlockKind::Paragraph, text);
+        for (part, style) in spans {
+            let at = text.find(part).unwrap();
+            block.spans.push(Span {
+                range: at..at + part.len(),
+                style: style.clone(),
+            });
+        }
+        block
+    }
+
+    #[gpui::test]
+    fn formulas_and_pictures_are_copied_as_the_text_they_stand_for(cx: &mut TestAppContext) {
+        let photo = |own_line| {
+            Style::Picture(Arc::new(TextPicture {
+                key: WAVE.into(),
+                own_line,
+                width: None,
+                height: (!own_line).then_some(24),
+            }))
+        };
+        let rich = Rich {
+            blocks: vec![
+                block(
+                    r"So \frac{ä}{b} by Ana 🎉 ok",
+                    &[
+                        (
+                            r"\frac{ä}{b}",
+                            formula(r"\frac{ä}{b}", false, [600, 900, 400]),
+                        ),
+                        ("Ana 🎉", photo(false)),
+                    ],
+                ),
+                block(
+                    "x^2\n+1",
+                    &[("x^2\n+1", formula("x^2\n+1", true, [3000, 1200, 500]))],
+                ),
+                block("the garden", &[("the garden", photo(true))]),
+                block("end", &[]),
+            ],
+        };
+        let pictures = Pictures::from([(WAVE.to_owned(), picture())]);
+        let Opened {
+            mut cx, clicked, ..
+        } = open(rich, pictures, cx);
+        assert_eq!(
+            drag(&mut cx, (1., 8.), (399., 500.)),
+            "So \\frac{ä}{b} by Ana 🎉 ok\nx^2\n+1\nthe garden\nend"
+        );
+        // A click on a formula is one on the bubble, and selects nothing.
+        cx.simulate_click(point(px(390.), px(590.)), Modifiers::default());
+        clicked.set(false);
+        cx.simulate_click(point(px(20.), px(45.)), Modifiers::default());
+        assert!(clicked.get());
+        assert_eq!(cx.update(gpui_base::TextSelection::selected_text), "");
+    }
+
+    /// The place where a line wraps counts as the end of the line before.
+    #[gpui::test]
+    fn a_picture_shows_where_the_text_wraps_before_it(cx: &mut TestAppContext) {
+        let words = "word ".repeat(40);
+        let face = Style::Picture(Arc::new(TextPicture {
+            key: WAVE.into(),
+            own_line: false,
+            width: None,
+            height: Some(20),
+        }));
+        let line = |cx: &mut TestAppContext, before: usize| {
+            let text = format!("{}Ana end", &words[..before * 5]);
+            let rich = Rich {
+                blocks: vec![block(&text, &[("Ana", face.clone())])],
+            };
+            let pictures = Pictures::from([(WAVE.to_owned(), picture())]);
+            let Opened { mut cx, .. } = open(rich, pictures, cx);
+            cx.debug_bounds("inset-0").map(|bounds| bounds.origin.y)
+        };
+        // Whichever word the first line ends with, it is on one of the two.
+        let found: Vec<_> = (1..20).map(|before| line(cx, before)).collect();
+        assert!(found.iter().all(Option::is_some), "{found:?}");
+        assert!(found.first() < found.last());
+    }
+
+    #[test]
+    fn what_is_among_words_gets_the_room_and_the_line_it_takes() {
+        let laid_out = |block: &Block, pictures: &Pictures| {
+            let text = LinkText::new(
+                "text",
+                block,
+                colors(),
+                false,
+                Clicks {
+                    link: Rc::new(|_, _, _| {}),
+                    reveal: None,
+                    fold: Rc::new(|_, _, _| {}),
+                    folded: Rc::default(),
+                },
+                pictures,
+            );
+            let rooms: Vec<_> = text.insets.iter().map(|inset| inset.room).collect();
+            (rooms, text.line())
+        };
+        let none = Pictures::new();
+        // It fits the line as it is.
+        let low = block(
+            "a x^2 b",
+            &[("x^2", formula("x^2", false, [1050, 870, 50]))],
+        );
+        let (rooms, line) = laid_out(&low, &none);
+        assert!(
+            rooms.len() == 1 && (1.05..1.3).contains(&rooms[0]),
+            "{rooms:?}"
+        );
+        assert_eq!(line, None);
+        // The line has to reach 2 em above where text stands.
+        let tall = block(
+            "a x^2 b",
+            &[("x^2", formula("x^2", false, [1050, 2000, 50]))],
+        );
+        let (_, line) = laid_out(&tall, &none);
+        let (line, inter) = (line.unwrap(), 0.96875 - 0.2412);
+        assert!(((line + inter) / 2. - 2.).abs() < 0.01, "{line}");
+        // The largest there is.
+        let widest = Formula::WIDEST_AMONG_WORDS as i32;
+        let wide = block(
+            "a x^2 b",
+            &[("x^2", formula("x^2", false, [widest, 700, 0]))],
+        );
+        assert_eq!(laid_out(&wide, &none).0.len(), 1);
+        // A picture shows once it is there, and not in code.
+        let photo = Style::Picture(Arc::new(TextPicture {
+            key: WAVE.into(),
+            own_line: false,
+            width: None,
+            height: Some(28),
+        }));
+        let mut photo = block("by Ana", &[("Ana", photo)]);
+        assert!(laid_out(&photo, &none).0.is_empty());
+        let there = Pictures::from([(WAVE.to_owned(), picture())]);
+        let (rooms, line) = laid_out(&photo, &there);
+        assert_eq!((rooms.len(), line), (1, Some(30. / 14.)));
+        photo.kind = BlockKind::Code;
+        assert!(laid_out(&photo, &there).0.is_empty());
+    }
+
+    #[test]
+    fn pictures_keep_their_shape_and_stay_small() {
+        let (own_width, own_height) = picture().size().unwrap();
+        let aspect = own_width / own_height;
+        let shown = |width, height| {
+            let wanted = TextPicture {
+                key: WAVE.into(),
+                own_line: true,
+                width,
+                height,
+            };
+            let (width, height) = shown_size(&wanted, &picture(), PICTURE).unwrap();
+            assert!((width / height - aspect).abs() < 0.01);
+            assert!(width < PICTURE.0 + 0.01 && height < PICTURE.1 + 0.01);
+            (width, height)
+        };
+        assert_eq!(shown(None, None), (own_width, own_height));
+        assert_eq!(shown(Some(48), None).0, 48.);
+        assert_eq!(shown(Some(1), Some(60)).1, 60.);
+        shown(Some(9999), None);
+        shown(None, Some(9999));
     }
 
     #[test]
