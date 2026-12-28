@@ -248,6 +248,9 @@ pub struct CaelumApp {
     info_keep: crate::widgets::KeepInView,
     members_keep: crate::widgets::KeepInView,
     settings_keep: crate::widgets::KeepInView,
+    /// What goes along with the composer's text, and what waits elsewhere.
+    along: open::Along,
+    set_aside: open::SetAside,
     /// What the composer held before the edit began, to bring back after.
     editing_draft: Option<String>,
     /// The conversation or thread the composer's text belongs to.

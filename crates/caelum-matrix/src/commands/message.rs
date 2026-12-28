@@ -375,6 +375,10 @@ impl Session {
 
 /// The event of the message `id` that something sent replies to.
 async fn replied_to(timeline: &Timeline, id: &str) -> Result<OwnedEventId> {
+    // Chosen before the conversation was last opened, it may not be loaded.
+    if let Ok(id) = OwnedEventId::try_from(id) {
+        return Ok(id);
+    }
     find_event(timeline, id)
         .await?
         .event_id()

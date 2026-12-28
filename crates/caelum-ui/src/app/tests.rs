@@ -1591,7 +1591,7 @@ fn an_attached_file_goes_with_the_text_as_its_caption(cx: &mut TestAppContext) {
     let [one, two] = paths;
     assert_eq!(captions, [(one, String::new()), (two, "both".into())]);
     app.read_with(&cx, |app, cx| {
-        assert!(app.open.attached.is_empty() && app.written(cx).is_empty());
+        assert!(app.along.attached.is_empty() && app.written(cx).is_empty());
     });
 }
 
@@ -1790,7 +1790,7 @@ fn attached_files_stay_out_of_other_conversations(cx: &mut TestAppContext) {
         chat.notification_opened(id, ConversationId("!b:example.org".into()), None, cx)
     });
     cx.run_until_parked();
-    assert!(app.read_with(&cx, |app, _| app.open.attached.is_empty()));
+    assert!(app.read_with(&cx, |app, _| app.along.attached.is_empty()));
 }
 
 #[gpui::test]
@@ -5481,7 +5481,7 @@ fn a_member_to_mention_is_chosen_with_the_arrows(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("enter");
     assert_eq!(text(&cx), "Anya");
     app.read_with(&cx, |app, _| {
-        assert_eq!(app.open.mentions.last().unwrap().name, "Anya")
+        assert_eq!(app.along.mentions.last().unwrap().name, "Anya")
     });
 
     open(&mut cx);
@@ -5798,9 +5798,9 @@ fn the_message_under_the_pointer_has_buttons(cx: &mut TestAppContext) {
     draw(&mut cx);
     press(&mut cx, "bar-reply-m2");
     let answers = app.read_with(&cx, |app, _| {
-        app.open.replying_to.as_ref().map(|(id, _)| id.clone())
+        app.along.replying_to.as_ref().map(|(id, _)| id.clone())
     });
-    assert_eq!(answers.as_deref(), Some("m2"));
+    assert_eq!(answers.as_deref(), Some("$m2"));
     assert!(shown(&mut cx, "bar-reply-m2").is_none());
 
     point_at_message(&mut cx, "m1");
@@ -5836,7 +5836,7 @@ fn pulling_a_message_aside_answers_it(cx: &mut TestAppContext) {
     unread_room(&app, &chat, &id, (4, 0), &mut cx);
     let answers = |cx: &VisualTestContext| {
         app.read_with(cx, |app, _| {
-            app.open.replying_to.as_ref().map(|(id, _)| id.clone())
+            app.along.replying_to.as_ref().map(|(id, _)| id.clone())
         })
     };
     let at = shown(&mut cx, "msg-content-m2").unwrap().center();
@@ -5866,7 +5866,7 @@ fn pulling_a_message_aside_answers_it(cx: &mut TestAppContext) {
     assert!(shown(&mut cx, "pulled-to-answer").is_some());
     assert!(shown(&mut cx, "msg-content-m2").unwrap().left() > place);
     pull(&mut cx, Ended, 0., 0.);
-    assert_eq!(answers(&cx).as_deref(), Some("m2"));
+    assert_eq!(answers(&cx).as_deref(), Some("$m2"));
     // The rest of its speed moves nothing, and it goes back to its place.
     pull(&mut cx, Moved, 50., 0.);
     cx.executor().advance_clock(Duration::from_secs(1));
@@ -5874,4 +5874,90 @@ fn pulling_a_message_aside_answers_it(cx: &mut TestAppContext) {
     draw(&mut cx);
     assert!(app.read_with(&cx, |app, _| app.open.pulled.is_none()));
     assert_eq!(shown(&mut cx, "msg-content-m2").unwrap().left(), place);
+}
+
+/// Files, the message replied to and who is mentioned wait with the text
+/// while another conversation is open.
+#[gpui::test]
+fn what_goes_along_with_a_draft_waits_with_it(cx: &mut TestAppContext) {
+    let (mut cx, app, chat, rx, dir, id) = chat_fixture(cx);
+    unread_room(&app, &chat, &id, (4, 0), &mut cx);
+    let [a, b] = ["!a:example.org", "!b:example.org"].map(|id| ConversationId(id.into()));
+    let open = |cx: &mut VisualTestContext, to: &ConversationId| {
+        app.update(cx, |app, cx| app.open_conversation(to.clone(), cx));
+        cx.run_until_parked();
+        draw(cx);
+    };
+    let file = dir.path().join("plan.txt");
+    std::fs::write(&file, b"plan").unwrap();
+    let message = app.read_with(&cx, |app, _| app.messages.find("m1").cloned().unwrap());
+    let bo = caelum_core::Member {
+        id: "@bo:example.org".into(),
+        name: "Bo".into(),
+        avatar: None,
+        power: 0,
+        membership: caelum_core::Membership::Joined,
+        only_reads: false,
+    };
+    app.update_in(&mut cx, |app, window, cx| {
+        app.attach_paths(std::slice::from_ref(&file), cx);
+        app.reply_to(&message, window, cx);
+        app.along.mentions.push(bo.clone());
+    });
+    open(&mut cx, &a);
+    app.read_with(&cx, |app, cx| {
+        assert!(app.along.attached.is_empty());
+        assert!(app.along.replying_to.is_none());
+        assert!(app.along.mentions.is_empty());
+        let key = (id.clone(), b.clone(), None);
+        assert_eq!(app.chat.read(cx).draft(&key), None, "it has no text");
+        let waits = app.set_aside.get(&key).and_then(|along| along.waits());
+        assert_eq!(waits.as_deref(), Some("1 file"));
+    });
+    open(&mut cx, &b);
+    while rx.try_recv().is_ok() {}
+    app.update_in(&mut cx, |app, window, cx| {
+        app.set_composer("Bo, look".into(), window, cx);
+        app.send(window, cx);
+    });
+    let sent = std::iter::from_fn(|| rx.try_recv().ok()).find_map(|command| match command {
+        BackendCommand::Message(MessageCommand::SendFile {
+            path,
+            caption,
+            reply_to,
+            mentions,
+            ..
+        }) => Some((path, caption, reply_to, mentions)),
+        _ => None,
+    });
+    let (path, caption, reply_to, mentions) = sent.expect("the file is sent");
+    assert_eq!((path, caption.as_str()), (file, "Bo, look"));
+    // By the event, as the message may have another id by now.
+    assert_eq!(reply_to.as_deref(), Some("$m1"));
+    assert_eq!(mentions, [bo]);
+    open(&mut cx, &a);
+    open(&mut cx, &b);
+    app.read_with(&cx, |app, _| assert!(app.along.attached.is_empty()));
+}
+
+/// Correcting a message puts what was being written aside, reply and all.
+#[gpui::test]
+fn an_edit_leaves_the_reply_being_written(cx: &mut TestAppContext) {
+    let (mut cx, app, chat, _rx, _dir, id) = chat_fixture(cx);
+    unread_room(&app, &chat, &id, (4, 0), &mut cx);
+    let [one, two] =
+        ["m1", "m2"].map(|m| app.read_with(&cx, |app, _| app.messages.find(m).cloned().unwrap()));
+    app.update_in(&mut cx, |app, window, cx| {
+        app.reply_to(&one, window, cx);
+        app.set_composer("half".into(), window, cx);
+        app.start_editing(&two, window, cx);
+    });
+    draw(&mut cx);
+    assert!(shown(&mut cx, "cancel-reply").is_none());
+    app.update_in(&mut cx, |app, window, cx| app.cancel_editing(window, cx));
+    draw(&mut cx);
+    assert!(shown(&mut cx, "cancel-reply").is_some());
+    app.read_with(&cx, |app, cx| {
+        assert_eq!(app.composer.read(cx).value().as_ref(), "half");
+    });
 }

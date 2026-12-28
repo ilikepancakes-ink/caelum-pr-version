@@ -1017,10 +1017,10 @@ impl CaelumApp {
                 && !self.open.show_details
                 && !self.media.recording()
                 && self.open.editing.is_none()
-                && self.open.replying_to.is_none()
+                && self.along.replying_to.is_none()
                 && self.open.poll.is_none()
                 && self.open.location.is_none()
-                && self.open.attached.is_empty()
+                && self.along.attached.is_empty()
         };
         // A dialog over it goes first.
         let bare_chat = bare_chat && matches!(self.back_target(cx), Some(BackTarget::Chat));

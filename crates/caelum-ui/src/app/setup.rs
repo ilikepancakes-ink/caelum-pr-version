@@ -263,6 +263,8 @@ impl CaelumApp {
             info_keep: Default::default(),
             members_keep: Default::default(),
             settings_keep: Default::default(),
+            along: Default::default(),
+            set_aside: Default::default(),
             editing_draft: None,
             composer_target: None,
             downloads: HashMap::new(),

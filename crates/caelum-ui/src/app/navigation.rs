@@ -109,7 +109,6 @@ impl CaelumApp {
         self.close_message_menu(cx);
         self.open.jumped = None;
         self.open.seeking = None;
-        self.open.replying_to = None;
         if self.open.panel == Some(super::open::Panel::Days) {
             self.close_days();
         }
@@ -210,10 +209,10 @@ impl CaelumApp {
                     self.open.poll = None;
                 } else if self.open.location.is_some() {
                     self.open.location = None;
-                } else if !self.open.attached.is_empty() {
+                } else if !self.along.attached.is_empty() {
                     self.detach();
-                } else if self.open.replying_to.is_some() {
-                    self.open.replying_to = None;
+                } else if self.along.replying_to.is_some() {
+                    self.along.replying_to = None;
                 } else {
                     self.back(window, cx);
                 }

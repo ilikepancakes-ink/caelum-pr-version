@@ -8,7 +8,7 @@ use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use caelum_core::{JoinRule, Member, ReplyPreview};
+use caelum_core::{AccountId, JoinRule, Member, ReplyPreview};
 use gpui::{Bounds, Entity, Pixels, Subscription, Task};
 use gpui_base::CalendarState;
 
@@ -20,6 +20,7 @@ use super::message_actions::{Pointed, Pulled};
 use super::poll::PollDraft;
 use super::room_settings::RoomPage;
 use super::rooms::Confirm;
+use crate::drafts::DraftKey;
 
 /// A panel between the conversation's header and its messages. One shows at
 /// a time.
@@ -58,6 +59,63 @@ pub(super) struct Seeking {
     pub pages: usize,
 }
 
+/// What goes along with the text in the composer. It is not a part of
+/// [`OpenConversation`], as it waits where the text does while another
+/// conversation or thread is open.
+#[derive(Default)]
+pub(super) struct Along {
+    /// The message it replies to, by its event ID or its own.
+    pub replying_to: Option<(String, ReplyPreview)>,
+    /// Files to send.
+    pub attached: Vec<PathBuf>,
+    /// They are sent hidden, for their readers to ask for.
+    pub hides_attached: Option<SpoilerDraft>,
+    /// They are sent as one message, if there are several.
+    pub joins_attached: bool,
+    /// Members picked to mention.
+    pub mentions: Vec<Member>,
+}
+
+impl Along {
+    fn is_empty(&self) -> bool {
+        self.replying_to.is_none() && self.attached.is_empty() && self.mentions.is_empty()
+    }
+
+    /// What the list of conversations says of what waits in one of them
+    /// without a text.
+    pub fn waits(&self) -> Option<String> {
+        match self.attached.len() {
+            0 => None,
+            1 => Some("1 file".to_owned()),
+            n => Some(format!("{n} files")),
+        }
+    }
+}
+
+/// What waits in the conversations and threads that are not open.
+#[derive(Default)]
+pub(super) struct SetAside(HashMap<DraftKey, Along>);
+
+impl SetAside {
+    pub fn get(&self, key: &DraftKey) -> Option<&Along> {
+        self.0.get(key)
+    }
+
+    /// Puts away what goes along in the conversation or thread `from`, and
+    /// takes out what waits in `to`.
+    pub fn swap(&mut self, now: Along, from: Option<DraftKey>, to: Option<&DraftKey>) -> Along {
+        if let Some(from) = from.filter(|_| !now.is_empty()) {
+            self.0.insert(from, now);
+        }
+        to.and_then(|to| self.0.remove(to)).unwrap_or_default()
+    }
+
+    /// Forgets what waits in accounts that are gone.
+    pub fn keep(&mut self, there: impl Fn(&AccountId) -> bool) {
+        self.0.retain(|(account, ..), _| there(account));
+    }
+}
+
 /// State that belongs to the conversation being shown, and is forgotten as a
 /// whole when another one opens. What a field is for does not matter there,
 /// so nothing has to be reset by hand: anything about one conversation
@@ -81,14 +139,6 @@ pub(super) struct OpenConversation {
     /// What the emoji picker, if showing, picks for.
     pub emoji: Option<EmojiTarget>,
 
-    /// The message the composer replies to.
-    pub replying_to: Option<(String, ReplyPreview)>,
-    /// Files to send with what the composer holds.
-    pub attached: Vec<PathBuf>,
-    /// They are sent hidden, for their readers to ask for.
-    pub hides_attached: Option<SpoilerDraft>,
-    /// They are sent as one message, if there are several.
-    pub joins_attached: bool,
     /// The link in the composer's text whose preview is to go along.
     pub preview: Option<String>,
     /// The poll being written, in place of the composer.
@@ -104,8 +154,6 @@ pub(super) struct OpenConversation {
     pub mention_chosen: usize,
     /// Where the "@" is whose members the user closed the list of.
     pub mention_dismissed: Option<usize>,
-    /// Members picked to mention in the message being written.
-    pub mentions: Vec<Member>,
     /// The Send button was pressed while the composer was typed in, which
     /// goes on after.
     pub sending_from_field: bool,

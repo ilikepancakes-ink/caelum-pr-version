@@ -311,9 +311,9 @@ impl CaelumApp {
 
     /// Puts files in the composer, to go as a spoiler.
     pub fn demo_attached(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open.attached = ["harvest.jpg", "plan.pdf"].map(Into::into).into();
+        self.along.attached = ["harvest.jpg", "plan.pdf"].map(Into::into).into();
         self.hide_attached(window, cx);
-        if let Some(draft) = &self.open.hides_attached {
+        if let Some(draft) = &self.along.hides_attached {
             draft
                 .reason
                 .update(cx, |s, cx| s.set_value("what won the prize", window, cx));

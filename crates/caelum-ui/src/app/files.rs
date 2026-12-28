@@ -57,7 +57,7 @@ impl CaelumApp {
     /// Hides the files in the composer from those who get them, until they ask
     /// to see them, or stops that.
     pub(super) fn hide_attached(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open.hides_attached = match self.open.hides_attached {
+        self.along.hides_attached = match self.along.hides_attached {
             Some(_) => None,
             None => {
                 let reason = new_field("Reason (optional)", Field::Prose, &self.hooks, window, cx);
@@ -74,9 +74,9 @@ impl CaelumApp {
 
     /// Takes the files out of the composer again.
     pub(super) fn detach(&mut self) {
-        self.open.attached.clear();
-        self.open.hides_attached = None;
-        self.open.joins_attached = false;
+        self.along.attached.clear();
+        self.along.hides_attached = None;
+        self.along.joins_attached = false;
     }
 
     /// Puts files picked, dropped on the conversation or pasted into the
@@ -86,8 +86,8 @@ impl CaelumApp {
             return;
         }
         for path in paths.iter().filter(|p| caelum_core::fs::is_file(p)) {
-            if !self.open.attached.contains(path) {
-                self.open.attached.push(path.clone());
+            if !self.along.attached.contains(path) {
+                self.along.attached.push(path.clone());
             }
         }
         cx.notify();
@@ -101,11 +101,11 @@ impl CaelumApp {
         mentions: Vec<Member>,
         cx: &mut Context<Self>,
     ) {
-        let mut files = std::mem::take(&mut self.open.attached);
-        let hidden = self.open.hides_attached.take();
+        let mut files = std::mem::take(&mut self.along.attached);
+        let hidden = self.along.hides_attached.take();
         let spoiler = hidden.map(|draft| draft.reason.read(cx).value().trim().to_owned());
-        let joined = std::mem::take(&mut self.open.joins_attached) && files.len() > 1;
-        let reply_to = self.open.replying_to.take().map(|(id, _)| id);
+        let joined = std::mem::take(&mut self.along.joins_attached) && files.len() > 1;
+        let reply_to = self.along.replying_to.take().map(|(id, _)| id);
         if joined {
             self.chat.update(cx, |chat, _| {
                 chat.send_files(files, text, spoiler, reply_to, mentions)

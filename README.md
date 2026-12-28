@@ -49,7 +49,8 @@ What both apps do is below. Their READMEs say what each does besides:
   or answer in a thread; a right click or a long press opens the menu with all
   its actions. On a touch screen, pull a message to the right to reply to it.
 - Text you write and do not send stays with its conversation, or thread, as a
-  draft, also across restarts.
+  draft, also across restarts. Until the app closes, so do the files attached
+  to it, the message it replies to and whom it mentions.
 - A message that was not sent says so, and **Try again** beside it sends it once
   more, encrypted if its conversation is.
 - **Forward** a message, its text, file or poll, to another conversation of the

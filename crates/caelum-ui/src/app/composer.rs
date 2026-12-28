@@ -35,7 +35,7 @@ use crate::mention;
 impl CaelumApp {
     pub(super) fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let body = self.composer.read(cx).value().trim().to_string();
-        if body.is_empty() && (self.open.attached.is_empty() || self.open.editing.is_some()) {
+        if body.is_empty() && (self.along.attached.is_empty() || self.open.editing.is_some()) {
             return;
         }
         if let Some(id) = self.open.editing.take() {
@@ -51,7 +51,6 @@ impl CaelumApp {
             let draft = self.editing_draft.take().unwrap_or_default();
             self.set_composer(draft, window, cx);
             self.open.mention_at = None;
-            self.open.mentions.clear();
             cx.notify();
             return;
         }
@@ -61,10 +60,10 @@ impl CaelumApp {
             .preview
             .take()
             .filter(|url| Some(url) == link.as_ref());
-        let mentions = mention::still_mentioned(&body, &std::mem::take(&mut self.open.mentions));
+        let mentions = mention::still_mentioned(&body, &std::mem::take(&mut self.along.mentions));
         self.open.mention_at = None;
-        if self.open.attached.is_empty() {
-            let reply_to = self.open.replying_to.take().map(|(id, _)| id);
+        if self.along.attached.is_empty() {
+            let reply_to = self.along.replying_to.take().map(|(id, _)| id);
             self.chat.update(cx, |chat, _| {
                 chat.send_text(body, reply_to, mentions, preview)
             });
@@ -128,13 +127,17 @@ impl CaelumApp {
         self.cancel_recording(cx);
         self.save_draft(cx);
         self.open.editing = None;
-        self.detach();
         self.open.preview = None;
         self.open.poll = None;
         self.open.location = None;
         self.editing_draft = None;
         self.open.mention_at = None;
-        self.open.mentions.clear();
+        let along = std::mem::take(&mut self.along);
+        let from = self.composer_target.take();
+        self.along = self.set_aside.swap(along, from, target.as_ref());
+        let chat = self.chat.read(cx);
+        self.set_aside
+            .keep(|account| chat.account(account).is_some());
         let restored = target
             .as_ref()
             .and_then(|key| self.chat.read(cx).draft(key))
@@ -172,7 +175,6 @@ impl CaelumApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open.replying_to = None;
         self.open.poll = None;
         self.open.location = None;
         if self.editing_draft.is_none() {
@@ -300,8 +302,8 @@ impl CaelumApp {
             composer.replace(name, window, cx);
             composer.focus(window, cx);
         });
-        if !self.open.mentions.iter().any(|m| m.id == member.id) {
-            self.open.mentions.push(member);
+        if !self.along.mentions.iter().any(|m| m.id == member.id) {
+            self.along.mentions.push(member);
         }
         cx.notify();
     }
@@ -315,10 +317,12 @@ impl CaelumApp {
         if self.open.editing.is_some() {
             self.cancel_editing(window, cx);
         }
-        self.open.replying_to = Some((
-            message.id.clone(),
+        // The other names a message only until its conversation closes.
+        let id = message.event_id.as_ref().unwrap_or(&message.id);
+        self.along.replying_to = Some((
+            id.clone(),
             ReplyPreview {
-                id: Some(message.event_id.as_ref().unwrap_or(&message.id).clone()),
+                id: Some(id.clone()),
                 sent_ms: Some(message.timestamp_ms),
                 sender_name: message.sender_name.clone(),
                 body: message.preview(),
@@ -542,7 +546,7 @@ impl CaelumApp {
     /// a voice message instead.
     fn render_send(&self, palette: &Palette, cx: &Context<Self>) -> HoverFade<gpui_base::Button> {
         let written = !self.composer.read(cx).value().trim().is_empty()
-            || (!self.open.attached.is_empty() && self.open.editing.is_none());
+            || (!self.along.attached.is_empty() && self.open.editing.is_none());
         let voice = self.hooks.audio.is_some() && self.open.editing.is_none() && !written;
         if voice {
             icon_button_in(
@@ -660,7 +664,10 @@ impl CaelumApp {
     }
 
     fn render_reply_strip(&self, palette: &Palette, cx: &Context<Self>) -> Option<gpui::Div> {
-        self.open.replying_to.as_ref().map(|(_, preview)| {
+        // It waits, with the text, for the edit to end.
+        let replying_to = self.along.replying_to.as_ref();
+        let replying_to = replying_to.filter(|_| self.open.editing.is_none());
+        replying_to.map(|(_, preview)| {
             composer_strip(
                 Icon::Reply,
                 Some(format!("Replying to {}", preview.sender_name)),
@@ -679,7 +686,7 @@ impl CaelumApp {
                     "Cancel reply",
                     palette,
                     cx.listener(|this, _, _, cx| {
-                        this.open.replying_to = None;
+                        this.along.replying_to = None;
                         cx.notify();
                     }),
                 ),
@@ -695,10 +702,10 @@ impl CaelumApp {
         window: &Window,
         cx: &Context<Self>,
     ) -> Option<gpui::Div> {
-        if self.open.attached.is_empty() || self.open.editing.is_some() {
+        if self.along.attached.is_empty() || self.open.editing.is_some() {
             return None;
         }
-        let files = self.open.attached.iter().enumerate().map(|(ix, path)| {
+        let files = self.along.attached.iter().enumerate().map(|(ix, path)| {
             let name = path
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
@@ -726,10 +733,10 @@ impl CaelumApp {
                     "Remove file",
                     palette,
                     cx.listener(move |this, _, _, cx| {
-                        if ix < this.open.attached.len() {
-                            this.open.attached.remove(ix);
+                        if ix < this.along.attached.len() {
+                            this.along.attached.remove(ix);
                         }
-                        if this.open.attached.is_empty() {
+                        if this.along.attached.is_empty() {
                             this.detach();
                         }
                         cx.notify();
@@ -753,16 +760,16 @@ impl CaelumApp {
         let choice = |id: &'static str, label, on| {
             super::choice_chip(id.into(), label, None, on, palette).debug_selector(|| id.to_owned())
         };
-        let hides = self.open.hides_attached.as_ref();
+        let hides = self.along.hides_attached.as_ref();
         let hidden = can.hides_files.then(|| {
             choice("hide-attached", "Send as spoiler", hides.is_some())
                 .on_click(cx.listener(|this, _, window, cx| this.hide_attached(window, cx)))
         });
-        let joined = (can.galleries && self.open.attached.len() > 1).then(|| {
-            let joins = self.open.joins_attached;
+        let joined = (can.galleries && self.along.attached.len() > 1).then(|| {
+            let joins = self.along.joins_attached;
             choice("join-attached", "Send as one message", joins).on_click(cx.listener(
                 |this, _, _, cx| {
-                    this.open.joins_attached = !this.open.joins_attached;
+                    this.along.joins_attached = !this.along.joins_attached;
                     cx.notify();
                 },
             ))
@@ -808,7 +815,7 @@ impl CaelumApp {
     /// Those who get an encrypted message would each have to ask their
     /// server for it, which then learns the link.
     fn draft_link(&self, cx: &gpui::App) -> Option<String> {
-        if self.open.editing.is_some() || !self.open.attached.is_empty() {
+        if self.open.editing.is_some() || !self.along.attached.is_empty() {
             return None;
         }
         let chat = self.chat.read(cx);

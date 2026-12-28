@@ -1395,8 +1395,10 @@ impl CaelumApp {
         // so, except for the open conversation, whose composer shows them.
         let draft = (!selected && !request)
             .then(|| {
-                chat.draft(&(account.id.clone(), conversation.id.clone(), None))
+                let key = (account.id.clone(), conversation.id.clone(), None);
+                chat.draft(&key)
                     .map(|d| d.trim().replace('\n', " "))
+                    .or_else(|| self.set_aside.get(&key)?.waits())
             })
             .flatten()
             .filter(|d| !d.is_empty());
