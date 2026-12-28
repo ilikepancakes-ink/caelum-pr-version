@@ -70,6 +70,7 @@ enum Security {
     Switcher,
     ContactRequest,
     AccountMenu,
+    Shortcuts,
     /// Not a prompt: a message's menu, as from a right click.
     MessageMenu,
     /// Not a prompt: who reacted to a message, in its menu.
@@ -495,6 +496,24 @@ const SHOTS: &[Shot] = &[
         demo: true,
         open: true,
         security: Security::AccountMenu,
+    },
+    Shot {
+        name: "shortcuts",
+        width: 1100.,
+        height: 700.,
+        dark: false,
+        demo: true,
+        open: true,
+        security: Security::Shortcuts,
+    },
+    Shot {
+        name: "narrow-shortcuts",
+        width: 390.,
+        height: 700.,
+        dark: true,
+        demo: true,
+        open: true,
+        security: Security::Shortcuts,
     },
     Shot {
         name: "phone-account-menu",
@@ -1308,6 +1327,7 @@ fn security_events(security: Security) -> Vec<BackendEvent> {
         | Security::NotCreated
         | Security::MessageMenu
         | Security::WhoReacted
+        | Security::Shortcuts
         | Security::XmppChat
         | Security::ContactRequest
         | Security::Omemo
@@ -1489,9 +1509,9 @@ fn is_of(shot: &Shot, protocol: Protocol) -> bool {
     use Security::*;
     match shot.security {
         SettingsPage("Notifications" | "Sessions") => protocol == Protocol::Matrix,
-        None | AccountMenu | MessageMenu | WhoReacted | Pointed | Offline | DetailedList
-        | NotCreated | Switcher | Viewer | Reply | Leave | About | Licenses | License
-        | SettingsPage(_) | Members | RowMenu | NewChat | Create => true,
+        None | AccountMenu | Shortcuts | MessageMenu | WhoReacted | Pointed | Offline
+        | DetailedList | NotCreated | Switcher | Viewer | Reply | Leave | About | Licenses
+        | License | SettingsPage(_) | Members | RowMenu | NewChat | Create => true,
         Omemo | XmppChat | Stickers | PackEditor | ContactRequest => protocol == Protocol::Xmpp,
         _ => protocol == Protocol::Matrix,
     }
@@ -1603,6 +1623,9 @@ fn main() -> anyhow::Result<()> {
                 view.update(cx, |view, cx| {
                     view.demo_xmpp("mercutio@example.net", false, cx)
                 });
+            }
+            if shot.security == Security::Shortcuts {
+                view.update(cx, |view, cx| view.demo_shortcuts(cx));
             }
             if shot.security == Security::AccountMenu {
                 view.update(cx, |view, cx| {

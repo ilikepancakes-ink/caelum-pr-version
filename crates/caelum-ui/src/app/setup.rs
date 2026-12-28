@@ -259,6 +259,7 @@ impl CaelumApp {
             add_box: None,
             asked: Default::default(),
             confirm_sign_out: false,
+            shortcuts: false,
             selected: None,
             menu_row: None,
             info_keep: Default::default(),

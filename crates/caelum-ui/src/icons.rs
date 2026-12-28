@@ -73,6 +73,7 @@ mod tests {
             Icon::Image,
             Icon::Inbox,
             Icon::Info,
+            Icon::Keyboard,
             Icon::KeyRound,
             Icon::Layers,
             Icon::LayoutGrid,

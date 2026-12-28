@@ -5520,6 +5520,40 @@ fn the_list_shows_what_the_server_has_to_say(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("server-notice").is_none());
 }
 
+/// The list of shortcuts opens over whatever there is, and Escape closes it
+/// first.
+#[gpui::test]
+fn a_key_lists_the_shortcuts(cx: &mut TestAppContext) {
+    let (mut cx, app, _chat, _rx, _dir, _id) = chat_fixture(cx);
+    cx.update(|_, cx| bind_keys(cx));
+    draw(&mut cx);
+    let open = |cx: &mut VisualTestContext| app.read_with(cx, |app, _| app.shortcuts);
+    cx.simulate_keystrokes("ctrl-k ctrl-/");
+    draw(&mut cx);
+    assert!(open(&mut cx));
+    assert!(cx.debug_bounds("shortcuts").is_some());
+    cx.simulate_keystrokes("escape");
+    assert!(!open(&mut cx));
+    assert!(app.read_with(&cx, |app, _| app.switcher.shown));
+    cx.simulate_keystrokes("escape");
+    draw(&mut cx);
+
+    // From a field too, and the same key closes it.
+    app.update_in(&mut cx, |app, window, cx| {
+        app.composer.update(cx, |s, cx| s.focus(window, cx));
+    });
+    cx.simulate_keystrokes("f1");
+    assert!(open(&mut cx));
+    cx.simulate_keystrokes("f1");
+    assert!(!open(&mut cx));
+    // And from the menu.
+    let items = app.update(&mut cx, |app, cx| app.account_menu(cx));
+    let listed = items.iter().any(|item| {
+        matches!(item, crate::widgets::MenuItem::Action { label, .. } if label == "Keyboard shortcuts")
+    });
+    assert!(listed);
+}
+
 /// The shortcuts work however the user got there: before anything had focus,
 /// and after what had it went.
 #[gpui::test]

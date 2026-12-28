@@ -11,6 +11,7 @@ use super::CaelumApp;
 /// The visible layer that owns the next system Back action.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum BackTarget {
+    Shortcuts,
     /// The picture shown over the window.
     Viewer,
     /// The call over the window.
@@ -118,7 +119,9 @@ impl CaelumApp {
     pub(super) fn back_target(&self, cx: &gpui::App) -> Option<BackTarget> {
         let chat = self.chat.read(cx);
         let signed_in = chat.signed_in().next().is_some();
-        if self.viewing() {
+        if signed_in && self.shortcuts {
+            Some(BackTarget::Shortcuts)
+        } else if self.viewing() {
             Some(BackTarget::Viewer)
         } else if self.call_fills(cx) {
             Some(BackTarget::Call)
@@ -161,6 +164,7 @@ impl CaelumApp {
         };
         window.blur(cx);
         match target {
+            BackTarget::Shortcuts => self.show_shortcuts(false, cx),
             BackTarget::Viewer => self.close_viewer(cx),
             BackTarget::Call => self.call.update(cx, |call, cx| call.set_full(false, cx)),
             BackTarget::Menu => {

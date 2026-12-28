@@ -46,6 +46,8 @@ gpui::actions!(
         Dismiss,
         /// Search the open conversation.
         SearchConversation,
+        /// Show the keyboard shortcuts, or hide them.
+        ShowShortcuts,
     ]
 );
 
@@ -62,6 +64,10 @@ pub fn bind_keys(cx: &mut gpui::App) {
         KeyBinding::new("escape", Dismiss, context),
         KeyBinding::new("ctrl-f", SearchConversation, context),
         KeyBinding::new("cmd-f", SearchConversation, context),
+        KeyBinding::new("ctrl-/", ShowShortcuts, context),
+        KeyBinding::new("cmd-/", ShowShortcuts, context),
+        // The slash is not a key of its own on every keyboard.
+        KeyBinding::new("f1", ShowShortcuts, context),
         KeyBinding::new("ctrl-=", zoom::ZoomIn, None),
         KeyBinding::new("ctrl-+", zoom::ZoomIn, None),
         KeyBinding::new("cmd-=", zoom::ZoomIn, None),
@@ -197,6 +203,7 @@ mod rooms;
 mod row_menu;
 mod search;
 mod setup;
+mod shortcuts;
 mod sidebar;
 mod spaces;
 #[cfg(test)]
@@ -239,6 +246,8 @@ pub struct CaelumApp {
     /// What became of what that dialog asked for.
     asked: add::Asked,
     confirm_sign_out: bool,
+    /// The list of keyboard shortcuts is open.
+    shortcuts: bool,
     /// The message whose menu (react, reply, edit, delete) is open, or was
     /// last open: it stays while the menu fades away.
     selected: Option<String>,
@@ -749,6 +758,7 @@ impl CaelumApp {
         let room_settings =
             settings_shown.and_then(|shown| self.render_room_settings(shown, &palette, window, cx));
         let viewer = self.render_viewer(&palette, narrow, window, cx);
+        let shortcuts = self.render_shortcuts(&palette, window, cx);
         div()
             .id("caelum")
             .key_context("CaelumApp")
@@ -778,6 +788,11 @@ impl CaelumApp {
                     this.open_search(window, cx);
                 }
             }))
+            .on_action(cx.listener(|this, _: &ShowShortcuts, _, cx| {
+                if this.chat.read(cx).signed_in().next().is_some() {
+                    this.show_shortcuts(!this.shortcuts, cx);
+                }
+            }))
             .relative()
             .size_full()
             .flex()
@@ -804,6 +819,7 @@ impl CaelumApp {
             .children(viewer)
             .children(menu)
             .children(switcher)
+            .children(shortcuts)
             .children(self.render_camera(&palette, cx))
             .when(call == Some(call::Place::Full), |d| {
                 d.child(self.render_call_full())

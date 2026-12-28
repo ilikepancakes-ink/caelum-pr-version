@@ -64,6 +64,8 @@ What both apps do is below. Their READMEs say what each does besides:
   its way says how much of it is uploaded, except in the browser version.
 - **Forward** a message, its text, file or poll, to another conversation of the
   same account from the message's actions.
+- Keyboard shortcuts to go to a conversation by its name, step through the list,
+  search and more. `Ctrl` + `/`, or `⌘` + `/` on a Mac, shows all of them.
 - Search the open conversation from the magnifier in its header, and tap a
   result to see it in the timeline, which loads back to it.
 - An emoji picker, by group or searched by name: the smiley after a message's

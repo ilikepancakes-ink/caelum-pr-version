@@ -117,7 +117,7 @@ impl CaelumApp {
         }
     }
 
-    fn account_menu(&self, cx: &Context<Self>) -> Vec<MenuItem> {
+    pub(super) fn account_menu(&self, cx: &Context<Self>) -> Vec<MenuItem> {
         let chat = self.chat.read(cx);
         let palette = Palette::get(cx);
         let mut items = Vec::new();
@@ -194,6 +194,14 @@ impl CaelumApp {
             "Settings",
             self.menu_action(cx, |this, window, cx| this.open_settings(window, cx)),
         ));
+        if !crate::layout::touch_screen() {
+            items.push(MenuItem::action(
+                "menu-shortcuts",
+                Icon::Keyboard,
+                "Keyboard shortcuts",
+                self.menu_action(cx, |this, _, cx| this.show_shortcuts(true, cx)),
+            ));
+        }
         items.push(MenuItem::danger(
             "menu-sign-out",
             Icon::LogOut,
@@ -999,6 +1007,10 @@ impl CaelumApp {
     pub(super) fn dismiss(&mut self, narrow: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.camera.is_some() {
             self.close_camera();
+            return;
+        }
+        if self.shortcuts {
+            self.show_shortcuts(false, cx);
             return;
         }
         if self.switcher.shown {

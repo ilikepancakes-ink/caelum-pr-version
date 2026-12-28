@@ -58,6 +58,11 @@ impl CaelumApp {
         self.toggle_menu(MenuKind::Account, at, cx);
     }
 
+    /// Shows the list of keyboard shortcuts.
+    pub fn demo_shortcuts(&mut self, cx: &mut Context<Self>) {
+        self.show_shortcuts(true, cx);
+    }
+
     /// Shows the camera's picture while it looks for a QR code.
     pub fn demo_camera(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (width, height) = (640, 360);
