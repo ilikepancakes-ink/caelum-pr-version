@@ -5,7 +5,6 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
-use std::path::PathBuf;
 use std::rc::Rc;
 
 use caelum_core::{AccountId, JoinRule, Member, ReplyPreview};
@@ -14,7 +13,7 @@ use gpui_base::CalendarState;
 
 use super::MenuKind;
 use super::emoji::EmojiTarget;
-use super::files::SpoilerDraft;
+use super::files::{Attached, SpoilerDraft};
 use super::location::LocationDraft;
 use super::message_actions::{Pointed, Pulled};
 use super::poll::PollDraft;
@@ -67,7 +66,7 @@ pub(super) struct Along {
     /// The message it replies to, by its event ID or its own.
     pub replying_to: Option<(String, ReplyPreview)>,
     /// Files to send.
-    pub attached: Vec<PathBuf>,
+    pub attached: Vec<Attached>,
     /// They are sent hidden, for their readers to ask for.
     pub hides_attached: Option<SpoilerDraft>,
     /// They are sent as one message, if there are several.

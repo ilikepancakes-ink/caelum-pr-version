@@ -1712,6 +1712,46 @@ fn attached_files_can_be_sent_hidden(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn several_files_are_picked_at_once_and_pictures_show(cx: &mut TestAppContext) {
+    let (mut cx, app, _chat, rx, dir, _id) = chat_fixture(cx);
+    let files = ["photo.bmp", "broken.png", "plan.pdf"].map(|name| dir.path().join(name));
+    std::fs::write(&files[0], crate::demo::sample_image()).unwrap();
+    std::fs::write(&files[1], "no picture").unwrap();
+    std::fs::write(&files[2], "a plan").unwrap();
+    let picked = files.to_vec();
+    let pick: crate::FilePicker = std::sync::Arc::new(move |several| {
+        assert!(several);
+        let (tx, rx) = async_channel::bounded(1);
+        let _ = tx.try_send(Ok(picked.clone()));
+        rx
+    });
+    app.update(&mut cx, |app, cx| {
+        app.hooks.pick_file = Some(pick);
+        app.attach(cx);
+    });
+    cx.run_until_parked();
+    app.read_with(&cx, |app, cx| {
+        let shows = |file: &files::Attached| {
+            let picture = file.picture.as_ref()?.read(cx).cover(files::TILE);
+            Some(picture.is_some())
+        };
+        let shown: Vec<_> = app.along.attached.iter().map(shows).collect();
+        assert_eq!(shown, [Some(true), Some(false), None]);
+        assert_eq!(app.along.attached[2].size, Some(6));
+    });
+    press(&mut cx, "detach-1");
+    app.update_in(&mut cx, |app, window, cx| app.send(window, cx));
+    let sent: Vec<_> = sent(&rx)
+        .into_iter()
+        .map(|command| match command {
+            MessageCommand::SendFile { path, .. } => path,
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(sent, [files[0].clone(), files[2].clone()]);
+}
+
+#[gpui::test]
 fn attached_files_can_go_as_one_message(cx: &mut TestAppContext) {
     let (mut cx, app, _chat, rx, dir, _id) = chat_fixture(cx);
     let files = ["one.txt", "two.txt"].map(|name| dir.path().join(name));
@@ -3728,9 +3768,10 @@ fn a_rooms_pack_gets_a_picture_and_a_use(cx: &mut TestAppContext) {
     cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(900.)));
     let picture = dir.path().join("cats.png");
     let picked = picture.clone();
-    let pick: crate::FilePicker = std::sync::Arc::new(move || {
+    let pick: crate::FilePicker = std::sync::Arc::new(move |several| {
+        assert!(!several);
         let (tx, rx) = async_channel::bounded(1);
-        let _ = tx.try_send(Ok(picked.clone()));
+        let _ = tx.try_send(Ok(vec![picked.clone()]));
         rx
     });
     app.update(&mut cx, |app, _| app.hooks.pick_file = Some(pick));

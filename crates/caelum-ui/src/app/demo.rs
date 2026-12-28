@@ -311,7 +311,18 @@ impl CaelumApp {
 
     /// Puts files in the composer, to go as a spoiler.
     pub fn demo_attached(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.along.attached = ["harvest.jpg", "plan.pdf"].map(Into::into).into();
+        let dir = self.chat.read(cx).media_dir().join("demo");
+        let files = [
+            ("harvest.bmp", crate::demo::sample_image()),
+            ("plan.pdf", vec![0; 184_320]),
+        ];
+        let paths = files.map(|(name, bytes)| {
+            let path = dir.join(name);
+            let _ = caelum_core::fs::create_dir_all(&dir);
+            let _ = caelum_core::fs::write(&path, bytes);
+            path
+        });
+        self.attach_paths(&paths, cx);
         self.hide_attached(window, cx);
         if let Some(draft) = &self.along.hides_attached {
             draft

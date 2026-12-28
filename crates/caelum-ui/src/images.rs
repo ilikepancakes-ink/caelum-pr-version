@@ -157,6 +157,65 @@ impl Picture {
     }
 }
 
+/// The largest file [`FilePicture`] reads.
+const FILE_BYTES: u64 = 64 << 20;
+
+/// A small picture of a file on this device, once it is read. Only the small
+/// one is kept: several photos would take a lot of memory.
+pub struct FilePicture(Option<Arc<RenderImage>>);
+
+impl FilePicture {
+    /// Reads the picture at `path` to show it in a square with sides of `side`.
+    pub fn read(path: std::path::PathBuf, side: f32, cx: &mut App) -> Entity<Self> {
+        // Sharp on most screens, whichever the window is on by then.
+        let pixels = (side * 2. * crate::zoom::factor()).round().max(1.) as u32;
+        let read = async move {
+            if caelum_core::fs::len(&path).ok()? > FILE_BYTES {
+                return None;
+            }
+            let bytes = caelum_core::fs::read(&path).ok()?;
+            let kind = imagesize::image_type(&bytes).ok()?;
+            let target = (pixels, pixels);
+            #[cfg(not(target_family = "wasm"))]
+            let frames = caelum_image::decode_now(kind, &bytes, target);
+            #[cfg(target_family = "wasm")]
+            let frames = caelum_image::decode(kind, &bytes, target).await;
+            // It stands still.
+            frames.ok()?.into_iter().next()
+        };
+        #[cfg(not(target_family = "wasm"))]
+        let read = cx.background_executor().spawn(read);
+        cx.new(|cx: &mut Context<Self>| {
+            cx.spawn(async move |picture, cx| {
+                let Some(frame) = read.await else { return };
+                let _ = picture.update(cx, |picture, cx| {
+                    picture.0 = Some(Arc::new(RenderImage::new(vec![frame])));
+                    cx.notify();
+                });
+            })
+            .detach();
+            cx.on_release(|picture, cx| {
+                if let Some(image) = picture.0.take() {
+                    cx.drop_image(image, None);
+                }
+            })
+            .detach();
+            Self(None)
+        })
+    }
+
+    /// The picture, cut to a square. `None` until it is read, or if it cannot
+    /// be shown.
+    pub fn cover(&self, side: f32) -> Option<gpui::Img> {
+        let image = self.0.clone()?;
+        Some(
+            gpui::img(ImageSource::Render(image))
+                .size(px(side))
+                .object_fit(gpui::ObjectFit::Cover),
+        )
+    }
+}
+
 /// The blurred picture that a BlurHash stands for, filling a box of this size
 /// until the picture itself is there. `None` for a text that is no hash.
 pub fn blurred(hash: &str, width: f32, height: f32) -> Option<gpui::Img> {

@@ -11,7 +11,40 @@ use gpui_base::input::InputState;
 
 use super::CaelumApp;
 use super::setup::{new_field, on_enter};
+use crate::images::FilePicture;
 use crate::ime::Field;
+
+/// The side of the picture of a file in the composer.
+pub(super) const TILE: f32 = 64.;
+
+/// A file in the composer.
+pub(super) struct Attached {
+    pub path: PathBuf,
+    /// In bytes, if that is known.
+    pub size: Option<u64>,
+    /// What it looks like, if it is a picture.
+    pub picture: Option<Entity<FilePicture>>,
+}
+
+impl Attached {
+    pub fn new(path: PathBuf, cx: &mut Context<CaelumApp>) -> Self {
+        let is_picture = AttachmentKind::of_path(&path) == AttachmentKind::Image;
+        let picture = is_picture.then(|| FilePicture::read(path.clone(), TILE, cx));
+        if let Some(picture) = &picture {
+            cx.observe(picture, |_, _, cx| cx.notify()).detach();
+        }
+        Self {
+            size: caelum_core::fs::len(&path).ok(),
+            picture,
+            path,
+        }
+    }
+
+    pub fn name(&self) -> String {
+        let name = self.path.file_name().unwrap_or_default();
+        name.to_string_lossy().into_owned()
+    }
+}
 
 /// What hides the files in the composer from those who get them.
 pub(super) struct SpoilerDraft {
@@ -21,16 +54,16 @@ pub(super) struct SpoilerDraft {
 }
 
 impl CaelumApp {
-    /// Lets the user pick a file to send to the open conversation.
+    /// Lets the user pick files to send to the open conversation.
     pub(super) fn attach(&mut self, cx: &mut Context<Self>) {
         let Some(target) = self.chat.read(cx).draft_key() else {
             return;
         };
-        let picked = crate::pick_file(&self.hooks, "Attach", cx);
+        let picked = crate::pick_files(&self.hooks, "Attach", cx);
         cx.spawn(async move |this, cx| {
-            let path = match picked.await {
-                Ok(Some(path)) => path,
-                Ok(None) => return,
+            let paths = match picked.await {
+                Ok(paths) if paths.is_empty() => return,
+                Ok(paths) => paths,
                 Err(e) => {
                     let _ = this.update(cx, |this, cx| {
                         this.chat.update(cx, |chat, cx| {
@@ -44,11 +77,12 @@ impl CaelumApp {
             let _ = this.update(cx, |this, cx| {
                 if this.chat.read(cx).draft_key().as_ref() != Some(&target) {
                     this.chat.update(cx, |chat, cx| {
-                        chat.set_notice("Chat changed. File not attached.".into(), cx)
+                        let files = if paths.len() > 1 { "Files" } else { "File" };
+                        chat.set_notice(format!("Chat changed. {files} not attached."), cx)
                     });
                     return;
                 }
-                this.attach_paths(&[path], cx);
+                this.attach_paths(&paths, cx);
             });
         })
         .detach();
@@ -86,8 +120,8 @@ impl CaelumApp {
             return;
         }
         for path in paths.iter().filter(|p| caelum_core::fs::is_file(p)) {
-            if !self.along.attached.contains(path) {
-                self.along.attached.push(path.clone());
+            if !self.along.attached.iter().any(|file| &file.path == path) {
+                self.along.attached.push(Attached::new(path.clone(), cx));
             }
         }
         cx.notify();
@@ -101,7 +135,8 @@ impl CaelumApp {
         mentions: Vec<Member>,
         cx: &mut Context<Self>,
     ) {
-        let mut files = std::mem::take(&mut self.along.attached);
+        let attached = std::mem::take(&mut self.along.attached);
+        let mut files: Vec<_> = attached.into_iter().map(|file| file.path).collect();
         let hidden = self.along.hides_attached.take();
         let spoiler = hidden.map(|draft| draft.reason.read(cx).value().trim().to_owned());
         let joined = std::mem::take(&mut self.along.joins_attached) && files.len() > 1;

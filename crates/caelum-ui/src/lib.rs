@@ -216,7 +216,7 @@ pub struct PlatformHooks {
     pub locate: Option<Locator>,
     /// Follows where the device goes, to share that for a while.
     pub follow_location: Option<caelum_core::LocationFollower>,
-    /// Lets the user pick a file to send, where GPUI's `prompt_for_paths`
+    /// Lets the user pick files to send, where GPUI's `prompt_for_paths`
     /// cannot (the browser).
     pub pick_file: Option<FilePicker>,
     /// Whether the device draws an emoji as a color picture, where GPUI
@@ -286,6 +286,9 @@ pub(crate) fn downloads_directory() -> std::path::PathBuf {
         .unwrap_or_default()
 }
 
+/// What a picker gives once the user is done with it.
+type Picked<T> = std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<T>>>>;
+
 /// Lets the user pick one file, through the platform's picker or GPUI's
 /// prompt; resolves to the file, `None` if they picked none, or an error
 /// for the user.
@@ -293,16 +296,34 @@ pub(crate) fn pick_file<T>(
     hooks: &PlatformHooks,
     prompt: &str,
     cx: &mut gpui::Context<T>,
-) -> std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<Option<std::path::PathBuf>>>>>
-{
+) -> Picked<Option<std::path::PathBuf>> {
+    let picked = pick(hooks, prompt, false, cx);
+    Box::pin(async move { Ok(picked.await?.into_iter().next()) })
+}
+
+/// [`pick_file`], for as many files as the user wants.
+pub(crate) fn pick_files<T>(
+    hooks: &PlatformHooks,
+    prompt: &str,
+    cx: &mut gpui::Context<T>,
+) -> Picked<Vec<std::path::PathBuf>> {
+    pick(hooks, prompt, true, cx)
+}
+
+fn pick<T>(
+    hooks: &PlatformHooks,
+    prompt: &str,
+    several: bool,
+    cx: &mut gpui::Context<T>,
+) -> Picked<Vec<std::path::PathBuf>> {
     match &hooks.pick_file {
         Some(pick) => {
-            let picked = pick();
+            let picked = pick(several);
             Box::pin(async move {
                 match picked.recv().await {
-                    Ok(Ok(path)) => Ok(Some(path)),
+                    Ok(Ok(paths)) => Ok(paths),
                     Ok(Err(e)) => Err(anyhow::anyhow!(e)),
-                    Err(_) => Ok(None),
+                    Err(_) => Ok(Vec::new()),
                 }
             })
         }
@@ -310,13 +331,13 @@ pub(crate) fn pick_file<T>(
             let picked = cx.prompt_for_paths(gpui::PathPromptOptions {
                 files: true,
                 directories: false,
-                multiple: false,
+                multiple: several,
                 prompt: Some(prompt.to_owned().into()),
             });
             Box::pin(async move {
                 match picked.await {
-                    Ok(Ok(Some(mut paths))) if !paths.is_empty() => Ok(Some(paths.remove(0))),
-                    Ok(Ok(_)) | Err(_) => Ok(None),
+                    Ok(Ok(Some(paths))) => Ok(paths),
+                    Ok(Ok(None)) | Err(_) => Ok(Vec::new()),
                     Ok(Err(e)) => Err(e),
                 }
             })
@@ -328,10 +349,12 @@ pub(crate) fn pick_file<T>(
 /// for the user. It closes without either when the user does not allow it.
 pub type Locator = Arc<dyn Fn() -> async_channel::Receiver<Result<caelum_core::Location, String>>>;
 
-/// See [`PlatformHooks::pick_file`]. The receiver gets the picked file,
-/// copied where [`caelum_core::fs`] reads it, or an error for the user. It
-/// closes without either when the user picks nothing.
-pub type FilePicker = Arc<dyn Fn() -> async_channel::Receiver<Result<std::path::PathBuf, String>>>;
+/// See [`PlatformHooks::pick_file`]. It is told whether the user may pick
+/// several files. The receiver gets the picked ones, copied where
+/// [`caelum_core::fs`] reads them, or an error for the user. It closes
+/// without either when the user picks nothing.
+pub type FilePicker =
+    Arc<dyn Fn(bool) -> async_channel::Receiver<Result<Vec<std::path::PathBuf>, String>>>;
 
 #[derive(Clone)]
 pub struct BackHooks {

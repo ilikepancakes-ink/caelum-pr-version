@@ -17,18 +17,20 @@ use crate::theme::space;
 use crate::theme::{Palette, Type as _};
 use crate::widgets::{
     Anchor, Button, avatar, bare_text_field, composer_field, icon_button_in, room_for_handles,
-    selectable_in_order, target_size,
+    selectable_in_order, target_size, with_tooltip,
 };
 use crate::zoom::px;
 
 use caelum_core::markup::marked_spoilers;
 use caelum_core::{
-    ConversationKind, Member, Message, MessageKind, MessageState, PreviewSource, ReplyPreview,
+    AttachmentKind, ConversationKind, Member, Message, MessageKind, MessageState, PreviewSource,
+    ReplyPreview,
 };
 use gpui::{Context, Window};
 use gpui_base::input;
 
 use super::content::host_of;
+use super::files::{Attached, TILE};
 use super::{CaelumApp, MenuKind, TYPING_IDLE};
 use crate::mention;
 
@@ -700,6 +702,106 @@ impl CaelumApp {
         })
     }
 
+    /// A file that goes with the message: a picture as such, any other with
+    /// its name and size.
+    fn render_attached_file(
+        &self,
+        ix: usize,
+        file: &Attached,
+        palette: &Palette,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let name = file.name();
+        let picture = file.picture.as_ref().and_then(|p| p.read(cx).cover(TILE));
+        let remove = cx.listener(move |this, _, _, cx| {
+            if ix < this.along.attached.len() {
+                this.along.attached.remove(ix);
+            }
+            if this.along.attached.is_empty() {
+                this.detach();
+            }
+            cx.notify();
+        });
+        let remove = with_tooltip(
+            Button::new(("detach", ix))
+                .debug_selector(move || format!("detach-{ix}"))
+                .accessibility_label(format!("Remove {name}"))
+                .flex()
+                .flex_none()
+                // layout: only the circle in its corner shows.
+                .size(target_size(28.))
+                .p_1()
+                .items_start()
+                .justify_end()
+                .cursor_pointer()
+                .on_click(remove)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(20.))
+                        .rounded_full()
+                        .bg(palette.background)
+                        .border_1()
+                        .border_color(palette.border)
+                        .child(icon(Icon::X, 12., palette.foreground)),
+                ),
+            "Remove file",
+        );
+        let tile = div()
+            .id(("attached-file", ix))
+            .relative()
+            .flex()
+            .items_center()
+            .h(px(TILE))
+            .rounded(px(8.))
+            .overflow_hidden()
+            .bg(palette.muted);
+        let tile = match picture {
+            Some(picture) => with_tooltip(
+                tile.w(px(TILE)).child(picture.rounded(px(8.))),
+                name.clone(),
+            ),
+            None => {
+                let kind = AttachmentKind::of_path(&file.path);
+                let glyph = match kind {
+                    AttachmentKind::Image => Icon::Image,
+                    AttachmentKind::Video => Icon::Video,
+                    AttachmentKind::Audio => Icon::Music,
+                    AttachmentKind::File => Icon::File,
+                };
+                let size = file.size.map(caelum_core::format_size);
+                tile.max_w(px(240.))
+                    .gap_2()
+                    .pl_3()
+                    // The button to remove it is there.
+                    .pr(px(32.))
+                    .child(icon(glyph, 18., palette.muted_foreground))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .truncate()
+                                    .t_small()
+                                    .text_color(palette.foreground)
+                                    .child(name),
+                            )
+                            .child(
+                                div()
+                                    .t_meta()
+                                    .text_color(palette.muted_foreground)
+                                    .child(size.unwrap_or_else(|| kind.label().to_owned())),
+                            ),
+                    )
+            }
+        };
+        tile.child(div().absolute().top_0().right_0().child(remove))
+    }
+
     /// The files that go with the message, each with a way to leave it out.
     fn render_attached(
         &self,
@@ -710,53 +812,23 @@ impl CaelumApp {
         if self.along.attached.is_empty() || self.open.editing.is_some() {
             return None;
         }
-        let files = self.along.attached.iter().enumerate().map(|(ix, path)| {
-            let name = path
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            let kind = match caelum_core::AttachmentKind::of_path(path) {
-                caelum_core::AttachmentKind::Image => Icon::Image,
-                _ => Icon::File,
-            };
-            composer_strip(
-                kind,
-                None,
-                Some(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .text_color(palette.foreground)
-                        .child(name)
-                        .into_any_element(),
-                ),
-                icon_button_in(
-                    ("detach", ix),
-                    Icon::X,
-                    16.,
-                    palette.muted_foreground,
-                    "Remove file",
-                    palette,
-                    cx.listener(move |this, _, _, cx| {
-                        if ix < this.along.attached.len() {
-                            this.along.attached.remove(ix);
-                        }
-                        if this.along.attached.is_empty() {
-                            this.detach();
-                        }
-                        cx.notify();
-                    }),
-                ),
-                palette,
-            )
-        });
+        let files = self
+            .along
+            .attached
+            .iter()
+            .enumerate()
+            .map(|(ix, file)| self.render_attached_file(ix, file, palette, cx));
         let files = div()
             .id("attached")
             .flex()
-            .flex_col()
+            .flex_wrap()
             .flex_none()
-            .max_h(px(160.))
+            .gap_2()
+            .p_2()
+            .max_h(px(168.))
             .overflow_y_scroll()
+            .border_b_1()
+            .border_color(palette.border)
             .children(files);
         let account = self.chat.read(cx).active();
         let can = account.map_or(caelum_core::Capabilities::NONE, |account| {

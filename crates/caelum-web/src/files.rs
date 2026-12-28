@@ -16,19 +16,23 @@ use wasm_bindgen_futures::JsFuture;
 /// How long the address of a file handed to the browser stays valid.
 const URL_LIFETIME_MS: i32 = 60_000;
 
-/// Opens the browser's file chooser, and copies the file the user picks
+/// Opens the browser's file chooser, and copies each file the user picks
 /// into a folder of its own under `dir`, keeping its name.
 pub fn picker(dir: PathBuf) -> FilePicker {
-    Arc::new(move || {
+    Arc::new(move |several| {
         let (tx, rx) = async_channel::bounded(1);
-        if let Err(e) = choose(dir.clone(), tx.clone()) {
+        if let Err(e) = choose(dir.clone(), several, tx.clone()) {
             let _ = tx.try_send(Err(format!("Cannot choose a file here: {e}")));
         }
         rx
     })
 }
 
-fn choose(dir: PathBuf, tx: async_channel::Sender<Result<PathBuf, String>>) -> Result<(), String> {
+fn choose(
+    dir: PathBuf,
+    several: bool,
+    tx: async_channel::Sender<Result<Vec<PathBuf>, String>>,
+) -> Result<(), String> {
     let document = web_sys::window()
         .and_then(|w| w.document())
         .ok_or("no document")?;
@@ -38,6 +42,7 @@ fn choose(dir: PathBuf, tx: async_channel::Sender<Result<PathBuf, String>>) -> R
         .dyn_into()
         .map_err(|_| "not an input")?;
     input.set_type("file");
+    input.set_multiple(several);
     let picked = input.clone();
     // Dropping the sender, when the user cancels, says nothing was picked.
     let cancel_tx = std::cell::RefCell::new(Some(tx.clone()));
@@ -49,11 +54,11 @@ fn choose(dir: PathBuf, tx: async_channel::Sender<Result<PathBuf, String>>) -> R
         .map_err(describe)?;
     on_cancel.forget();
     let on_change = Closure::once_into_js(move || {
-        let Some(file) = picked.files().and_then(|files| files.get(0)) else {
+        let Some(files) = picked.files().filter(|files| files.length() > 0) else {
             return;
         };
         wasm_bindgen_futures::spawn_local(async move {
-            let _ = tx.send(copy_in(&file, &dir).await).await;
+            let _ = tx.send(copy_all(&files, &dir).await).await;
         });
     });
     input.set_onchange(Some(on_change.unchecked_ref()));
@@ -63,18 +68,28 @@ fn choose(dir: PathBuf, tx: async_channel::Sender<Result<PathBuf, String>>) -> R
     Ok(())
 }
 
+async fn copy_all(files: &web_sys::FileList, dir: &Path) -> Result<Vec<PathBuf>, String> {
+    // A folder per file keeps two files of the same name apart.
+    let dir = dir.join((js_sys::Date::now() as u64).to_string());
+    let mut paths = Vec::new();
+    for ix in 0..files.length() {
+        if let Some(file) = files.get(ix) {
+            paths.push(copy_in(&file, &dir.join(ix.to_string())).await?);
+        }
+    }
+    Ok(paths)
+}
+
 async fn copy_in(file: &web_sys::File, dir: &Path) -> Result<PathBuf, String> {
     let buffer = JsFuture::from(file.array_buffer())
         .await
         .map_err(|e| format!("Could not read the file: {}", describe(e)))?;
     let bytes = js_sys::Uint8Array::new(&buffer).to_vec();
-    // A folder per file keeps two files of the same name apart.
-    let stamp = js_sys::Date::now() as u64;
     let name = Path::new(&file.name())
         .file_name()
         .map(|n| n.to_owned())
         .unwrap_or_else(|| "file".into());
-    let path = dir.join(stamp.to_string()).join(name);
+    let path = dir.join(name);
     caelum_core::fs::write(&path, bytes).map_err(|e| e.to_string())?;
     Ok(path)
 }
