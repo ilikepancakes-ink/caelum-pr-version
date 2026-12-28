@@ -722,12 +722,12 @@ impl CaelumApp {
     /// server's administrators about the room or the person, or not hearing
     /// from the person any more.
     fn render_danger(&self, info: &Info, cx: &Context<Self>) -> Option<gpui::Div> {
-        let group = info.group();
-        let can_leave = group || info.details.is_some_and(|d| d.can_remove);
+        let leaves = self.can_leave(info.conversation, cx);
+        let can_leave = leaves || info.details.is_some_and(|d| d.can_remove);
         if !can_leave && !info.reportable() {
             return None;
         }
-        let confirming = if group {
+        let confirming = if leaves {
             self.open.confirm_leave
         } else {
             self.open.confirm_remove
@@ -752,9 +752,9 @@ impl CaelumApp {
     fn render_leave_question(&self, info: &Info, cx: &Context<Self>) -> gpui::Div {
         let conversation = info.conversation;
         let palette = info.palette;
-        let group = info.group();
-        let question = if group {
-            self.leave_question(&conversation.name, cx)
+        let leaves = self.can_leave(conversation, cx);
+        let question = if leaves {
+            self.leave_question(conversation, cx)
         } else {
             format!(
                 "Remove {} from your contacts? You will stop seeing each other's status. \
@@ -796,7 +796,7 @@ impl CaelumApp {
                     .child(
                         button(
                             "info-danger-confirm",
-                            if group { "Leave" } else { "Remove" },
+                            if leaves { "Leave" } else { "Remove" },
                             ButtonKind::Danger,
                             palette,
                             cx.listener(move |this, _, _, cx| {
@@ -804,7 +804,7 @@ impl CaelumApp {
                                 this.open.confirm_remove = false;
                                 this.open.show_details = false;
                                 this.chat.update(cx, |chat, _| {
-                                    if group {
+                                    if leaves {
                                         chat.leave_conversation()
                                     } else {
                                         chat.remove_contact()
@@ -877,16 +877,17 @@ impl CaelumApp {
 
     fn render_leave(&self, info: &Info, cx: &Context<Self>) -> gpui::Div {
         let palette = info.palette;
-        let group = info.group();
+        let leaves = self.can_leave(info.conversation, cx);
         word_chip_row().child(
             action_chip(
                 "info-danger".into(),
-                match group {
-                    true => format!("Leave this {}", words(info.protocol).room),
-                    false => "Remove contact".to_owned(),
+                match (leaves, info.group()) {
+                    (true, true) => format!("Leave this {}", words(info.protocol).room),
+                    (true, false) => "Leave this chat".to_owned(),
+                    (false, _) => "Remove contact".to_owned(),
                 },
                 Some(icon(
-                    if group {
+                    if leaves {
                         Icon::DoorOpen
                     } else {
                         Icon::UserMinus
@@ -898,7 +899,7 @@ impl CaelumApp {
             )
             .text_color(palette.destructive)
             .on_click(cx.listener(move |this, _, _, cx| {
-                if group {
+                if leaves {
                     this.open.confirm_leave = true;
                 } else {
                     this.open.confirm_remove = true;

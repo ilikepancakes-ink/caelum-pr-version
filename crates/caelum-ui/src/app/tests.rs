@@ -4715,8 +4715,9 @@ fn a_rows_menu_acts_on_it_without_opening_it(cx: &mut TestAppContext) {
     open(&mut cx, &b);
     press(&mut cx, "row-leave");
     assert!(conversation_commands(&rx).is_empty(), "it asks first");
-    let asks = app.read_with(&cx, |app, cx| app.leave_question("B", cx));
-    assert!(asks.contains("Its earlier ones go too"), "{asks}");
+    let room = Conversation::new("!b:example.org", "B", ConversationKind::Group);
+    let asks = app.read_with(&cx, |app, cx| app.leave_question(&room, cx));
+    assert!(asks.contains("The earlier ones go too"), "{asks}");
     press(&mut cx, "row-leave-confirm");
     assert!(matches!(
         &conversation_commands(&rx)[..],
@@ -5520,4 +5521,44 @@ fn up_in_an_empty_composer_edits_the_last_message(cx: &mut TestAppContext) {
         assert_eq!(app.open.editing.as_deref(), Some("own"));
         assert_eq!(app.composer.read(cx).value().as_ref(), "Helo");
     });
+}
+
+/// A direct chat on Matrix is a room, which the user can leave from the list,
+/// the header's menu and its details. On XMPP it is a contact instead.
+#[gpui::test]
+fn a_direct_chat_that_is_a_room_can_be_left(cx: &mut TestAppContext) {
+    let (mut cx, app, chat, rx, _dir, id) = chat_fixture(cx);
+    let mut ana = Conversation::new("!ana:example.org", "Ana", ConversationKind::Direct);
+    ana.peer = Some(caelum_core::PeerIdentity {
+        user_id: "@ana:example.org".into(),
+        trust: caelum_core::IdentityTrust::Unverified,
+    });
+    let direct = ana.id.clone();
+    let event = BackendEvent::Room(RoomEvent::ConversationUpserted(ana.clone()));
+    chat.update(&mut cx, |chat, cx| chat.apply_test_event(id, event, cx));
+    let left = |rx: &async_channel::Receiver<BackendCommand>| {
+        conversation_commands(rx).into_iter().any(
+            |command| matches!(command, ConversationCommand::LeaveConversation(id) if id == direct),
+        )
+    };
+
+    let at = gpui::point(gpui::px(120.), gpui::px(200.));
+    app.update(&mut cx, |app, cx| app.open_row_menu(direct.clone(), at, cx));
+    press(&mut cx, "row-leave");
+    let asks = app.read_with(&cx, |app, cx| app.leave_question(&ana, cx));
+    assert!(asks.starts_with("Leave your chat with Ana?"), "{asks}");
+    assert!(!left(&rx), "it asks first");
+    press(&mut cx, "row-leave-confirm");
+    assert!(left(&rx));
+
+    app.update_in(&mut cx, |app, window, cx| {
+        app.open_conversation(direct.clone(), cx);
+        app.open_side(SideTab::Info, window, cx);
+        app.ask_to_leave();
+    });
+    press(&mut cx, "info-danger-confirm");
+    assert!(left(&rx));
+
+    let can = |protocol: Protocol| protocol.capabilities().leaves_direct_chats;
+    assert!(can(Protocol::Matrix) && !can(Protocol::Xmpp));
 }

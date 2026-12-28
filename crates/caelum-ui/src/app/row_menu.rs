@@ -169,12 +169,12 @@ impl CaelumApp {
             "Notifications…",
             self.turn_menu(MenuKind::RowNotify, cx),
         ));
-        if conversation.kind == ConversationKind::Group {
+        if self.can_leave(&conversation, cx) {
             items.push(MenuItem::Separator);
             items.push(MenuItem::danger(
                 "row-leave",
                 Icon::DoorOpen,
-                format!("Leave {}…", conversation.name),
+                leave_label(&conversation),
                 self.turn_menu(MenuKind::RowLeave, cx),
             ));
         }
@@ -250,13 +250,22 @@ impl CaelumApp {
         items
     }
 
-    /// Asks whether to leave the group chat.
+    /// Whether the user can leave a conversation: a group chat, or a direct
+    /// one that is a room too.
+    pub(super) fn can_leave(&self, conversation: &Conversation, cx: &gpui::App) -> bool {
+        match conversation.kind {
+            ConversationKind::Group => true,
+            ConversationKind::Direct => self.chat.read(cx).capabilities().leaves_direct_chats,
+        }
+    }
+
+    /// Asks whether to leave the conversation.
     pub(super) fn row_leave_menu(&self, cx: &Context<Self>) -> Vec<MenuItem> {
         let Some(conversation) = self.row_of_menu(cx) else {
             return Vec::new();
         };
         let palette = Palette::get(cx);
-        let question = self.leave_question(&conversation.name, cx);
+        let question = self.leave_question(&conversation, cx);
         let id = conversation.id.clone();
         vec![
             MenuItem::Element(
@@ -283,17 +292,30 @@ impl CaelumApp {
         ]
     }
 
-    /// What leaving a group chat means, as a question.
-    pub(super) fn leave_question(&self, name: &str, cx: &gpui::App) -> String {
+    /// What leaving a conversation means, as a question.
+    pub(super) fn leave_question(&self, conversation: &Conversation, cx: &gpui::App) -> String {
         let can = self.chat.read(cx).capabilities();
+        let name = &conversation.name;
+        let (which, whose) = match conversation.kind {
+            ConversationKind::Group => (name.clone(), "its"),
+            ConversationKind::Direct => (format!("your chat with {name}"), "their"),
+        };
         let everywhere = match can.leaves_everywhere {
             true => " Your other devices leave it too.",
             false => "",
         };
         let forgotten = match can.forgets_left_rooms {
-            true => " Its earlier ones go too, on all your devices.",
+            true => " The earlier ones go too, on all your devices.",
             false => "",
         };
-        format!("Leave {name}? You will stop getting its messages.{everywhere}{forgotten}")
+        format!("Leave {which}? You will stop getting {whose} messages.{everywhere}{forgotten}")
+    }
+}
+
+/// The menu item that asks whether to leave a conversation.
+pub(super) fn leave_label(conversation: &Conversation) -> String {
+    match conversation.kind {
+        ConversationKind::Group => format!("Leave {}…", conversation.name),
+        ConversationKind::Direct => "Leave this chat…".to_owned(),
     }
 }

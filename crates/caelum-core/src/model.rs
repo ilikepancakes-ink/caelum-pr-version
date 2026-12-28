@@ -57,6 +57,7 @@ impl Protocol {
                 busy: false,
                 blocks_on_server: false,
                 leaves_everywhere: false,
+                leaves_direct_chats: true,
                 names_readers: true,
                 styled_bodies: false,
                 video_thumbnails: true,
@@ -104,6 +105,7 @@ impl Protocol {
                 busy: true,
                 blocks_on_server: true,
                 leaves_everywhere: true,
+                leaves_direct_chats: false,
                 names_readers: false,
                 styled_bodies: true,
                 video_thumbnails: false,
@@ -173,6 +175,9 @@ pub struct Capabilities {
     pub blocks_on_server: bool,
     /// Leaving a room makes the user's other devices leave it.
     pub leaves_everywhere: bool,
+    /// A direct chat is a room of its own, which the user can leave, rather
+    /// than a contact to remove.
+    pub leaves_direct_chats: bool,
     /// Read receipts say who read a message, not just that it was read.
     pub names_readers: bool,
     /// A plain body may hold markup to show (XEP-0393).
@@ -260,6 +265,7 @@ impl Capabilities {
         busy: false,
         blocks_on_server: false,
         leaves_everywhere: false,
+        leaves_direct_chats: false,
         names_readers: false,
         styled_bodies: false,
         video_thumbnails: false,

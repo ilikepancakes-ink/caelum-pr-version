@@ -68,7 +68,7 @@ impl CaelumApp {
             (
                 Tone::Warning,
                 Icon::DoorOpen,
-                self.leave_question(&conversation.name, cx),
+                self.leave_question(conversation, cx),
                 vec![
                     button(
                         "leave-cancel",

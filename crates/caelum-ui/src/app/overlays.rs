@@ -442,12 +442,12 @@ impl CaelumApp {
                 }),
             ));
         }
-        if group {
+        if self.can_leave(conversation, cx) {
             items.push(MenuItem::Separator);
             items.push(MenuItem::danger(
                 "menu-leave",
                 Icon::DoorOpen,
-                format!("Leave {}…", conversation.name),
+                super::row_menu::leave_label(conversation),
                 self.menu_action(cx, |this, _, _| this.ask_to_leave()),
             ));
         }
