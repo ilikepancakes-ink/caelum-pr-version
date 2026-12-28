@@ -605,7 +605,15 @@ pub fn selectable(
 pub fn announced(element: gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div> {
     use gpui::StatefulInteractiveElement as _;
     element.a11y_synthetic_children(|node| {
-        node.parent_node().set_live(gpui::accesskit::Live::Polite);
+        let node = node.parent_node();
+        node.set_live(gpui::accesskit::Live::Polite);
+        // macOS reads out values, the others names.
+        if cfg!(target_os = "macos")
+            && node.value().is_none()
+            && let Some(label) = node.label().map(str::to_owned)
+        {
+            node.set_value(label);
+        }
     })
 }
 
