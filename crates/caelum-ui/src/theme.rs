@@ -18,10 +18,14 @@ mod gray {
     pub const G150: u32 = 0xE1E1E4;
     pub const G200: u32 = 0xDADADD;
     pub const G250: u32 = 0xD6D6DA;
+    pub const G280: u32 = 0xB0B0B6;
     pub const G300: u32 = 0xA2A2A8;
-    pub const G400: u32 = 0x8C8C92;
+    pub const G350: u32 = 0x96969C;
+    pub const G400: u32 = 0x808086;
     pub const G450: u32 = 0x77777D;
+    pub const G480: u32 = 0x64646A;
     pub const G500: u32 = 0x5E5E64;
+    pub const G550: u32 = 0x505056;
     pub const G600: u32 = 0x3A3A3F;
     pub const G650: u32 = 0x333336;
     pub const G700: u32 = 0x2E2E32;
@@ -67,6 +71,9 @@ struct Scheme {
     text_disabled: Rgba,
     border: Rgba,
     border_strong: Rgba,
+    /// The outline that alone shows where a control is, such as a radio
+    /// button's circle.
+    border_control: Rgba,
     fill_hover: Rgba,
     fill_selected: Rgba,
     fill_avatar: Rgba,
@@ -100,11 +107,12 @@ const fn light(accent: u32) -> Scheme {
         surface_raised: solid(G0),
         surface_field: solid(G50),
         text_primary: solid(G850),
-        text_secondary: solid(G500),
-        text_muted: solid(G400),
+        text_secondary: solid(G550),
+        text_muted: solid(G480),
         text_disabled: solid(G300),
         border: solid(G200),
         border_strong: solid(G300),
+        border_control: solid(G400),
         fill_hover: Rgba(0x141415, 0.05),
         fill_selected: solid(G150),
         fill_avatar: solid(G250),
@@ -133,11 +141,12 @@ const fn dark(accent: u32) -> Scheme {
         surface_raised: solid(0x2A2A2E),
         surface_field: solid(G850),
         text_primary: solid(G75),
-        text_secondary: solid(G300),
-        text_muted: solid(G450),
+        text_secondary: solid(G280),
+        text_muted: solid(G350),
         text_disabled: solid(G500),
         border: solid(G650),
-        border_strong: solid(G600),
+        border_strong: solid(G550),
+        border_control: solid(G450),
         fill_hover: Rgba(0xFFFFFF, 0.06),
         fill_selected: solid(G700),
         fill_avatar: solid(G600),
@@ -476,6 +485,8 @@ pub struct Palette {
     pub field: Hsla,
     pub disabled: Hsla,
     pub border_strong: Hsla,
+    /// The outline that alone shows where a control is.
+    pub border_control: Hsla,
     pub fill_hover: Hsla,
     pub fill_selected: Hsla,
     pub fill_avatar: Hsla,
@@ -567,6 +578,7 @@ impl Palette {
             field: color(s.surface_field),
             disabled: color(s.text_disabled),
             border_strong: color(s.border_strong),
+            border_control: color(s.border_control),
             fill_hover: color(s.fill_hover),
             fill_selected: color(s.fill_selected),
             fill_avatar: color(s.fill_avatar),
@@ -724,9 +736,14 @@ mod tests {
             for surface in [p.background, p.sidebar, p.rail, p.field, p.surface] {
                 assert!(ratio(p.foreground, surface) >= 4.5, "dark={dark}");
                 assert!(ratio(p.muted_foreground, surface) >= 4.5, "dark={dark}");
+                assert!(ratio(p.faint, surface) >= 4.5, "dark={dark}");
+                // WCAG 2 asks for less of what is not text.
+                assert!(ratio(p.border_control, surface) >= 3., "dark={dark}");
             }
             assert!(ratio(p.foreground, p.fill_avatar) >= 4.5, "dark={dark}");
-            assert!(ratio(p.foreground, p.fill_selected) >= 4.5, "dark={dark}");
+            for ink in [p.foreground, p.muted_foreground, p.faint] {
+                assert!(ratio(ink, p.fill_selected) >= 4.5, "dark={dark}");
+            }
             for fill in [p.primary, p.primary_hover, p.primary_pressed] {
                 assert!(ratio(p.primary_foreground, fill) >= 4.5, "dark={dark}");
             }

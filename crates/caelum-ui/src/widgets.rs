@@ -907,7 +907,11 @@ pub fn radio_row(
         .size(px(18.))
         .rounded_full()
         .border_2()
-        .border_color(if on { palette.brand } else { palette.input })
+        .border_color(if on {
+            palette.brand
+        } else {
+            palette.border_control
+        })
         .when(on, |d| {
             d.child(div().size(px(8.)).rounded_full().bg(palette.brand))
         });

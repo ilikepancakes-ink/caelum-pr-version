@@ -849,7 +849,7 @@ pub(crate) fn choice_chip(
             .press(palette.primary_pressed)
             .text_color(palette.primary_foreground)
     } else {
-        chip.border_color(palette.border)
+        chip.border_color(palette.border_strong)
     }
 }
 
