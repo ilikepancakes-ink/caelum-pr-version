@@ -3640,6 +3640,68 @@ fn stickers_and_polls_are_forwarded(cx: &mut TestAppContext) {
     }
 }
 
+/// The menu lists who reacted, and leads back to what can be done.
+#[gpui::test]
+fn the_menu_says_who_reacted(cx: &mut TestAppContext) {
+    let (mut cx, app, chat, _rx, _dir, id) = chat_fixture(cx);
+    let person = |name: &str| caelum_core::Reader {
+        id: format!("@{}:example.org", name.to_lowercase()),
+        name: name.into(),
+        avatar: None,
+    };
+    let mut message = Message::text("m1", "@bo:example.org", "hello", 1);
+    let show = |message: &Message, cx: &mut VisualTestContext| {
+        let reset = TimelineEvent::TimelineReset {
+            conversation: ConversationId("!a:example.org".into()),
+            messages: vec![message.clone()],
+        };
+        chat.update(cx, |chat, cx| {
+            chat.apply_test_event(id.clone(), reset.into(), cx)
+        });
+        cx.run_until_parked();
+        app.update(cx, |app, cx| {
+            app.open_message_menu("m1".into(), gpui::Point::default(), cx)
+        });
+        draw(cx);
+    };
+    show(&message, &mut cx);
+    let who = "Who reacted".to_owned();
+    assert!(!menu_labels(&app, &mut cx).contains(&who));
+
+    message.reactions = vec![caelum_core::Reaction {
+        key: "🎉".into(),
+        own: true,
+        others: vec![person("Bo"), person("Cy")],
+    }];
+    show(&message, &mut cx);
+    app.read_with(&cx, |app, cx| {
+        let names = app.names_of_reacted(&message.reactions[0], cx);
+        assert_eq!(names, ["You", "Bo", "Cy"]);
+    });
+    assert!(menu_labels(&app, &mut cx).contains(&who));
+    let choose = |label: &str, cx: &mut VisualTestContext| {
+        let items = app.update(cx, |app, cx| app.message_menu(cx));
+        let chosen = items.into_iter().find_map(|item| match item {
+            crate::widgets::MenuItem::Action {
+                label: l, on_click, ..
+            } if l == label => Some(on_click),
+            _ => None,
+        });
+        let chosen = chosen.expect("the choice");
+        cx.update(|window, cx| chosen(window, cx));
+        draw(cx);
+    };
+    choose("Who reacted", &mut cx);
+    assert_eq!(menu_labels(&app, &mut cx), ["Back"]);
+    app.update(&mut cx, |app, cx| {
+        let rows = app.message_menu(cx).into_iter();
+        let people = rows.filter(|r| matches!(r, crate::widgets::MenuItem::Element(_)));
+        assert_eq!(people.count(), 3);
+    });
+    choose("Back", &mut cx);
+    assert!(menu_labels(&app, &mut cx).contains(&who));
+}
+
 /// The labels of the open message menu.
 fn menu_labels(app: &Entity<CaelumApp>, cx: &mut VisualTestContext) -> Vec<String> {
     app.update(cx, |app, cx| labels(app.message_menu(cx)))

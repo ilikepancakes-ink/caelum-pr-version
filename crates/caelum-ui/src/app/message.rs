@@ -8,7 +8,8 @@ use std::rc::Rc;
 
 use caelum_core::{
     Attachment, AttachmentKind, CallOutcome, CallRecord, ConversationKind, DeviceTrust, Doubt,
-    Features, Message, MessageKind, MessageState, Reader, ReplyPreview, ThreadSummary, format_size,
+    Features, Message, MessageKind, MessageState, Reaction, Reader, ReplyPreview, ThreadSummary,
+    format_size,
 };
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -26,8 +27,8 @@ use crate::state::Preview;
 use crate::theme::space;
 use crate::theme::{Palette, Type as _};
 use crate::widgets::{
-    Button, ButtonKind, Face, avatar_or_image, button, on_long_press, selectable_in_order,
-    target_size, with_tooltip,
+    Button, ButtonKind, Face, MenuItem, avatar_or_image, button, on_long_press,
+    selectable_in_order, target_size, with_tooltip,
 };
 use crate::zoom::px;
 
@@ -866,25 +867,8 @@ impl CaelumApp {
         };
         let chat = self.chat.read(cx);
         let more = readers.len().saturating_sub(SHOWN);
-        let names = match readers.as_slice() {
-            [one] => one.name.clone(),
-            [rest @ .., last] if more == 0 => format!(
-                "{} and {}",
-                rest.iter()
-                    .map(|r| r.name.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", "),
-                last.name
-            ),
-            shown => format!(
-                "{} and {more} more",
-                shown[..SHOWN]
-                    .iter()
-                    .map(|r| r.name.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", "),
-            ),
-        };
+        let names: Vec<_> = readers.iter().map(|r| r.name.clone()).collect();
+        let names = in_short(&names, SHOWN);
         let pictures = readers.iter().take(SHOWN).enumerate().map(|(i, reader)| {
             let image = chat.person_picture(&reader.id, reader.avatar.as_deref());
             ringed(
@@ -1377,88 +1361,161 @@ impl CaelumApp {
             .gap_y(row_gap(REACTION, 4.))
             .pt_1()
             .w_full();
-        let chat = self.chat.read(cx);
-        let account = chat.active();
-        let shows = !chat.hides_emoji_of(message);
-        // What custom emoji are called, from the packs of the conversation.
-        let shortcode = |key: &str| {
-            chat.image_packs()
-                .iter()
-                .flat_map(|pack| &pack.images)
-                .find(|image| image.key == key)
-                .map(|image| format!(":{}:", image.shortcode))
-        };
-        let shown: Vec<(AnyElement, String)> = message
+        let shown: Vec<_> = message
             .reactions
             .iter()
             .map(|reaction| {
-                if !reaction.is_picture() {
-                    return (
-                        reaction.key.clone().into_any_element(),
-                        reaction.key.clone(),
-                    );
-                }
-                let name = shortcode(&reaction.key).unwrap_or_else(|| "Custom emoji".into());
-                let label = name.clone();
-                let key = (shows || reaction.own).then_some(&*reaction.key);
-                let shown = match account.and_then(|a| a.avatar_image(key)) {
-                    Some(picture) => picture
-                        .contain(EMOTICON_REACTION, EMOTICON_REACTION)
-                        .into_any_element(),
-                    None => name.into_any_element(),
-                };
-                (shown, label)
+                let (shown, label) = self.reaction_face(message, reaction, cx);
+                let names = self.names_of_reacted(reaction, cx);
+                let who = format!("{} reacted with {label}", in_short(&names, NAMED));
+                (shown, label, who)
             })
             .collect();
-        for (reaction, (shown, label)) in message.reactions.iter().zip(shown) {
+        for (reaction, (shown, label, who)) in message.reactions.iter().zip(shown) {
             let id = message.id.clone();
             let key = reaction.key.clone();
-            row = row.child(
-                Button::new(gpui::ElementId::Name(
-                    format!("reaction-{}-{}", message.id, reaction.key).into(),
-                ))
-                .accessibility_label(format!("{label} {}", reaction.count))
-                .flex()
-                .items_center()
-                .gap_1()
-                .px(px(6.))
-                .rounded(px(8.))
-                .border_1()
-                .border_color(if reaction.own {
-                    palette.brand
+            let chip = Button::new(gpui::ElementId::Name(
+                format!("reaction-{}-{}", message.id, reaction.key).into(),
+            ))
+            .accessibility_label(format!("{label} {}. {who}", reaction.count()))
+            .flex()
+            .items_center()
+            .gap_1()
+            .px(px(6.))
+            .rounded(px(8.))
+            .border_1()
+            .border_color(if reaction.own {
+                palette.brand
+            } else {
+                gpui::transparent_black()
+            })
+            .hover_fade(
+                if reaction.own {
+                    palette.accent_subtle
                 } else {
-                    gpui::transparent_black()
-                })
-                .hover_fade(
-                    if reaction.own {
-                        palette.accent_subtle
-                    } else {
-                        palette.muted
-                    },
-                    match (can_react, reaction.own) {
-                        (true, false) => palette.fill_selected,
-                        (_, true) => palette.accent_subtle,
-                        (false, false) => palette.muted,
-                    },
+                    palette.muted
+                },
+                match (can_react, reaction.own) {
+                    (true, false) => palette.fill_selected,
+                    (_, true) => palette.accent_subtle,
+                    (false, false) => palette.muted,
+                },
+            )
+            .tap_height(REACTION)
+            .t_small()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(if reaction.own {
+                palette.brand
+            } else {
+                palette.muted_foreground
+            })
+            .when(can_react, |d| {
+                d.cursor_pointer().on_click(
+                    cx.listener(move |this, _, _, cx| this.react(id.clone(), key.clone(), cx)),
                 )
-                .tap_height(REACTION)
-                .t_small()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(if reaction.own {
-                    palette.brand
-                } else {
-                    palette.muted_foreground
-                })
-                .when(can_react, |d| {
-                    d.cursor_pointer().on_click(
-                        cx.listener(move |this, _, _, cx| this.react(id.clone(), key.clone(), cx)),
-                    )
-                })
-                .child(shown)
-                .child(reaction.count.to_string()),
-            );
+            })
+            .child(shown)
+            .child(reaction.count().to_string());
+            row = row.child(with_tooltip(chip, who));
         }
         Some(row.into_any_element())
+    }
+
+    /// A reaction as it shows, and what it is called: a custom emoji by its
+    /// picture, where the user wants to see it, and its name.
+    fn reaction_face(
+        &self,
+        message: &Message,
+        reaction: &Reaction,
+        cx: &gpui::App,
+    ) -> (AnyElement, String) {
+        if !reaction.is_picture() {
+            let key = reaction.key.clone();
+            return (key.clone().into_any_element(), key);
+        }
+        let chat = self.chat.read(cx);
+        // What it is called, from the packs of the conversation.
+        let name = chat
+            .image_packs()
+            .iter()
+            .flat_map(|pack| &pack.images)
+            .find(|image| image.key == reaction.key)
+            .map_or_else(
+                || "Custom emoji".to_owned(),
+                |image| format!(":{}:", image.shortcode),
+            );
+        let shows = reaction.own || !chat.hides_emoji_of(message);
+        let picture = chat
+            .active()
+            .filter(|_| shows)
+            .and_then(|account| account.avatar_image(Some(&reaction.key)));
+        let shown = match picture {
+            Some(picture) => picture
+                .contain(EMOTICON_REACTION, EMOTICON_REACTION)
+                .into_any_element(),
+            None => name.clone().into_any_element(),
+        };
+        (shown, name)
+    }
+
+    /// Who sent a reaction, the user first. The other one in a direct chat
+    /// goes by the chat's name.
+    pub(super) fn names_of_reacted(&self, reaction: &Reaction, cx: &gpui::App) -> Vec<String> {
+        let chat = self.chat.read(cx);
+        let peer = chat
+            .active_conversation
+            .as_ref()
+            .and_then(|id| chat.active()?.conversations.get(id))
+            .filter(|c| c.kind == ConversationKind::Direct);
+        let others = reaction.others.iter().map(|person| match peer {
+            Some(peer) if peer.id.0 == person.id => peer.name.clone(),
+            _ => person.name.clone(),
+        });
+        let you = reaction.own.then(|| "You".to_owned());
+        you.into_iter().chain(others).collect()
+    }
+
+    /// A row for everyone who reacted to a message, for its menu.
+    pub(super) fn who_reacted(
+        &self,
+        message: &Message,
+        palette: &Palette,
+        cx: &gpui::App,
+    ) -> Vec<MenuItem> {
+        let mut rows = Vec::new();
+        for reaction in &message.reactions {
+            for name in self.names_of_reacted(reaction, cx) {
+                let (shown, _) = self.reaction_face(message, reaction, cx);
+                let row = div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap_3()
+                    .px_2()
+                    .h(px(32.))
+                    .t_name()
+                    .text_color(palette.foreground)
+                    .child(div().flex_1().min_w_0().truncate().child(name))
+                    .child(div().flex_none().max_w(px(120.)).truncate().child(shown));
+                rows.push(MenuItem::Element(row.into_any_element()));
+            }
+        }
+        rows
+    }
+}
+
+/// How many names stand for those who reacted.
+const NAMED: usize = 10;
+
+/// Names in a sentence: the first `most`, and how many more there are.
+fn in_short(names: &[String], most: usize) -> String {
+    if names.len() > most {
+        let more = names.len() - most;
+        return format!("{} and {more} more", names[..most].join(", "));
+    }
+    match names {
+        [rest @ .., last] if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        names => names.concat(),
     }
 }
 
@@ -1875,6 +1932,15 @@ mod tests {
         assert!(first(&soon, true), "the New messages line parts them");
         assert!(first(&from("bo", noon + 1000), false));
         assert!(first(&from("ana", noon + GROUP_WINDOW_MS), false));
+    }
+
+    #[test]
+    fn a_few_names_stand_for_many() {
+        let names = ["You", "Ana", "Kofi", "Lee"].map(String::from);
+        assert_eq!(in_short(&names[..1], 3), "You");
+        assert_eq!(in_short(&names[..2], 3), "You and Ana");
+        assert_eq!(in_short(&names[..3], 3), "You, Ana and Kofi");
+        assert_eq!(in_short(&names, 3), "You, Ana, Kofi and 1 more");
     }
 
     #[test]

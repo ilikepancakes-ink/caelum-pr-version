@@ -764,8 +764,8 @@ async fn reactions_replies_typing_and_read_receipts() {
         (message.reactions
             == [Reaction {
                 key: "👍".into(),
-                count: 1,
                 own: true,
+                others: Vec::new(),
             }])
         .then_some(())
     })

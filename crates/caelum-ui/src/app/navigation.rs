@@ -165,7 +165,7 @@ impl CaelumApp {
             BackTarget::Call => self.call.update(cx, |call, cx| call.set_full(false, cx)),
             BackTarget::Menu => {
                 self.open.menu = None;
-                self.open.confirm_delete = false;
+                self.open.menu_page = super::open::MenuPage::Choices;
             }
             BackTarget::About => self.about.update(cx, |panel, cx| panel.back(cx)),
             BackTarget::Security => self.security.update(cx, |panel, cx| panel.back(cx)),

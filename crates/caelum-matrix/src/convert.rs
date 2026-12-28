@@ -387,7 +387,8 @@ impl Own {
 /// Each other member's receipt shows at the message it points at, or at
 /// the last one before it (nobody has to read what changed in the room),
 /// except on the reader's own message, where it goes without saying.
-/// `members` names the readers; others are named as the timeline knows them.
+/// `members` names the readers and who reacted; others are named as the
+/// timeline knows them.
 pub fn messages(
     items: &[Arc<TimelineItem>],
     own: &Own,
@@ -413,6 +414,10 @@ pub fn messages(
             });
         }
     }
+    let named = |user: &UserId| {
+        let known = members.get(user).or_else(|| senders.get(user));
+        known.cloned().unwrap_or_else(|| nobody(user))
+    };
     for item in items {
         let Some(event) = item.as_event() else {
             continue;
@@ -421,7 +426,15 @@ pub fn messages(
             if message.kind != MessageKind::Change {
                 last_written = Some(messages.len());
             }
-            messages.push(message.clone());
+            let mut message = message.clone();
+            for reaction in &mut message.reactions {
+                for person in &mut reaction.others {
+                    if let Ok(user) = <&UserId>::try_from(&*person.id) {
+                        *person = named(user);
+                    }
+                }
+            }
+            messages.push(message);
         }
         let Some(last_ix) = last_written else {
             continue;
@@ -442,17 +455,7 @@ pub fn messages(
             if user.as_str() == last.sender_id {
                 continue;
             }
-            last.read_by.push(
-                members
-                    .get(user)
-                    .or_else(|| senders.get(&**user))
-                    .cloned()
-                    .unwrap_or_else(|| Reader {
-                        id: user.to_string(),
-                        name: user.to_string(),
-                        avatar: None,
-                    }),
-            );
+            last.read_by.push(named(user));
         }
     }
     if let Some(last) = read_up_to {
@@ -465,8 +468,17 @@ pub fn messages(
     messages
 }
 
-/// The other members with a read receipt in the timeline that `members`
-/// does not name yet.
+/// Someone whose name is not known, by their address.
+pub fn nobody(user: &UserId) -> Reader {
+    Reader {
+        id: user.to_string(),
+        name: user.to_string(),
+        avatar: None,
+    }
+}
+
+/// The other members with a read receipt or a reaction in the timeline that
+/// `members` does not name yet.
 pub fn unnamed_readers(
     items: &[Arc<TimelineItem>],
     own: &UserId,
@@ -474,7 +486,9 @@ pub fn unnamed_readers(
 ) -> Vec<OwnedUserId> {
     let mut found: Vec<OwnedUserId> = Vec::new();
     for event in items.iter().filter_map(|item| item.as_event()) {
-        for user in event.read_receipts().keys() {
+        let reactions = event.reactions();
+        let reacted = reactions.iter().flat_map(|(_, senders)| senders.keys());
+        for user in event.read_receipts().keys().chain(reacted) {
             if user != own && !members.contains_key(user) && !found.contains(user) {
                 found.push(user.clone());
             }
@@ -558,8 +572,13 @@ pub fn message(item: &TimelineItem, own: &Own) -> Option<Message> {
             .iter()
             .map(|(key, senders)| Reaction {
                 key: key.clone(),
-                count: senders.len(),
                 own: senders.contains_key(&own.user),
+                // `messages` puts their names.
+                others: senders
+                    .keys()
+                    .filter(|sender| **sender != own.user)
+                    .map(|sender| nobody(sender))
+                    .collect(),
             })
             .collect(),
         reply_to: reply_preview(event),

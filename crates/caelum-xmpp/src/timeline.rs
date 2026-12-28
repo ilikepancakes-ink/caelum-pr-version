@@ -79,6 +79,16 @@ pub struct Author {
 }
 
 impl Author {
+    /// Who that is to the user: their nickname in a room, else their address.
+    fn shown(&self) -> Reader {
+        let nick = self.sender.split_once('/').map(|(_, nick)| nick);
+        Reader {
+            id: self.sender.clone(),
+            name: nick.unwrap_or(&self.sender).to_owned(),
+            avatar: None,
+        }
+    }
+
     /// The same person by their id in the room where it sets one, as a
     /// nickname may change hands (XEP-0421), else by their address.
     fn is(&self, sender: &str, occupant_id: Option<&str>) -> bool {
@@ -989,16 +999,20 @@ impl Conversation {
         message.reactions = Vec::new();
         for reacted in &record.reactions {
             for key in &reacted.keys {
-                match message.reactions.iter_mut().find(|r| &r.key == key) {
-                    Some(reaction) => {
-                        reaction.count += 1;
-                        reaction.own |= reacted.own;
-                    }
-                    None => message.reactions.push(Reaction {
+                let known = message.reactions.iter().position(|r| &r.key == key);
+                let ix = known.unwrap_or_else(|| {
+                    message.reactions.push(Reaction {
                         key: key.clone(),
-                        count: 1,
-                        own: reacted.own,
-                    }),
+                        own: false,
+                        others: Vec::new(),
+                    });
+                    message.reactions.len() - 1
+                });
+                let reaction = &mut message.reactions[ix];
+                if reacted.own {
+                    reaction.own = true;
+                } else {
+                    reaction.others.push(reacted.author.shown());
                 }
             }
         }
@@ -1123,8 +1137,8 @@ mod tests {
             out[0].reactions,
             vec![Reaction {
                 key: "👍".into(),
-                count: 1,
-                own: true
+                own: true,
+                others: Vec::new(),
             }]
         );
     }
@@ -1148,8 +1162,9 @@ mod tests {
         t.apply(react(&["👍", "🎉"], FRIEND, 2));
         let out = t.apply(react(&["👍"], ME, 3));
         assert_eq!(out[0].reactions.len(), 2);
-        assert_eq!(out[0].reactions[0].count, 2);
+        assert_eq!(out[0].reactions[0].count(), 2);
         assert!(out[0].reactions[0].own);
+        assert_eq!(out[0].reactions[0].others[0].name, FRIEND);
         let out = t.apply(react(&[], FRIEND, 4));
         assert_eq!(out[0].reactions.len(), 1);
         assert_eq!(t.own_reactions(&room(), "m1"), vec!["👍".to_owned()]);
@@ -1449,9 +1464,10 @@ mod tests {
         t.apply(react("ann", "o-ann", &["👍"], 2));
         // Ann took another nickname, and Bob hers.
         let out = t.apply(react("bob", "o-ann", &["👍", "🎉"], 3));
-        assert_eq!(out[0].reactions[0].count, 1);
+        assert_eq!(out[0].reactions[0].count(), 1);
+        assert_eq!(out[0].reactions[0].others[0].name, "bob");
         let out = t.apply(react("ann", "o-bob", &["👍"], 4));
-        assert_eq!(out[0].reactions[0].count, 2);
+        assert_eq!(out[0].reactions[0].count(), 2);
         assert!(!out[0].reactions[0].own);
         // The user, under a nickname they have no more.
         let out = t.apply(react("old-me", "o-me", &["👍"], 5));

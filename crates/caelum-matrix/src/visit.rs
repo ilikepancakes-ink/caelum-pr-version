@@ -458,6 +458,12 @@ impl Names {
             if let Some((sender, _)) = message.thread.as_mut().and_then(|t| t.latest.as_mut()) {
                 name(sender);
             }
+            let reacted = message.reactions.iter_mut().flat_map(|r| &mut r.others);
+            for person in reacted.filter(|person| person.name == person.id) {
+                if let Some(known) = find(&person.id) {
+                    *person = known.clone();
+                }
+            }
             // The words for a change to the room name who made it, first, and
             // whom it is about.
             let Some(change) = &mut message.change else {
@@ -484,6 +490,7 @@ fn nameless(message: &Message) -> impl Iterator<Item = &str> {
     let reply = message.reply_to.as_ref().map(|r| r.sender_name.as_str());
     let latest = message.thread.as_ref().and_then(|t| t.latest.as_ref());
     let about = message.change.as_ref().and_then(|c| c.member.as_ref());
+    let reacted = message.reactions.iter().flat_map(|r| &r.others);
     [
         Some(message.sender_name.as_str()),
         reply,
@@ -492,6 +499,7 @@ fn nameless(message: &Message) -> impl Iterator<Item = &str> {
     ]
     .into_iter()
     .flatten()
+    .chain(reacted.map(|person| person.name.as_str()))
     .filter(|name| name.starts_with('@') && name.contains(':'))
 }
 
@@ -518,7 +526,9 @@ async fn member(client: &Client, room: &RoomId, user: &UserId) -> Option<RoomMem
 #[cfg(test)]
 mod tests {
     use super::*;
-    use caelum_core::{ChangeKind, ChangedMember, ReplyPreview, RoomChange, ThreadSummary};
+    use caelum_core::{
+        ChangeKind, ChangedMember, Reaction, ReplyPreview, RoomChange, ThreadSummary,
+    };
     use matrix_sdk::ruma::events::room::member::MembershipState;
     use matrix_sdk::ruma::{mxc_uri, user_id};
 
@@ -544,6 +554,14 @@ mod tests {
                 replies: 1,
                 latest: Some(("@carol:example.org".into(), "Hi".into())),
             }),
+            reactions: vec![Reaction {
+                key: "👍".into(),
+                own: false,
+                others: vec![
+                    crate::convert::nobody(user_id!("@alice:example.org")),
+                    crate::convert::nobody(user_id!("@dan:example.org")),
+                ],
+            }],
             ..Message::text("1", sender, "@alice:example.org", 0)
         };
         let mut messages = [
@@ -564,9 +582,12 @@ mod tests {
             assert_eq!(message.reply_to.as_ref().unwrap().sender_name, "Alice");
             // What someone wrote stays as it is.
             assert_eq!(message.body, "@alice:example.org");
+            let reacted = message.reactions[0].others.iter();
+            let reacted: Vec<_> = reacted.map(|person| person.name.as_str()).collect();
+            assert_eq!(reacted, ["Alice", "@dan:example.org"]);
         }
         let unknown: Vec<_> = nameless(&messages[0]).collect();
-        assert_eq!(unknown, ["@carol:example.org"]);
+        assert_eq!(unknown, ["@carol:example.org", "@dan:example.org"]);
 
         let mut change = Message::text(
             "2",

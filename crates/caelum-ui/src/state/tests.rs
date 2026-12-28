@@ -856,13 +856,13 @@ fn custom_emoji_are_fetched_for_the_picker_messages_and_reactions(cx: &mut TestA
         message.reactions = vec![
             caelum_core::Reaction {
                 key: "mxc://example.org/party".into(),
-                count: 1,
                 own: false,
+                others: Vec::new(),
             },
             caelum_core::Reaction {
                 key: "👍".into(),
-                count: 1,
                 own: false,
+                others: Vec::new(),
             },
         ];
         chat.apply(
@@ -2371,8 +2371,8 @@ fn emoji_and_faces_wait_where_pictures_are_hidden(cx: &mut TestAppContext) {
             .into_iter()
             .map(|key| Reaction {
                 key: key.into(),
-                count: 1,
                 own: key.ends_with("mine"),
+                others: Vec::new(),
             })
             .collect();
         let shown = TimelineEvent::TimelineReset {

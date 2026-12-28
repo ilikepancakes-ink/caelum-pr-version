@@ -9,6 +9,7 @@ use gpui::{
     Window, div,
 };
 
+use super::open::MenuPage;
 use super::{CaelumApp, MenuKind, emoji};
 use crate::icons::{Icon, icon};
 use crate::motion::HoverFadeExt as _;
@@ -20,11 +21,6 @@ use crate::zoom::px;
 pub(super) const QUICK_REACTIONS: [&str; 6] = ["👍", "❤️", "😂", "🎉", "😮", "😢"];
 
 impl CaelumApp {
-    pub(super) fn cancel_delete(&mut self, cx: &mut Context<Self>) {
-        self.open.confirm_delete = false;
-        cx.notify();
-    }
-
     pub(super) fn delete(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
         self.chat
             .update(cx, |chat, _| chat.delete_message(id.clone()));
@@ -44,7 +40,7 @@ impl CaelumApp {
     ) {
         self.selected = Some(id);
         self.open.jumped = None;
-        self.open.confirm_delete = false;
+        self.open.menu_page = MenuPage::Choices;
         self.open.emoji = None;
         self.open.menu = Some((MenuKind::Message, Bounds::new(at, Default::default())));
         cx.notify();
@@ -58,7 +54,7 @@ impl CaelumApp {
         {
             self.open.menu = None;
         }
-        self.open.confirm_delete = false;
+        self.open.menu_page = MenuPage::Choices;
         cx.notify();
     }
 
@@ -116,7 +112,7 @@ impl CaelumApp {
                 })
             }
         };
-        if self.open.confirm_delete {
+        if self.open.menu_page == MenuPage::Deletion {
             items.push(MenuItem::Element(
                 div()
                     .px_2()
@@ -139,8 +135,19 @@ impl CaelumApp {
                 format!("cancel-delete-{}", message.id),
                 Icon::X,
                 "Cancel",
-                stay(|this, cx| this.cancel_delete(cx)),
+                stay(|this, _| this.open.menu_page = MenuPage::Choices),
             ));
+            return items;
+        }
+        if self.open.menu_page == MenuPage::Reactions && !message.reactions.is_empty() {
+            items.push(MenuItem::action(
+                format!("reactions-back-{}", message.id),
+                Icon::ChevronLeft,
+                "Back",
+                stay(|this, _| this.open.menu_page = MenuPage::Choices),
+            ));
+            items.push(MenuItem::Separator);
+            items.extend(self.who_reacted(&message, &palette, cx));
             return items;
         }
         // What the icons and words beside its text say in a tooltip, which a
@@ -247,6 +254,14 @@ impl CaelumApp {
                 self.menu_action(cx, move |this, window, cx| {
                     this.answer_in_thread(root.clone(), window, cx)
                 }),
+            ));
+        }
+        if !message.reactions.is_empty() {
+            items.push(MenuItem::action(
+                format!("who-reacted-{}", message.id),
+                Icon::Users,
+                "Who reacted",
+                stay(|this, _| this.open.menu_page = MenuPage::Reactions),
             ));
         }
         let editable = matches!(message.kind, MessageKind::Text | MessageKind::Emote)
@@ -466,7 +481,7 @@ impl CaelumApp {
                 format!("delete-{}", message.id),
                 Icon::Trash2,
                 "Delete…",
-                stay(|this, _| this.open.confirm_delete = true),
+                stay(|this, _| this.open.menu_page = MenuPage::Deletion),
             ));
         }
         if items

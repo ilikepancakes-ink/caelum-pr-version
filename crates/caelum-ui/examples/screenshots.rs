@@ -72,6 +72,8 @@ enum Security {
     AccountMenu,
     /// Not a prompt: a message's menu, as from a right click.
     MessageMenu,
+    /// Not a prompt: who reacted to a message, in its menu.
+    WhoReacted,
     /// Not a prompt: the buttons of the message under the pointer.
     Pointed,
     /// The list with what was last said in each conversation.
@@ -185,6 +187,24 @@ const SHOTS: &[Shot] = &[
         demo: true,
         open: true,
         security: Security::MessageMenu,
+    },
+    Shot {
+        name: "who-reacted",
+        width: 1100.,
+        height: 700.,
+        dark: false,
+        demo: true,
+        open: true,
+        security: Security::WhoReacted,
+    },
+    Shot {
+        name: "phone-who-reacted",
+        width: 390.,
+        height: 800.,
+        dark: true,
+        demo: true,
+        open: true,
+        security: Security::WhoReacted,
     },
     Shot {
         name: "message-buttons",
@@ -1275,6 +1295,7 @@ fn security_events(security: Security) -> Vec<BackendEvent> {
         | Security::DetailedList
         | Security::NotCreated
         | Security::MessageMenu
+        | Security::WhoReacted
         | Security::XmppChat
         | Security::ContactRequest
         | Security::Omemo
@@ -1455,9 +1476,9 @@ fn is_of(shot: &Shot, protocol: Protocol) -> bool {
     use Security::*;
     match shot.security {
         SettingsPage("Notifications" | "Sessions") => protocol == Protocol::Matrix,
-        None | AccountMenu | MessageMenu | Pointed | Offline | DetailedList | NotCreated
-        | Switcher | Viewer | Reply | Leave | About | Licenses | License | SettingsPage(_)
-        | Members | RowMenu | NewChat | Create => true,
+        None | AccountMenu | MessageMenu | WhoReacted | Pointed | Offline | DetailedList
+        | NotCreated | Switcher | Viewer | Reply | Leave | About | Licenses | License
+        | SettingsPage(_) | Members | RowMenu | NewChat | Create => true,
         Omemo | XmppChat | Stickers | PackEditor | ContactRequest => protocol == Protocol::Xmpp,
         _ => protocol == Protocol::Matrix,
     }
@@ -1543,6 +1564,13 @@ fn main() -> anyhow::Result<()> {
                     gpui::point(px(560.), px(220.))
                 };
                 view.update(cx, |view, cx| view.demo_message_menu("4b", at, cx));
+            }
+            if shot.security == Security::WhoReacted {
+                let x = if shot.width < 720. { 150. } else { 560. };
+                view.update(cx, |view, cx| {
+                    view.demo_message_menu("3", gpui::point(px(x), px(300.)), cx);
+                    view.demo_who_reacted(cx);
+                });
             }
             if shot.security == Security::XmppChat {
                 view.update(cx, |view, cx| {

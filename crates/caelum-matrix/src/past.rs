@@ -94,12 +94,14 @@ impl Session {
             let _ = found.set(timeline.clone());
             let own = convert::Own::of(&room);
             let mut converted = convert::Converted::default();
+            let mut readers = HashMap::new();
             let mut fetched = HashSet::new();
             let mut named = names.changes();
             let (mut items, mut stream) = timeline.subscribe().await;
             loop {
+                crate::name_readers(&room, &items, &own.user, &mut readers).await;
                 let shown: Vec<_> = items.iter().cloned().collect();
-                let mut messages = convert::messages(&shown, &own, &HashMap::new(), &mut converted);
+                let mut messages = convert::messages(&shown, &own, &readers, &mut converted);
                 if visiting {
                     names.look_up(&room, &messages);
                     names.apply(&mut messages);

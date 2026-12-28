@@ -1213,12 +1213,18 @@ impl MessageState {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reaction {
     pub key: String,
-    pub count: usize,
-    /// Whether the account's own user is among the senders.
+    /// Whether the account's own user sent it.
     pub own: bool,
+    /// Who else did, in the order they sent it.
+    pub others: Vec<Reader>,
 }
 
 impl Reaction {
+    /// How many sent it.
+    pub fn count(&self) -> usize {
+        self.others.len() + usize::from(self.own)
+    }
+
     /// Whether it is a custom emoji: a picture, which `key` loads.
     pub fn is_picture(&self) -> bool {
         self.key.starts_with("mxc://")
@@ -1393,7 +1399,7 @@ pub struct FoundMessage {
     pub timestamp_ms: i64,
 }
 
-/// Someone who read up to a message.
+/// Someone who read up to a message, or reacted to it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reader {
     pub id: String,

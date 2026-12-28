@@ -607,7 +607,7 @@ impl CaelumApp {
                         gpui::MouseButton::Left,
                         cx.listener(|this, _, _, cx| {
                             this.open.menu = None;
-                            this.open.confirm_delete = false;
+                            this.open.menu_page = super::open::MenuPage::Choices;
                             cx.notify();
                         }),
                     )

@@ -57,6 +57,10 @@ What both apps do is below. Their READMEs say what each does besides:
 - A message that was not sent says so, and **Try again** beside it sends it once
   more, encrypted if its conversation is.
 - While an account is offline, its conversations say so, and why.
+- The pointer on a reaction shows who sent it, and **Who reacted** in the
+  message's menu lists everyone who did.
+- Files to send show in the composer first, pictures as such. The attach button
+  takes several at once, and they can be dropped or pasted there too.
 - **Forward** a message, its text, file or poll, to another conversation of the
   same account from the message's actions.
 - Search the open conversation from the magnifier in its header, and tap a

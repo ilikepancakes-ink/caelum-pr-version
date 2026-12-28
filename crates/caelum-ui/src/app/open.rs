@@ -115,6 +115,18 @@ impl SetAside {
     }
 }
 
+/// What the menu of a message shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) enum MenuPage {
+    /// What can be done with it.
+    #[default]
+    Choices,
+    /// Whether to delete it.
+    Deletion,
+    /// Who reacted to it.
+    Reactions,
+}
+
 /// State that belongs to the conversation being shown, and is forgotten as a
 /// whole when another one opens. What a field is for does not matter there,
 /// so nothing has to be reset by hand: anything about one conversation
@@ -186,8 +198,7 @@ pub(super) struct OpenConversation {
     /// The message a finger pulls aside to answer.
     pub pulled: Option<Pulled>,
 
-    /// The message menu asks to confirm deleting its message.
-    pub confirm_delete: bool,
+    pub menu_page: MenuPage,
     /// Asking whether to leave the group chat.
     pub confirm_leave: bool,
     /// Asking whose invitations to take no more of, besides the open one.

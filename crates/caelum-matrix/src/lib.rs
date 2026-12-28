@@ -2314,11 +2314,14 @@ impl Session {
             let mut items: Vector<Arc<TimelineItem>> = items;
             let mut fetched = HashSet::new();
             let mut converted = convert::Converted::default();
+            let user = own.user.clone();
+            let mut readers = HashMap::new();
             let mut send = |items: &Vector<Arc<TimelineItem>>,
+                            readers: &HashMap<OwnedUserId, Reader>,
                             sieve: &sieve::Sieve,
                             waiting: &uploads::Waiting| {
                 let items: Vec<Arc<TimelineItem>> = items.iter().cloned().collect();
-                let mut messages = convert::messages(&items, &own, &HashMap::new(), &mut converted);
+                let mut messages = convert::messages(&items, &own, readers, &mut converted);
                 if visiting {
                     names.look_up(&there, &messages);
                     names.apply(&mut messages);
@@ -2331,7 +2334,8 @@ impl Session {
                     messages,
                 })
             };
-            send(&items, &sieve, &waiting.borrow());
+            name_readers(&there, &items, &user, &mut readers).await;
+            send(&items, &readers, &sieve, &waiting.borrow());
             fetch_replies(&fetcher, &items, &mut fetched);
             loop {
                 tokio::select! {
@@ -2340,26 +2344,27 @@ impl Session {
                         for diff in diffs {
                             diff.apply(&mut items);
                         }
-                        if !send(&items, &sieve, &waiting.borrow()) {
+                        name_readers(&there, &items, &user, &mut readers).await;
+                        if !send(&items, &readers, &sieve, &waiting.borrow()) {
                             break;
                         }
                         fetch_replies(&fetcher, &items, &mut fetched);
                     }
                     Ok(()) = named.changed() => {
-                        if !send(&items, &sieve, &waiting.borrow()) {
+                        if !send(&items, &readers, &sieve, &waiting.borrow()) {
                             break;
                         }
                     }
                     // Messages expired, or someone is banned.
                     Some(()) = sieve.changed() => {
-                        if !send(&items, &sieve, &waiting.borrow()) {
+                        if !send(&items, &readers, &sieve, &waiting.borrow()) {
                             break;
                         }
                     }
                     // A file is uploaded, or about to be.
                     Ok(()) = waiting.changed() => {
                         let current = waiting.borrow_and_update().clone();
-                        if !send(&items, &sieve, &current) {
+                        if !send(&items, &readers, &sieve, &current) {
                             break;
                         }
                     }
@@ -2953,8 +2958,8 @@ async fn display_names(room: &Room, users: Vec<OwnedUserId>) -> Vec<String> {
     names
 }
 
-/// Looks up the room members with a read receipt in `items` that
-/// `readers` does not name yet. Someone the store does not know is kept by
+/// Looks up the room members with a read receipt or a reaction in `items`
+/// that `readers` does not name yet. Someone the store does not know is kept by
 /// their address, so they are not looked up again with each update.
 async fn name_readers(
     room: &matrix_sdk::Room,
@@ -2971,11 +2976,7 @@ async fn name_readers(
                 name: member.name().to_owned(),
                 avatar: member.avatar_url().map(ToString::to_string),
             },
-            None => Reader {
-                id: user.to_string(),
-                name: user.to_string(),
-                avatar: None,
-            },
+            None => convert::nobody(&user),
         };
         readers.insert(user, reader);
     }

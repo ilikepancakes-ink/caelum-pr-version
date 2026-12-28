@@ -187,8 +187,8 @@ fn rust_timeline() -> Vec<Message> {
     );
     reply.reactions = vec![Reaction {
         key: "🦀".into(),
-        count: 2,
         own: true,
+        others: vec![reader("@kofi:example.org", "Kofi", None)],
     }];
     // Formatting, as Matrix clients send it alongside the plain text.
     let mut tip = message("r5", "@kofi:example.org", "Kofi", "", 58, false);
@@ -659,13 +659,16 @@ pub fn populate(chat: &Entity<ChatState>, cx: &mut App) -> ConversationId {
             m.reactions = vec![
                 Reaction {
                     key: "🎉".into(),
-                    count: 2,
                     own: false,
+                    others: vec![
+                        reader("@ana:example.org", "Ana", None),
+                        reader("@kofi:example.org", "Kofi", None),
+                    ],
                 },
                 Reaction {
                     key: "👍".into(),
-                    count: 1,
                     own: true,
+                    others: Vec::new(),
                 },
             ];
             m

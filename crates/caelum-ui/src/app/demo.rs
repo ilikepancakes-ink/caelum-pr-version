@@ -219,6 +219,12 @@ impl CaelumApp {
         self.open_message_menu(id.to_owned(), at, cx);
     }
 
+    /// Lists who reacted in the open menu of a message.
+    pub fn demo_who_reacted(&mut self, cx: &mut Context<Self>) {
+        self.open.menu_page = super::open::MenuPage::Reactions;
+        cx.notify();
+    }
+
     /// Shows the picture of the shown message `id` over the window, as if
     /// it were tapped.
     pub fn demo_view(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
