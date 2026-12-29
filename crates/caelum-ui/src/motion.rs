@@ -17,9 +17,9 @@ use crate::zoom::px;
 use gpui::{
     AnyElement, App, Corners, Edges, Element, ElementId, GlobalElementId, Hsla, InspectorElementId,
     InteractiveElement, Interactivity, IntoElement, LayoutId, MouseButton, ParentElement, Pixels,
-    StatefulInteractiveElement, StyleRefinement, Styled, Window,
+    Rgba, StatefulInteractiveElement, StyleRefinement, Styled, Window,
 };
-use gpui_base::motion::{Presence, ReducedMotion, Transition, TransitionState};
+use gpui_base::motion::{Interpolate, Presence, ReducedMotion, Transition, TransitionState};
 
 /// How long a hover takes to show, and to fade when the pointer leaves.
 const HOVER_IN: Duration = Duration::from_millis(100);
@@ -119,13 +119,7 @@ struct Shape {
 impl<E> HoverFade<E> {
     /// Fades between these instead, as for a button filled in another color.
     pub fn colors(mut self, rest: Hsla, hover: Hsla) -> Self {
-        // Fading from transparent black would pass through gray: fade the
-        // hover color's own alpha instead.
-        self.rest = if rest.a == 0. {
-            Hsla { a: 0., ..hover }
-        } else {
-            rest
-        };
+        self.rest = rest;
         self.hover = hover;
         self.press = pressed(hover);
         self
@@ -182,11 +176,42 @@ impl HoverFade<gpui_base::Button> {
     }
 }
 
+/// A background on its way from one color to another. Each color counts for as
+/// much as it covers, so that none shows that is not between the two: mixed
+/// apart from their opacity, invisible white and a solid dark gray would pass
+/// through a bright one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Fill(Hsla);
+
+impl Interpolate for Fill {
+    fn interpolate(&self, target: &Self, progress: f32) -> Self {
+        if progress <= 0. {
+            return *self;
+        }
+        if progress >= 1. {
+            return *target;
+        }
+        let (from, to) = (Rgba::from(self.0), Rgba::from(target.0));
+        let mix = |from: f32, to: f32| from + (to - from) * progress;
+        let a = mix(from.a, to.a);
+        if a <= 0. {
+            return *target;
+        }
+        let part = |f: f32, t: f32| (mix(f * from.a, t * to.a) / a).clamp(0., 1.);
+        Self(Hsla::from(Rgba {
+            r: part(from.r, to.r),
+            g: part(from.g, to.g),
+            b: part(from.b, to.b),
+            a,
+        }))
+    }
+}
+
 #[derive(Default)]
 struct HoverFadeState {
     hovered: Rc<std::cell::Cell<bool>>,
     pressed: Rc<std::cell::Cell<bool>>,
-    color: TransitionState<Hsla>,
+    color: TransitionState<Fill>,
 }
 
 impl<E: InteractiveElement + Styled + IntoElement + 'static> Element for HoverFade<E> {
@@ -236,7 +261,7 @@ impl<E: InteractiveElement + Styled + IntoElement + 'static> Element for HoverFa
         // A color fade moves nothing, so it keeps its timing under reduced
         // motion.
         let policy = Transition::new(duration).reduced_motion(ReducedMotion::Continue);
-        let bg = color.sample(target, policy, window, cx).value;
+        let bg = color.sample(Fill(target), policy, window, cx).value.0;
 
         // A hover only shows here, so only the view this is in draws again. A
         // press is likely to change more than that, and draws the window.
@@ -606,6 +631,35 @@ mod tests {
         list.update(&["a", "b"], &h(2), 2, now);
         assert!(list.running(now));
         assert!(!list.running(now + REORDER));
+    }
+
+    /// A row that is chosen with the arrow keys fades between the hover color
+    /// at no opacity and a solid one, in every theme.
+    #[test]
+    fn a_fade_shows_no_color_brighter_or_darker_than_its_ends() {
+        for (rest, chosen, page) in [
+            (gpui::white().opacity(0.), 0x2f2f35, 0x29292d),
+            (gpui::black().opacity(0.), 0xe0e0e2, 0xffffff),
+            (gpui::transparent_black(), 0x2f2f35, 0x29292d),
+        ] {
+            let (chosen, page) = (gpui::rgb(chosen), gpui::rgb(page));
+            let seen = |fill: Fill| {
+                let fill = Rgba::from(fill.0);
+                page.r + (fill.r - page.r) * fill.a
+            };
+            let (low, high) = (page.r.min(chosen.r), page.r.max(chosen.r));
+            let (rest, chosen) = (Fill(rest), Fill(chosen.into()));
+            for (from, to) in [(rest, chosen), (chosen, rest)] {
+                for step in 0..=20 {
+                    let seen = seen(from.interpolate(&to, step as f32 / 20.));
+                    assert!(
+                        (low - 0.002..=high + 0.002).contains(&seen),
+                        "{seen} is not in {low}..{high} at {step}"
+                    );
+                }
+                assert_eq!(from.interpolate(&to, 1.), to);
+            }
+        }
     }
 
     struct Fading;
