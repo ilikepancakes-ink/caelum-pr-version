@@ -164,7 +164,8 @@ impl Session {
             return Ok(());
         }
         if let Some(path) = self.vcard_photo_path()
-            && let Err(e) = caelum_core::fs::write(path, hash.as_deref().unwrap_or_default())
+            && let Err(e) =
+                caelum_core::fs::write_atomic(&path, hash.as_deref().unwrap_or_default().as_bytes())
         {
             log::warn!("keeping the hash of the vCard's picture: {e}");
         }

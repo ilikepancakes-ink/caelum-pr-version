@@ -156,7 +156,7 @@ async fn put(client: &Client, file: &Path, since: i64) -> Result<()> {
         return Ok(());
     }
     // First, as the app may close at any time.
-    caelum_core::fs::write(file, since.to_string()).context("noting it down")?;
+    caelum_core::fs::write_atomic(file, since.to_string().as_bytes()).context("noting it down")?;
     let mut call = CallProfileField::new();
     call.call_joined_ts = seconds(since);
     client

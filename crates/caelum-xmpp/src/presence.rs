@@ -9,8 +9,6 @@
 //! changes. The choice is kept on this device, as XMPP servers forget it
 //! when the session ends.
 
-use std::path::PathBuf;
-
 use anyhow::{Result, bail};
 use caelum_core::{AccountEvent, OwnPresence, Presence as Availability};
 use serde::{Deserialize, Serialize};
@@ -25,6 +23,9 @@ use crate::{CAPS_NODE, Session, disco_info};
 /// The longest status message sent, in characters.
 const MAX_STATUS: usize = 500;
 
+/// Keeps the availability the user chose.
+const OWN_PRESENCE: &str = "xmpp-presence.json";
+
 /// The availability the user chose, as saved.
 #[derive(Serialize, Deserialize)]
 struct Saved {
@@ -34,21 +35,10 @@ struct Saved {
 }
 
 impl Session {
-    fn own_presence_path(&self) -> Option<PathBuf> {
-        self.ctx
-            .storage
-            .account_dir(&self.ctx.account)
-            .ok()
-            .map(|d| d.join("xmpp-presence.json"))
-    }
-
     /// Reads the availability the user chose in an earlier run, and tells
     /// the UI.
     pub(crate) fn load_own_presence(&mut self) {
-        let saved: Option<Saved> = self
-            .own_presence_path()
-            .and_then(|p| caelum_core::fs::read(p).ok())
-            .and_then(|b| serde_json::from_slice(&b).ok());
+        let saved: Option<Saved> = self.ctx.load(OWN_PRESENCE);
         if let Some(saved) = saved {
             self.own_presence = OwnPresence {
                 presence: match saved.show.as_str() {
@@ -74,13 +64,7 @@ impl Session {
             .to_owned(),
             status: self.own_presence.status.clone(),
         };
-        if let Some(path) = self.own_presence_path()
-            && let Err(e) = serde_json::to_vec(&saved)
-                .map_err(anyhow::Error::from)
-                .and_then(|b| caelum_core::fs::write(path, b).map_err(Into::into))
-        {
-            log::error!("saving the availability: {e:#}");
-        }
+        self.ctx.save(OWN_PRESENCE, &saved);
     }
 
     /// The user's available presence: what they chose, and our entity

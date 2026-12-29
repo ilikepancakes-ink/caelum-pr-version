@@ -17,7 +17,6 @@
 //! does not stay in use.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 
 use anyhow::Result;
 use caelum_core::PushEndpoint;
@@ -102,39 +101,21 @@ pub(crate) fn signing_key(info: &DiscoInfoResult) -> Option<String> {
         .cloned()
 }
 
-impl Session {
-    fn push_path(&self) -> Option<PathBuf> {
-        self.ctx
-            .storage
-            .account_dir(&self.ctx.account)
-            .ok()
-            .map(|d| d.join("xmpp-push.json"))
-    }
+/// Keeps the registration in effect.
+const REGISTRATION: &str = "xmpp-push.json";
 
+impl Session {
     fn load_push(&mut self) {
         if std::mem::replace(&mut self.push.loaded, true) {
             return;
         }
-        self.push.saved = self
-            .push_path()
-            .and_then(|p| caelum_core::fs::read(p).ok())
-            .and_then(|b| serde_json::from_slice(&b).ok());
+        self.push.saved = self.ctx.load(REGISTRATION);
     }
 
     fn save_push(&mut self, saved: Option<SavedPush>) {
-        if let Some(path) = self.push_path() {
-            let written = match &saved {
-                Some(saved) => serde_json::to_vec(saved)
-                    .map_err(anyhow::Error::from)
-                    .and_then(|b| caelum_core::fs::write(&path, b).map_err(Into::into)),
-                None => match caelum_core::fs::remove_file(&path) {
-                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
-                    _ => Ok(()),
-                },
-            };
-            if let Err(e) = written {
-                log::error!("saving the push registration: {e:#}");
-            }
+        match &saved {
+            Some(saved) => self.ctx.save(REGISTRATION, saved),
+            None => self.ctx.forget(REGISTRATION),
         }
         self.push.saved = saved;
     }

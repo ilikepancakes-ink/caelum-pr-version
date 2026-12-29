@@ -40,6 +40,9 @@ pub const NS_STICKERS: &str = "urn:xmpp:stickers:0";
 /// The largest picture to load or add as a sticker.
 const MAX_SIZE: u64 = 4 * 1024 * 1024;
 
+/// Keeps the order the packs are in.
+const PACK_ORDER: &str = "xmpp-sticker-order.json";
+
 /// A pack a sticker says it is from.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PackRef {
@@ -759,17 +762,8 @@ impl Session {
         .await
     }
 
-    fn order_path(&self) -> Option<PathBuf> {
-        let dir = self.ctx.storage.account_dir(&self.ctx.account).ok()?;
-        Some(dir.join("xmpp-sticker-order.json"))
-    }
-
     pub(crate) fn load_pack_order(&mut self) {
-        self.stickers.order = self
-            .order_path()
-            .and_then(|p| caelum_core::fs::read(p).ok())
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
+        self.stickers.order = self.ctx.load(PACK_ORDER).unwrap_or_default();
     }
 
     /// Keeps the order the packs are in.
@@ -779,13 +773,7 @@ impl Session {
         if order == self.stickers.order {
             return;
         }
-        if let Some(path) = self.order_path()
-            && let Err(e) = serde_json::to_vec(&order)
-                .map_err(anyhow::Error::from)
-                .and_then(|b| caelum_core::fs::write(path, b).map_err(Into::into))
-        {
-            log::error!("saving the order of the sticker packs: {e:#}");
-        }
+        self.ctx.save(PACK_ORDER, &order);
         self.stickers.order = order;
     }
 

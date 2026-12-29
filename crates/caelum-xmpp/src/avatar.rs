@@ -40,6 +40,9 @@ pub const ROOM_AVATAR_FIELD: &str = "muc#roominfo_avatarhash";
 /// Largest picture accepted, in bytes.
 const MAX_SIZE: usize = 1024 * 1024;
 
+/// Keeps which picture everyone has.
+const AVATARS: &str = "xmpp-avatars.json";
+
 /// Where a picture comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Source {
@@ -132,14 +135,6 @@ pub fn vcard_photo(vcard: &Element) -> Option<Vec<u8>> {
 }
 
 impl Session {
-    fn avatars_path(&self) -> Option<PathBuf> {
-        self.ctx
-            .storage
-            .account_dir(&self.ctx.account)
-            .ok()
-            .map(|d| d.join("xmpp-avatars.json"))
-    }
-
     fn avatar_file(&self, hash: &str) -> Option<PathBuf> {
         let dir = self.ctx.storage.account_dir(&self.ctx.account).ok()?;
         Some(dir.join("avatars").join(hash))
@@ -166,11 +161,7 @@ impl Session {
     }
 
     pub(crate) fn load_avatars(&mut self) {
-        let saved: Vec<Saved> = self
-            .avatars_path()
-            .and_then(|p| caelum_core::fs::read(p).ok())
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
+        let saved: Vec<Saved> = self.ctx.load(AVATARS).unwrap_or_default();
         for saved in saved {
             if let Ok(jid) = BareJid::new(&saved.jid)
                 && is_hash(&saved.known.hash)
@@ -195,13 +186,7 @@ impl Session {
                 known: known.clone(),
             })
             .collect();
-        if let Some(path) = self.avatars_path()
-            && let Err(e) = serde_json::to_vec(&saved)
-                .map_err(anyhow::Error::from)
-                .and_then(|b| caelum_core::fs::write(path, b).map_err(Into::into))
-        {
-            log::error!("saving avatars: {e:#}");
-        }
+        self.ctx.save(AVATARS, &saved);
     }
 
     /// The key of the picture of `jid`, if it has one.

@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use crate::{AccountId, Storage, fs};
+use crate::{AccountId, Storage, fs, saved};
 
 pub struct RingingCalls {
     path: Option<PathBuf>,
@@ -23,11 +23,8 @@ impl RingingCalls {
     pub fn load<T: DeserializeOwned>(storage: &Storage, account: &AccountId) -> (Self, Vec<T>) {
         let dir = storage.account_dir(account);
         let path = dir.ok().map(|dir| dir.join("ringing.json"));
+        let calls = path.as_deref().and_then(saved::load).unwrap_or_default();
         let kept = path.as_ref().and_then(|path| fs::read(path).ok());
-        let calls = kept
-            .as_ref()
-            .and_then(|kept| serde_json::from_slice(kept).ok())
-            .unwrap_or_default();
         (Self { path, kept }, calls)
     }
 

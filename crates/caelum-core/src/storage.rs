@@ -14,18 +14,21 @@
 //! their tokens, or to `secrets.sealed` once the user sets a passphrase, which
 //! Caelum then asks for at each start (see [`Storage::unlock`]).
 
-use crate::fs;
+use crate::{fs, saved};
 use std::collections::BTreeMap;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::app::app;
 use crate::model::{AccountId, Protocol};
 use crate::passphrase::PassphraseSealer;
 
+const ACCOUNTS: &str = "accounts.json";
 const PLAIN_SECRETS: &str = "secrets.json";
 const SEALED_SECRETS: &str = "secrets.sealed";
 
@@ -93,8 +96,10 @@ impl Storage {
         };
         if fs::exists(storage.inner.root.join(PLAIN_SECRETS)) {
             let _guard = storage.inner.lock.lock().unwrap_or_else(|e| e.into_inner());
-            let secrets = storage.load_file_secrets();
-            match storage.store_file_secrets(&secrets) {
+            let moved = storage
+                .load_file_secrets()
+                .and_then(|secrets| storage.store_file_secrets(&secrets));
+            match moved {
                 Ok(()) => log::info!("moved secrets into {SEALED_SECRETS}"),
                 Err(e) => log::error!("could not seal {PLAIN_SECRETS}, keeping it: {e:#}"),
             }
@@ -136,7 +141,7 @@ impl Storage {
                 return Ok(false);
             }
         }
-        let secrets = self.load_file_secrets();
+        let secrets = self.load_file_secrets()?;
         let sealer = new
             .map(PassphraseSealer::new)
             .transpose()?
@@ -184,44 +189,88 @@ impl Storage {
         Ok(dir)
     }
 
+    /// Reads what [`Self::save`] kept for an account as `name`; `None` where
+    /// there is nothing, or nothing that can be read.
+    pub fn load<T: DeserializeOwned>(&self, account: &AccountId, name: &str) -> Option<T> {
+        saved::load(&self.account_file(account, name)?)
+    }
+
+    /// Keeps `value` for an account's next run, in the file `name` of its
+    /// folder. A failure is only logged.
+    pub fn save<T: Serialize + ?Sized>(&self, account: &AccountId, name: &str, value: &T) {
+        if let Some(path) = self.account_file(account, name)
+            && let Err(e) = saved::save(&path, value)
+        {
+            log::error!("cannot save {}: {e}", path.display());
+        }
+    }
+
+    /// Removes what [`Self::save`] kept for an account as `name`.
+    pub fn forget(&self, account: &AccountId, name: &str) {
+        if let Some(path) = self.account_file(account, name)
+            && let Err(e) = saved::forget(&path)
+        {
+            log::error!("cannot remove {}: {e}", path.display());
+        }
+    }
+
+    fn account_file(&self, account: &AccountId, name: &str) -> Option<PathBuf> {
+        match self.account_dir(account) {
+            Ok(dir) => Some(dir.join(name)),
+            Err(e) => {
+                log::error!("no folder for the account's {name}: {e:#}");
+                None
+            }
+        }
+    }
+
     /// The accounts of this app. Anemo spoke XMPP too before there was
     /// Vireo, and leaves such accounts of an old installation alone.
     pub fn load_accounts(&self) -> Vec<StoredAccount> {
-        let mut accounts = self.all_accounts();
+        let mut accounts = self.all_accounts().unwrap_or_else(|e| {
+            log::error!("{e:#}");
+            Vec::new()
+        });
         accounts.retain(|account| account.protocol == app().protocol);
         accounts
     }
 
-    fn all_accounts(&self) -> Vec<StoredAccount> {
-        let path = self.inner.root.join("accounts.json");
-        match fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
-                log::error!("ignoring unreadable {}: {e}", path.display());
-                Vec::new()
-            }),
-            Err(_) => Vec::new(),
+    /// Fails when there is a list that cannot be read now, but may be later:
+    /// it must not be replaced by one without its accounts. A damaged one is
+    /// set aside.
+    fn all_accounts(&self) -> Result<Vec<StoredAccount>> {
+        let path = self.inner.root.join(ACCOUNTS);
+        match saved::read(&path) {
+            Ok(accounts) => Ok(accounts.unwrap_or_default()),
+            Err(e) if e.kind() == io::ErrorKind::InvalidData => {
+                log::error!("the list of accounts is damaged: {e}");
+                Ok(Vec::new())
+            }
+            Err(e) => Err(e).with_context(|| format!("cannot read {}", path.display())),
         }
     }
 
     /// Inserts or replaces an account by id.
     pub fn save_account(&self, account: StoredAccount) -> Result<()> {
         let _guard = self.inner.lock.lock().unwrap_or_else(|e| e.into_inner());
-        let mut accounts = self.all_accounts();
+        let mut accounts = self.all_accounts()?;
         match accounts.iter_mut().find(|a| a.id == account.id) {
             Some(existing) => *existing = account,
             None => accounts.push(account),
         }
-        self.write_json("accounts.json", &accounts, false)
+        self.write_json(ACCOUNTS, &accounts, false)
     }
 
-    /// Removes the account, its secrets and its protocol stores.
+    /// Removes the account, its secrets and its protocol stores: these also
+    /// when the list of accounts cannot be changed.
     pub fn remove_account(&self, id: &AccountId) -> Result<()> {
-        {
+        let unlisted = {
             let _guard = self.inner.lock.lock().unwrap_or_else(|e| e.into_inner());
-            let mut accounts = self.all_accounts();
-            accounts.retain(|a| &a.id != id);
-            self.write_json("accounts.json", &accounts, false)?;
-        }
+            self.all_accounts().and_then(|mut accounts| {
+                accounts.retain(|a| &a.id != id);
+                self.write_json(ACCOUNTS, &accounts, false)
+            })
+        };
         for key in SECRET_KEYS {
             self.delete_secret(id, key);
         }
@@ -229,7 +278,7 @@ impl Storage {
         if fs::exists(&dir) {
             fs::remove_dir_all(&dir)?;
         }
-        Ok(())
+        unlisted
     }
 
     pub fn set_secret(&self, id: &AccountId, key: &str, value: &str) -> Result<()> {
@@ -240,7 +289,7 @@ impl Storage {
             }
         }
         let _guard = self.inner.lock.lock().unwrap_or_else(|e| e.into_inner());
-        let mut secrets = self.load_file_secrets();
+        let mut secrets = self.load_file_secrets()?;
         secrets.insert(secret_name(id, key), value.to_owned());
         self.store_file_secrets(&secrets)
     }
@@ -251,7 +300,13 @@ impl Storage {
         {
             return Some(value);
         }
-        self.load_file_secrets().remove(&secret_name(id, key))
+        match self.load_file_secrets() {
+            Ok(mut secrets) => secrets.remove(&secret_name(id, key)),
+            Err(e) => {
+                log::error!("{e:#}");
+                None
+            }
+        }
     }
 
     pub fn delete_secret(&self, id: &AccountId, key: &str) {
@@ -259,39 +314,51 @@ impl Storage {
             keyring_delete(id, key);
         }
         let _guard = self.inner.lock.lock().unwrap_or_else(|e| e.into_inner());
-        let mut secrets = self.load_file_secrets();
-        if secrets.remove(&secret_name(id, key)).is_some()
-            && let Err(e) = self.store_file_secrets(&secrets)
-        {
+        let removed = self.load_file_secrets().and_then(|mut secrets| {
+            match secrets.remove(&secret_name(id, key)) {
+                Some(_) => self.store_file_secrets(&secrets),
+                None => Ok(()),
+            }
+        });
+        if let Err(e) = removed {
             log::error!("could not update the secrets file: {e:#}");
         }
     }
 
     /// The secrets in the secrets file. With a sealer, a plaintext file not
-    /// yet moved into the sealed one is read as well.
-    fn load_file_secrets(&self) -> BTreeMap<String, String> {
-        let plain = fs::read(self.inner.root.join(PLAIN_SECRETS))
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok());
-        let Some(sealer) = self.sealer() else {
-            return plain.unwrap_or_default();
-        };
-        let mut secrets = plain.unwrap_or_default();
-        let path = self.inner.root.join(SEALED_SECRETS);
-        match fs::read(&path) {
-            Ok(sealed) => match sealer
-                .open(&sealed)
-                .and_then(|b| Ok(serde_json::from_slice::<BTreeMap<String, String>>(&b)?))
-            {
-                Ok(opened) => secrets.extend(opened),
-                // The key is gone, say after a restore to another device.
-                // The accounts sign in again; the next write replaces the file.
+    /// yet moved into the sealed one is read as well. Fails when there is a
+    /// file that cannot be read now, but may be later, so that no write
+    /// replaces it.
+    fn load_file_secrets(&self) -> Result<BTreeMap<String, String>> {
+        let mut secrets = BTreeMap::new();
+        for (name, sealer) in [(PLAIN_SECRETS, None), (SEALED_SECRETS, self.sealer())] {
+            if name == SEALED_SECRETS && sealer.is_none() {
+                continue;
+            }
+            let path = self.inner.root.join(name);
+            let bytes = match fs::read(&path) {
+                Ok(bytes) => bytes,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                Err(e) => {
+                    return Err(e).with_context(|| format!("cannot read {}", path.display()));
+                }
+            };
+            let opened = match sealer {
+                Some(sealer) => sealer.open(&bytes),
+                None => Ok(bytes),
+            };
+            let read = opened
+                .and_then(|plain| Ok(serde_json::from_slice::<BTreeMap<String, String>>(&plain)?));
+            match read {
+                Ok(read) => secrets.extend(read),
+                // The file is damaged, or its key is gone, say after a
+                // restore to another device. The accounts sign in again, and
+                // the next write replaces the file: no copy of it is kept,
+                // as secrets must not stay after their account is removed.
                 Err(e) => log::error!("cannot open {}: {e:#}", path.display()),
-            },
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => log::error!("cannot read {}: {e}", path.display()),
+            }
         }
-        secrets
+        Ok(secrets)
     }
 
     fn store_file_secrets(&self, secrets: &BTreeMap<String, String>) -> Result<()> {
@@ -471,7 +538,55 @@ mod tests {
         storage.save_account(account("one")).unwrap();
         assert_eq!(storage.load_accounts(), [account("one")]);
         storage.remove_account(&account("one").id).unwrap();
-        assert_eq!(storage.all_accounts(), [other]);
+        assert_eq!(storage.all_accounts().unwrap(), [other]);
+    }
+
+    #[test]
+    fn a_damaged_list_of_accounts_is_set_aside() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = Storage::new(dir.path(), false).unwrap();
+        std::fs::write(dir.path().join(ACCOUNTS), "[{").unwrap();
+        assert_eq!(storage.load_accounts(), []);
+        storage.save_account(account("one")).unwrap();
+        assert_eq!(storage.load_accounts(), [account("one")]);
+        let damaged = dir.path().join("accounts.json.damaged");
+        assert_eq!(std::fs::read_to_string(damaged).unwrap(), "[{");
+    }
+
+    #[test]
+    fn what_cannot_be_read_now_is_not_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = Storage::new(dir.path(), false).unwrap();
+        // Reading a folder fails, for another reason than that it is absent.
+        std::fs::create_dir(dir.path().join(ACCOUNTS)).unwrap();
+        std::fs::create_dir(dir.path().join(PLAIN_SECRETS)).unwrap();
+        let one = account("one");
+        assert_eq!(storage.load_accounts(), []);
+        assert!(storage.save_account(one.clone()).is_err());
+        // Removing an account still removes what is its own.
+        let folder = storage.account_dir(&one.id).unwrap();
+        assert!(storage.remove_account(&one.id).is_err());
+        assert!(!folder.exists());
+        assert!(storage.secret(&one.id, "k").is_none());
+        assert!(storage.set_secret(&one.id, "k", "v").is_err());
+    }
+
+    #[test]
+    fn an_accounts_files_go_with_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = Storage::new(dir.path(), false).unwrap();
+        let id = account("one").id;
+        storage.save(&id, "list.json", &[1, 2]);
+        assert_eq!(storage.load(&id, "list.json"), Some(vec![1, 2]));
+        assert_eq!(
+            storage.load::<Vec<i32>>(&account("two").id, "list.json"),
+            None
+        );
+        storage.forget(&id, "list.json");
+        assert_eq!(storage.load::<Vec<i32>>(&id, "list.json"), None);
+        storage.save(&id, "list.json", &[1, 2]);
+        storage.remove_account(&id).unwrap();
+        assert_eq!(storage.load::<Vec<i32>>(&id, "list.json"), None);
     }
 
     #[test]

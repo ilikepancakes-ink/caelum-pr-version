@@ -102,7 +102,7 @@ impl Missed {
             return;
         }
         if let Some(path) = &self.path
-            && let Err(e) = caelum_core::fs::write(path, self.latest.to_string().as_bytes())
+            && let Err(e) = caelum_core::fs::write_atomic(path, self.latest.to_string().as_bytes())
         {
             log::warn!("saving how far the account was synced: {e}");
         }

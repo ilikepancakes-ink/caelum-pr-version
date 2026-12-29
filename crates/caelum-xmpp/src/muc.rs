@@ -34,6 +34,9 @@ use crate::{Session, notify_sync};
 /// Advertised so the server pushes bookmark changes (XEP-0163).
 pub const BOOKMARKS_NOTIFY: &str = "urn:xmpp:bookmarks:1+notify";
 /// Direct invitations (XEP-0249).
+/// Keeps the rooms the user is in.
+const ROOMS: &str = "xmpp-rooms.json";
+
 const NS_CONFERENCE: &str = "jabber:x:conference";
 const NS_MUC_ADMIN: &str = "http://jabber.org/protocol/muc#admin";
 
@@ -1613,20 +1616,8 @@ impl Session {
         Ok(true)
     }
 
-    fn rooms_path(&self) -> Option<std::path::PathBuf> {
-        self.ctx
-            .storage
-            .account_dir(&self.ctx.account)
-            .ok()
-            .map(|d| d.join("xmpp-rooms.json"))
-    }
-
     pub(crate) fn load_rooms(&mut self) {
-        let saved: Vec<SavedRoom> = self
-            .rooms_path()
-            .and_then(|p| caelum_core::fs::read(p).ok())
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
+        let saved: Vec<SavedRoom> = self.ctx.load(ROOMS).unwrap_or_default();
         for saved in saved {
             if let Ok(jid) = BareJid::new(&saved.jid) {
                 let mut room = Room::new(saved.nick);
@@ -1652,13 +1643,7 @@ impl Session {
                 notify_changed: room.notify_changed,
             })
             .collect();
-        if let Some(path) = self.rooms_path()
-            && let Err(e) = serde_json::to_vec(&rooms)
-                .map_err(anyhow::Error::from)
-                .and_then(|b| caelum_core::fs::write(path, b).map_err(Into::into))
-        {
-            log::error!("saving rooms: {e:#}");
-        }
+        self.ctx.save(ROOMS, &rooms);
     }
 
     pub(crate) fn require_room(&self, jid: &BareJid) -> Result<&Room> {

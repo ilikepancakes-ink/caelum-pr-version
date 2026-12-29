@@ -28,6 +28,7 @@ mod notifications;
 mod passphrase;
 mod ringing;
 pub mod rt;
+pub mod saved;
 pub mod storage;
 pub mod store;
 mod tags;

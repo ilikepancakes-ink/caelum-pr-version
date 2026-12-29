@@ -92,7 +92,7 @@ pub async fn set_pusher(
             .await
             .into_anyhow()
             .context("setting the pusher")?;
-        caelum_core::fs::write(&file, &key).context("saving the pusher")?;
+        caelum_core::fs::write_atomic(&file, key.as_bytes()).context("saving the pusher")?;
         pushkey = Some(key);
     }
     if let Some(previous) = previous.filter(|p| Some(p) != pushkey.as_ref()) {

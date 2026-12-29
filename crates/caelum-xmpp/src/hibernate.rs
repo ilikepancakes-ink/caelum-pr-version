@@ -13,7 +13,6 @@
 //! which contacts are online, is saved here with the stream.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 
 use caelum_core::{AccountId, Presence as Availability, Storage};
 use serde::{Deserialize, Serialize};
@@ -76,12 +75,8 @@ struct SavedContact {
     statuses: Vec<(String, String)>,
 }
 
-fn session_path(storage: &Storage, account: &AccountId) -> Option<PathBuf> {
-    storage
-        .account_dir(account)
-        .ok()
-        .map(|d| d.join("xmpp-session.json"))
-}
+/// Keeps the session that the next run takes up.
+const SESSION: &str = "xmpp-session.json";
 
 /// The resource the account binds: the same in every run, so that a new
 /// session replaces one an earlier run left when it cannot be resumed,
@@ -120,12 +115,9 @@ pub(crate) fn client_id(account: &AccountId) -> String {
 /// Takes the session an earlier run left. Only once: if this run cannot
 /// resume it, the next one must not try with the same count either.
 pub(crate) fn take_saved(storage: &Storage, account: &AccountId) -> Option<SavedSession> {
-    let path = session_path(storage, account)?;
-    let bytes = caelum_core::fs::read(&path).ok()?;
-    if let Err(e) = caelum_core::fs::remove_file(&path) {
-        log::warn!("forgetting the saved session: {e}");
-    }
-    serde_json::from_slice(&bytes).ok()
+    let saved = storage.load(account, SESSION);
+    storage.forget(account, SESSION);
+    saved
 }
 
 fn affiliation_name(affiliation: &Affiliation) -> &'static str {
@@ -177,7 +169,7 @@ impl Session {
     pub(crate) fn save_session(&mut self) {
         // Never online in this run: what the earlier run left still holds.
         if let Some(saved) = self.saved_session.take() {
-            self.write_session(&saved);
+            self.ctx.save(SESSION, &saved);
             return;
         }
         let Some(stream) = self.client.resumption() else {
@@ -228,30 +220,17 @@ impl Session {
                     .unwrap_or_default(),
             })
             .collect();
-        self.write_session(&SavedSession {
+        let session = SavedSession {
             stream,
             rooms,
             contacts,
-        });
-    }
-
-    fn write_session(&self, saved: &SavedSession) {
-        let Some(path) = session_path(&self.ctx.storage, &self.ctx.account) else {
-            return;
         };
-        if let Err(e) = serde_json::to_vec(saved)
-            .map_err(anyhow::Error::from)
-            .and_then(|b| caelum_core::fs::write(path, b).map_err(Into::into))
-        {
-            log::error!("saving the session: {e:#}");
-        }
+        self.ctx.save(SESSION, &session);
     }
 
     /// Stopping ends the session: nothing is left to resume.
     pub(crate) fn forget_session(&self) {
-        if let Some(path) = session_path(&self.ctx.storage, &self.ctx.account) {
-            let _ = caelum_core::fs::remove_file(path);
-        }
+        self.ctx.forget(SESSION);
     }
 
     /// The stream an earlier run left was resumed: take up where it was.

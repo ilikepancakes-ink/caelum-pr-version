@@ -15,6 +15,8 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 use async_channel::{Receiver, Sender};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 
 use crate::command::BackendCommand;
 use crate::event::BackendEvent;
@@ -135,6 +137,23 @@ impl BackendContext {
             Some(command) => Some(command),
             None => self.commands.recv().await.ok(),
         }
+    }
+
+    /// Reads what [`Self::save`] kept as `name`; `None` where there is
+    /// nothing, or nothing that can be read.
+    pub fn load<T: DeserializeOwned>(&self, name: &str) -> Option<T> {
+        self.storage.load(&self.account, name)
+    }
+
+    /// Keeps `value` for the next run, in the file `name` of the account's
+    /// folder. A failure is only logged.
+    pub fn save<T: Serialize + ?Sized>(&self, name: &str, value: &T) {
+        self.storage.save(&self.account, name, value);
+    }
+
+    /// Removes what [`Self::save`] kept as `name`.
+    pub fn forget(&self, name: &str) {
+        self.storage.forget(&self.account, name);
     }
 }
 

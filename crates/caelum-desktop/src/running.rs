@@ -10,6 +10,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use caelum_core::saved;
 use caelum_ui::{RunningHooks, RunningState};
 use serde::{Deserialize, Serialize};
 
@@ -46,15 +47,12 @@ struct Running {
 impl Running {
     fn load(root: &Path) -> Self {
         let path = root.join(FILE);
-        let choices = std::fs::read(&path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default();
+        let choices = saved::load(&path).unwrap_or_default();
         Self { path, choices }
     }
 
     fn save(&self) -> io::Result<()> {
-        std::fs::write(&self.path, serde_json::to_vec(&self.choices)?)
+        saved::save(&self.path, &self.choices)
     }
 
     /// The window closed: whether to tell the user that Caelum goes on.

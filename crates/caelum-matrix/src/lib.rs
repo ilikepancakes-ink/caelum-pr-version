@@ -1114,7 +1114,8 @@ impl Session {
             .await;
         let notify_settings = client.notification_settings().await;
         let spaces = Arc::new(SpaceService::new(client.clone()).await);
-        let settings = account::Settings::load(&ctx.storage.account_dir(&ctx.account)?);
+        let account_dir = ctx.storage.account_dir(&ctx.account)?;
+        let settings = account::Settings::load(&account_dir, &ctx.events);
         client.set_room_key_recipient_strategy(settings.key_recipients());
         let missed = missed::Missed::load(ctx.storage.account_dir(&ctx.account).ok());
         // The SDK reads only a room's favourite and low priority tags

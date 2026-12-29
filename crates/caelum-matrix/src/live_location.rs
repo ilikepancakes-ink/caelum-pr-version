@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use anyhow::{Result, bail};
 use caelum_core::rt::{self, JoinHandle};
+use caelum_core::saved;
 use caelum_core::{
     AccountId, BackendContext, ConversationId, EventSink, Following, LiveShare, Location,
     LocationFollower, Storage, TimelineEvent, now_ms,
@@ -209,10 +210,7 @@ pub fn live_share_until(storage: &Storage, account: &AccountId) -> Option<i64> {
 
 /// What an earlier session left.
 fn kept(file: &Path) -> Vec<Share> {
-    let bytes = caelum_core::fs::read(file).ok();
-    bytes
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
+    saved::load(file).unwrap_or_default()
 }
 
 /// The shares of an account.
@@ -466,11 +464,10 @@ impl Sharing {
     fn save(&self) {
         let Some(file) = &self.file else { return };
         let begun: Vec<&Share> = self.shares.iter().filter(|s| s.started.is_some()).collect();
-        let saved = match begun.is_empty() {
-            true if !caelum_core::fs::exists(file) => return,
-            _ => serde_json::to_vec(&begun).map_err(std::io::Error::from),
-        };
-        if let Err(e) = saved.and_then(|bytes| caelum_core::fs::write_atomic(file, &bytes)) {
+        if begun.is_empty() && !caelum_core::fs::exists(file) {
+            return;
+        }
+        if let Err(e) = saved::save(file, &begun) {
             log::warn!("keeping the live locations: {e}");
         }
     }

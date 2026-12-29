@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use caelum_core::{AccountId, ConversationId};
+use caelum_core::{AccountId, ConversationId, saved};
 use serde::{Deserialize, Serialize};
 
 /// Where a draft belongs: an account's conversation, or a thread in it by
@@ -33,10 +33,7 @@ pub struct Drafts {
 impl Drafts {
     /// The drafts saved at `path`, if any.
     pub fn load(path: PathBuf) -> Self {
-        let entries: Vec<Entry> = caelum_core::fs::read(&path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default();
+        let entries: Vec<Entry> = saved::load(&path).unwrap_or_default();
         let drafts = entries
             .into_iter()
             .filter(|e| !e.text.trim().is_empty())
@@ -95,6 +92,10 @@ impl Drafts {
         if self.drafts.len() != before {
             self.save();
         }
+        // A damaged file may hold the account's drafts too.
+        if let Err(e) = saved::forget_damaged(&self.path) {
+            log::error!("removing damaged drafts: {e}");
+        }
     }
 
     fn save(&self) {
@@ -108,15 +109,7 @@ impl Drafts {
                 text: text.clone(),
             })
             .collect();
-        let saved = serde_json::to_vec(&entries)
-            .map_err(std::io::Error::other)
-            .and_then(|json| {
-                // Written whole and then moved, so a crash cannot leave half.
-                let partial = self.path.with_extension("json.partial");
-                caelum_core::fs::write(&partial, json)?;
-                caelum_core::fs::rename(&partial, &self.path)
-            });
-        if let Err(e) = saved {
+        if let Err(e) = saved::save(&self.path, &entries) {
             log::warn!("saving drafts: {e}");
         }
     }
@@ -153,5 +146,16 @@ mod tests {
         drafts.remove_account(&AccountId("mx-1".into()));
         let drafts = Drafts::load(path);
         assert_eq!(drafts.get(&key("!a:x", Some("$root"))), None);
+    }
+
+    #[test]
+    fn damaged_drafts_do_not_outlive_their_account() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("drafts.json");
+        std::fs::write(&path, "[{\"account\":\"mx-1\",\"text\":\"half a").unwrap();
+        let mut drafts = Drafts::load(path);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+        drafts.remove_account(&AccountId("mx-1".into()));
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 }

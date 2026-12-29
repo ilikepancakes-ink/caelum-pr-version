@@ -8,7 +8,6 @@
 //! `contact_notify`).
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
 
 use anyhow::Result;
 use caelum_core::{ConversationId, Message, MessageKind, Notification, NotifyLevel, RoomEvent};
@@ -19,6 +18,11 @@ use crate::Session;
 /// Messages older than this before the session started notify no one: they
 /// arrived while the app was closed, and their chats show them as unread.
 const CATCH_UP_GRACE_MS: i64 = 60_000;
+
+/// Keeps the level the user chose for each conversation.
+const LEVELS: &str = "xmpp-notifications.json";
+/// Keeps what the notifications shown can be answered with.
+const NOTIFIED: &str = "xmpp-notified.json";
 
 /// An Android action can start a fresh session after the push worker exits.
 /// Keep only routing metadata and the receipt ID, never the message body.
@@ -37,42 +41,19 @@ pub(crate) struct Answers {
 }
 
 impl Session {
-    fn answers_path(&self) -> Option<PathBuf> {
-        self.ctx
-            .storage
-            .account_dir(&self.ctx.account)
-            .ok()
-            .map(|d| d.join("xmpp-notified.json"))
-    }
-
     pub(crate) fn load_answers(&mut self) {
-        if let Some(bytes) = self
-            .answers_path()
-            .and_then(|path| caelum_core::fs::read(path).ok())
-            && let Ok(targets) = serde_json::from_slice(&bytes)
-        {
-            self.answers.targets = targets;
-            for (address, target) in &self.answers.targets {
-                if let Some(marker) = &target.marker
-                    && let Ok(jid) = BareJid::new(address)
-                {
-                    self.unmarked.insert(jid, marker.clone());
-                }
+        self.answers.targets = self.ctx.load(NOTIFIED).unwrap_or_default();
+        for (address, target) in &self.answers.targets {
+            if let Some(marker) = &target.marker
+                && let Ok(jid) = BareJid::new(address)
+            {
+                self.unmarked.insert(jid, marker.clone());
             }
         }
     }
 
     fn save_answers(&self) {
-        if let Some(path) = self.answers_path() {
-            let partial = path.with_extension("partial");
-            if let Err(e) = serde_json::to_vec(&self.answers.targets)
-                .map_err(std::io::Error::other)
-                .and_then(|bytes| caelum_core::fs::write(&partial, bytes))
-                .and_then(|()| caelum_core::fs::rename(partial, path))
-            {
-                log::warn!("saving notification targets: {e}");
-            }
-        }
+        self.ctx.save(NOTIFIED, &self.answers.targets);
     }
 
     pub(crate) fn forget_answer(&mut self, jid: &BareJid) {
@@ -129,20 +110,8 @@ impl Session {
         }
     }
 
-    fn notify_path(&self) -> Option<PathBuf> {
-        self.ctx
-            .storage
-            .account_dir(&self.ctx.account)
-            .ok()
-            .map(|d| d.join("xmpp-notifications.json"))
-    }
-
     pub(crate) fn load_notify_levels(&mut self) {
-        let saved: BTreeMap<String, NotifyLevel> = self
-            .notify_path()
-            .and_then(|p| caelum_core::fs::read(p).ok())
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
+        let saved: BTreeMap<String, NotifyLevel> = self.ctx.load(LEVELS).unwrap_or_default();
         self.notify_levels = saved
             .into_iter()
             .filter_map(|(jid, level)| Some((BareJid::new(&jid).ok()?, level)))
@@ -155,13 +124,7 @@ impl Session {
             .iter()
             .map(|(jid, level)| (jid.to_string(), *level))
             .collect();
-        if let Some(path) = self.notify_path()
-            && let Err(e) = serde_json::to_vec(&saved)
-                .map_err(anyhow::Error::from)
-                .and_then(|b| caelum_core::fs::write(path, b).map_err(Into::into))
-        {
-            log::error!("saving notification settings: {e:#}");
-        }
+        self.ctx.save(LEVELS, &saved);
     }
 
     /// The level the user chose for a conversation.

@@ -7,7 +7,6 @@
 //! roster goes before the one they chose.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 
 use anyhow::Result;
 use caelum_core::{AccountEvent, RoomEvent};
@@ -25,6 +24,9 @@ use crate::account::{AccountIq, publish};
 pub const NOTIFY: &str = "http://jabber.org/protocol/nick+notify";
 /// The longest name shown, in characters.
 const LONGEST: usize = 80;
+
+/// Keeps what others call themselves.
+const NICKNAMES: &str = "xmpp-nicknames.json";
 
 /// The name in a `<nick/>`, on one line and without characters that turn
 /// the text around it; `None` for an empty one, which takes a name back.
@@ -55,17 +57,8 @@ fn carried(payloads: &[Element]) -> Option<String> {
 }
 
 impl Session {
-    fn nicknames_path(&self) -> Option<PathBuf> {
-        let dir = self.ctx.storage.account_dir(&self.ctx.account).ok()?;
-        Some(dir.join("xmpp-nicknames.json"))
-    }
-
     pub(crate) fn load_nicknames(&mut self) {
-        let saved: HashMap<String, String> = self
-            .nicknames_path()
-            .and_then(|p| caelum_core::fs::read(p).ok())
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
+        let saved: HashMap<String, String> = self.ctx.load(NICKNAMES).unwrap_or_default();
         self.nicknames = saved
             .into_iter()
             .filter_map(|(jid, name)| Some((BareJid::new(&jid).ok()?, name)))
@@ -83,13 +76,7 @@ impl Session {
             .iter()
             .map(|(jid, name)| (jid.to_string(), name))
             .collect();
-        if let Some(path) = self.nicknames_path()
-            && let Err(e) = serde_json::to_vec(&names)
-                .map_err(anyhow::Error::from)
-                .and_then(|b| caelum_core::fs::write(path, b).map_err(Into::into))
-        {
-            log::error!("saving nicknames: {e:#}");
-        }
+        self.ctx.save(NICKNAMES, &names);
     }
 
     /// What to call someone: as the user named them, else as they call

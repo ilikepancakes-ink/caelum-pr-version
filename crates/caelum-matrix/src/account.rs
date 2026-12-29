@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use crate::error::SdkResult as _;
 use anyhow::{Context as _, Result, anyhow, bail};
+use caelum_core::saved;
 use caelum_core::{AccountEvent, ConversationId, Device, DeviceTrust, EventSink, ResetAuth};
 use matrix_sdk::Client;
 use matrix_sdk::ruma::api::client::discovery::get_authorization_server_metadata::v1::{
@@ -44,11 +45,23 @@ impl Settings {
         dir.join("matrix-settings.json")
     }
 
-    pub(crate) fn load(dir: &Path) -> Self {
-        caelum_core::fs::read(Self::path(dir))
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default()
+    /// The settings chosen in earlier runs. Where they cannot be read, the
+    /// defaults are in effect, which the user is told: they may have chosen
+    /// that unverified devices get no keys.
+    pub(crate) fn load(dir: &Path, events: &EventSink) -> Self {
+        let path = Self::path(dir);
+        match saved::read(&path) {
+            Ok(settings) => settings.unwrap_or_default(),
+            Err(e) => {
+                log::error!("cannot read {}: {e}", path.display());
+                events.error(
+                    "Your settings for this account could not be read, so the defaults are used. \
+                     Check them in the settings, above all whether only verified devices get \
+                     your encrypted messages.",
+                );
+                Self::default()
+            }
+        }
     }
 
     /// Who gets the keys of encrypted messages (MSC4153).
@@ -60,8 +73,7 @@ impl Settings {
     }
 
     fn save(&self, dir: &Path) -> Result<()> {
-        caelum_core::fs::write(Self::path(dir), &serde_json::to_vec(self)?)?;
-        Ok(())
+        saved::save(&Self::path(dir), self).context("saving the settings")
     }
 }
 
@@ -569,4 +581,32 @@ pub(crate) fn follow_ignored(client: &Client, events: EventSink) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use caelum_core::{AccountId, BackendEvent};
+
+    use super::*;
+
+    #[test]
+    fn the_user_is_told_when_their_settings_are_lost() {
+        let dir = tempfile::tempdir().unwrap();
+        let (tx, told) = async_channel::unbounded();
+        let events = EventSink::new(AccountId("mx-1".into()), tx);
+        let settings = Settings {
+            verified_only: true,
+            ..Settings::default()
+        };
+        // Nothing saved yet is no loss.
+        assert!(!Settings::load(dir.path(), &events).verified_only);
+        settings.save(dir.path()).unwrap();
+        assert!(Settings::load(dir.path(), &events).verified_only);
+        assert!(told.is_empty());
+
+        std::fs::write(Settings::path(dir.path()), "{").unwrap();
+        assert!(!Settings::load(dir.path(), &events).verified_only);
+        let (_, event) = told.try_recv().unwrap();
+        assert!(matches!(event, BackendEvent::Error(_)), "{event:?}");
+    }
 }

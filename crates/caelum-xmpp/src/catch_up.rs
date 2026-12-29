@@ -340,7 +340,7 @@ impl Session {
             return;
         };
         let result = match &self.catch_up.seen {
-            Some(seen) => caelum_core::fs::write(path, seen.clone().into_bytes()),
+            Some(seen) => caelum_core::fs::write_atomic(&path, seen.as_bytes()),
             None => caelum_core::fs::remove_file(path),
         };
         if let Err(e) = result {

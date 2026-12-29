@@ -13,7 +13,6 @@
 //! device, as no protocol extension has a place for it.
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
 
 use anyhow::{Result, anyhow};
 use caelum_core::{
@@ -31,6 +30,9 @@ use crate::parse::{NS_REPLY, Parsed, ReplyRef};
 /// Pages of a conversation's history to look for more of a thread in, before
 /// its first known message is taken to be its first.
 const PAGES: u32 = 5;
+
+/// Keeps which threads the user follows, or no longer does.
+const FOLLOWS: &str = "xmpp-threads-followed.json";
 
 pub(crate) struct ThreadSession {
     open: Option<OpenThread>,
@@ -236,17 +238,9 @@ impl Session {
         }
     }
 
-    fn follows_path(&self) -> Option<PathBuf> {
-        let dir = self.ctx.storage.account_dir(&self.ctx.account).ok()?;
-        Some(dir.join("xmpp-threads-followed.json"))
-    }
-
     pub(crate) fn load_follows(&mut self) {
-        let saved: BTreeMap<String, BTreeMap<String, bool>> = self
-            .follows_path()
-            .and_then(|path| caelum_core::fs::read(path).ok())
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default();
+        let saved: BTreeMap<String, BTreeMap<String, bool>> =
+            self.ctx.load(FOLLOWS).unwrap_or_default();
         self.threads.follows = saved
             .into_iter()
             .filter_map(|(jid, threads)| Some((BareJid::new(&jid).ok()?, threads)))
@@ -286,13 +280,7 @@ impl Session {
             .iter()
             .map(|(jid, threads)| (jid.to_string(), threads))
             .collect();
-        if let Some(path) = self.follows_path()
-            && let Err(e) = serde_json::to_vec(&saved)
-                .map_err(anyhow::Error::from)
-                .and_then(|bytes| caelum_core::fs::write(path, bytes).map_err(Into::into))
-        {
-            log::error!("saving the threads followed: {e:#}");
-        }
+        self.ctx.save(FOLLOWS, &saved);
         self.tell_followed(&conversation, root);
     }
 

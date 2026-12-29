@@ -93,7 +93,7 @@ pub(crate) async fn fill_index(
         .run_search_backfill(SearchBackfillStrategy::Foreground)
         .await;
     reach.send_replace(Reach::Months);
-    if let Err(e) = caelum_core::fs::write(&marker, now.to_string().as_bytes()) {
+    if let Err(e) = caelum_core::fs::write_atomic(&marker, now.to_string().as_bytes()) {
         log::warn!("could not note that the search index is filled: {e}");
     }
 }

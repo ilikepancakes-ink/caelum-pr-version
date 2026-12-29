@@ -8,7 +8,6 @@
 //! Vireo's own, an item for each contact, by address.
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
 
 use anyhow::Result;
 use caelum_core::NotifyLevel;
@@ -22,6 +21,9 @@ use crate::{Session, notify_sync, pep};
 
 pub const NODE: &str = "https://caelum.im/protocol/chat-notify";
 pub const NOTIFY: &str = "https://caelum.im/protocol/chat-notify+notify";
+
+/// Keeps the contacts whose level the server does not have yet.
+const UNSAVED: &str = "xmpp-notifications-unsaved.json";
 
 #[derive(Default)]
 pub struct ContactNotifySession {
@@ -60,17 +62,8 @@ fn chat(settings: &[Element]) -> Element {
 }
 
 impl Session {
-    fn unsaved_levels_path(&self) -> Option<PathBuf> {
-        let dir = self.ctx.storage.account_dir(&self.ctx.account).ok()?;
-        Some(dir.join("xmpp-notifications-unsaved.json"))
-    }
-
     pub(crate) fn load_unsaved_levels(&mut self) {
-        let saved: Vec<String> = self
-            .unsaved_levels_path()
-            .and_then(|p| caelum_core::fs::read(p).ok())
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
+        let saved: Vec<String> = self.ctx.load(UNSAVED).unwrap_or_default();
         self.contact_notify.unsaved = saved
             .iter()
             .filter_map(|jid| BareJid::new(jid).ok())
@@ -84,13 +77,7 @@ impl Session {
             .iter()
             .map(|jid| jid.as_str())
             .collect();
-        if let Some(path) = self.unsaved_levels_path()
-            && let Err(e) = serde_json::to_vec(&unsaved)
-                .map_err(anyhow::Error::from)
-                .and_then(|b| caelum_core::fs::write(path, b).map_err(Into::into))
-        {
-            log::error!("saving notification settings: {e:#}");
-        }
+        self.ctx.save(UNSAVED, &unsaved);
     }
 
     /// Fetches the levels, for what other clients changed meanwhile.

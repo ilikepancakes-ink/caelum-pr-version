@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use async_channel::Sender;
+use caelum_core::saved;
 use caelum_core::{
     AccountCommand, AccountHandle, AccountId, AttachmentKind, BackendCommand, BackendEvent,
     BackendTask, Capabilities, ChatLink, Conversation, ConversationCommand, ConversationDetails,
@@ -39,6 +40,11 @@ pub enum Connection {
     Online,
     Offline(String),
 }
+
+/// Keeps the emojis picked lately and their skin tone.
+const EMOJI: &str = "emoji.json";
+/// Keeps how the app looks.
+const DISPLAY: &str = "display.json";
 
 /// How long an account is offline before its conversations say so: less is
 /// often a phone that changes networks.
@@ -909,14 +915,8 @@ impl ChatState {
             }
         });
         let drafts = crate::drafts::Drafts::load(storage.root().join("drafts.json"));
-        let emoji_prefs = caelum_core::fs::read(storage.root().join("emoji.json"))
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default();
-        let display: DisplayPrefs = caelum_core::fs::read(storage.root().join("display.json"))
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default();
+        let emoji_prefs = saved::load(&storage.root().join(EMOJI)).unwrap_or_default();
+        let display: DisplayPrefs = saved::load(&storage.root().join(DISPLAY)).unwrap_or_default();
         if let Some(factor) = display.zoom {
             crate::zoom::set_factor(factor);
         }
@@ -2281,13 +2281,7 @@ impl ChatState {
     }
 
     fn save_display(&self) {
-        let path = self.storage.root().join("display.json");
-        if let Err(error) = serde_json::to_vec(&self.display)
-            .map_err(std::io::Error::other)
-            .and_then(|bytes| caelum_core::fs::write(&path, bytes))
-        {
-            log::warn!("could not save {}: {error}", path.display());
-        }
+        self.save_prefs(DISPLAY, &self.display);
     }
 
     /// The emojis the user picked lately, most recent first: those the
@@ -2331,14 +2325,13 @@ impl ChatState {
     }
 
     fn save_emoji_prefs(&self) {
-        let path = self.storage.root().join("emoji.json");
-        match serde_json::to_vec(&self.emoji_prefs) {
-            Ok(bytes) => {
-                if let Err(e) = caelum_core::fs::write(&path, bytes) {
-                    log::warn!("could not save {}: {e}", path.display());
-                }
-            }
-            Err(e) => log::warn!("could not encode the emoji choices: {e}"),
+        self.save_prefs(EMOJI, &self.emoji_prefs);
+    }
+
+    fn save_prefs(&self, name: &str, prefs: &impl serde::Serialize) {
+        let path = self.storage.root().join(name);
+        if let Err(e) = saved::save(&path, prefs) {
+            log::warn!("could not save {}: {e}", path.display());
         }
     }
 

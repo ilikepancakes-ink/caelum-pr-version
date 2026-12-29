@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use caelum_core::saved;
 use matrix_sdk::Client;
 use matrix_sdk::ruma::{OwnedRoomId, RoomId};
 use tokio::sync::{Notify, watch};
@@ -50,18 +51,13 @@ pub(crate) struct Loaded {
 
 impl Loaded {
     fn read(file: &Path, now_ms: i64) -> Self {
-        caelum_core::fs::read(file)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        saved::load(file)
             .filter(|loaded: &Self| (0..LONG_AWAY_MS).contains(&(now_ms - loaded.at_ms)))
             .unwrap_or_default()
     }
 
     fn write(&self, file: &Path) {
-        let written = serde_json::to_vec(self)
-            .map_err(std::io::Error::from)
-            .and_then(|bytes| caelum_core::fs::write_atomic(file, &bytes));
-        if let Err(e) = written {
+        if let Err(e) = saved::save(file, self) {
             log::warn!("could not note which rooms are loaded: {e}");
         }
     }
