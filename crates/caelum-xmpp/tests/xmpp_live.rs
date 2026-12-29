@@ -39,8 +39,8 @@ use caelum_core::{
     ContactStatus, Conversation, ConversationCommand, ConversationDetails, ConversationId,
     ConversationSecurity, EncryptionCommand, EncryptionEvent, ImagePack, KeyTrust, LoginRequest,
     MediaCommand, MediaEvent, Message, MessageCommand, MessageKind, MessageState, Notification,
-    NotifyLevel, PackChange, Presence, Protocol, PushEndpoint, PushKeys, RoomCommand, RoomEvent,
-    SettingsForm, SettingsInput, StartMode, Storage, ThreadCommand, TimelineEvent,
+    NotifyLevel, PackChange, Presence, Protocol, PushEndpoint, PushKeys, Receipts, RoomCommand,
+    RoomEvent, SettingsForm, SettingsInput, StartMode, Storage, ThreadCommand, TimelineEvent,
     account_channels,
 };
 
@@ -3893,6 +3893,86 @@ async fn reading_on_one_device_clears_the_others() {
     phone
         .contact("the room read on the laptop", &room, |c| c.unread == 0)
         .await;
+}
+
+/// Someone who holds receipts back sends none, asks for none, and still does
+/// after a restart.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a test XMPP server"]
+async fn receipts_are_held_back() {
+    let server = server();
+    let alice_jid = server.register("alice").await;
+    let bob_jid = server.register("bob").await;
+    server.befriend(&alice_jid, &bob_jid).await;
+    let alice = Vireo::sign_in(&server, &alice_jid);
+    alice.online().await;
+    let bob = Vireo::sign_in(&server, &bob_jid);
+    let told = |want: Receipts| {
+        move |e: &BackendEvent| match e {
+            BackendEvent::Account(AccountEvent::Receipts(r)) if *r == want => Some(()),
+            _ => None,
+        }
+    };
+    bob.expect("both kinds sent at first", told(Receipts::default()))
+        .await;
+    bob.online().await;
+    let none = Receipts {
+        read: false,
+        delivered: false,
+    };
+    bob.send(AccountCommand::SetReceipts(none));
+    bob.expect("none from now on", told(none)).await;
+    let (jid, id, dir) = bob.shutdown().await;
+    let bob = Vireo::start(&jid, id, StartMode::Restore, dir);
+    bob.expect("none after a restart", told(none)).await;
+    bob.online().await;
+
+    // What the other sent before `body` arrives before it.
+    async fn without_receipts(who: &Vireo, peer: &str, body: &str) {
+        who.expect(body, |e| match e {
+            BackendEvent::Timeline(TimelineEvent::Receipt { state, .. }) => {
+                panic!("{}: {state:?} before {body:?}", who.jid)
+            }
+            BackendEvent::Timeline(TimelineEvent::MessagesUpserted {
+                conversation,
+                messages,
+            }) if conversation.0 == peer => messages
+                .iter()
+                .any(|m| !m.own && m.body == body)
+                .then_some(()),
+            _ => None,
+        })
+        .await
+    }
+    alice.open(&bob_jid);
+    bob.open(&alice_jid);
+    alice.say(&bob_jid, "Are you there?");
+    without_receipts(&bob, &alice_jid, "Are you there?").await;
+    bob.send(ConversationCommand::MarkRead(conversation(&alice_jid)));
+    bob.say(&alice_jid, "Yes");
+    without_receipts(&alice, &bob_jid, "Yes").await;
+    // Alice would send Bob receipts, had he asked for them.
+    alice.send(ConversationCommand::MarkRead(conversation(&bob_jid)));
+    alice.say(&bob_jid, "Good");
+    without_receipts(&bob, &alice_jid, "Good").await;
+
+    // Each kind goes by itself.
+    let read = Receipts { read: true, ..none };
+    bob.send(AccountCommand::SetReceipts(read));
+    bob.expect("read receipts again", told(read)).await;
+    alice.say(&bob_jid, "And now?");
+    bob.message("the question", &alice_jid, |m| m.body == "And now?")
+        .await;
+    bob.send(ConversationCommand::MarkRead(conversation(&alice_jid)));
+    alice
+        .expect("the first receipt", |e| match e {
+            BackendEvent::Timeline(TimelineEvent::Receipt { state, .. }) => Some(*state),
+            _ => None,
+        })
+        .await
+        .eq(&MessageState::Read)
+        .then_some(())
+        .expect("that it was read, not that it arrived");
 }
 
 #[tokio::test]

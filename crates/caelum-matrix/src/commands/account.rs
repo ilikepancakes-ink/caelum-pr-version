@@ -16,9 +16,10 @@ impl Session {
                     server.start_direct_chat(&address).await
                 })
             }
-            // Matrix has no contact list.
+            // Matrix has no contact list, and no receipts for what arrived.
             command @ (AccountCommand::AnswerContactRequest { .. }
-            | AccountCommand::RemoveContact(_)) => {
+            | AccountCommand::RemoveContact(_)
+            | AccountCommand::SetReceipts(_)) => {
                 caelum_core::unsupported(Protocol::Matrix, &command)
             }
             AccountCommand::DeleteAccount { .. } | AccountCommand::SignOutEverywhere => {

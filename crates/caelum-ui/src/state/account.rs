@@ -11,8 +11,8 @@ use caelum_core::{
     AccountHandle, AccountId, BackendCommand, BackendTask, ConversationDetails, ConversationId,
     ConversationList, ConversationSecurity, EncryptionStatus, IdentityChange, ImagePack,
     InviteRules, LinkedAddress, MediaCommand, MediaPreviews, Member, Message, Network, OwnPresence,
-    PolicyList, Protocol, ResetAuth, ServerAccount, ServerSupport, SessionEnd, Space, Standing,
-    Timelines, VerificationPeer, VerificationStage,
+    PolicyList, Protocol, Receipts, ResetAuth, ServerAccount, ServerSupport, SessionEnd, Space,
+    Standing, Timelines, VerificationPeer, VerificationStage,
 };
 use gpui::Task;
 
@@ -287,14 +287,16 @@ pub struct Crypto {
     pub grant_ways: caelum_core::GrantWays,
 }
 
-/// Whom and what the user keeps away, and what they keep to themselves
-/// (Matrix).
+/// Whom and what the user keeps away, and what they keep to themselves.
 #[derive(Default)]
 pub struct Privacy {
     /// The people whose messages the user does not see.
     pub ignored: Vec<String>,
-    /// Read receipts go only to the user's own devices.
+    /// Read receipts go only to the user's own devices (Matrix).
     pub private_receipts: bool,
+    /// Which receipts others get, for accounts that can hold them back
+    /// (XMPP).
+    pub receipts: Option<Receipts>,
     /// Whose invitations the user takes, for accounts that can refuse them.
     pub invite_rules: Option<InviteRules>,
     /// The lists the user follows of people, servers and rooms to keep away

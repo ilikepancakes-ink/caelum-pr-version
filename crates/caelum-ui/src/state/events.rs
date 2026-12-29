@@ -840,6 +840,7 @@ impl ChatState {
                 AddressStep::Done => account.login.linking = Linking::default(),
             },
             AccountEvent::PrivateReceipts(private) => account.privacy.private_receipts = private,
+            AccountEvent::Receipts(receipts) => account.privacy.receipts = Some(receipts),
             AccountEvent::LoadsHistory(on) => account.loads_history = on,
             AccountEvent::VerifiedOnly(on) => account.crypto.verified_only = on,
             AccountEvent::Standing(standing) => {

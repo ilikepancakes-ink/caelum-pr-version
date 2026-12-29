@@ -6040,6 +6040,44 @@ fn reasons_are_given_and_read(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn receipts_are_held_back_from_the_settings(cx: &mut TestAppContext) {
+    use caelum_core::{AccountCommand, AccountEvent, Receipts};
+    let (mut cx, _app, chat, _rx, _dir, _id) = chat_fixture(cx);
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(1600.)));
+    let (account, rx) = chat.update(&mut cx, |chat, cx| {
+        chat.add_offline_account(Protocol::Xmpp, "me@example.org", vec![], cx)
+    });
+    chat.update(&mut cx, |chat, cx| {
+        chat.active_account = Some(account.clone());
+        cx.notify();
+    });
+    press(&mut cx, "open-settings");
+    press(&mut cx, "settings-page-Privacy and security");
+    // Not before the account says which it sends.
+    assert!(shown(&mut cx, "read-receipts-false").is_none());
+
+    let mut now = Receipts::default();
+    for (choice, then) in [
+        ("read-receipts-false", (false, true)),
+        ("delivery-receipts-false", (false, false)),
+        ("read-receipts-true", (true, false)),
+    ] {
+        chat.update(&mut cx, |chat, cx| {
+            chat.apply_test_event(account.clone(), AccountEvent::Receipts(now).into(), cx)
+        });
+        draw(&mut cx);
+        while rx.try_recv().is_ok() {}
+        press(&mut cx, choice);
+        let sent = std::iter::from_fn(|| rx.try_recv().ok()).find_map(|c| match c {
+            BackendCommand::Account(AccountCommand::SetReceipts(receipts)) => Some(receipts),
+            _ => None,
+        });
+        now = sent.expect(choice);
+        assert_eq!((now.read, now.delivered), then, "{choice}");
+    }
+}
+
+#[gpui::test]
 fn invitations_are_blocked_from_the_settings(cx: &mut TestAppContext) {
     use caelum_core::{AccountCommand, InviteFilter};
     cx.update(gpui_base::init);

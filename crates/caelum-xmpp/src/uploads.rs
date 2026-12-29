@@ -274,7 +274,7 @@ impl Session {
             self.timelines.describe(&to, &id, file);
         }
         stanza.payloads.push(ChatState::Active.into());
-        if !group {
+        if !group && self.receipts.delivered {
             stanza.payloads.push(receipts::Request.into());
         }
         if self.wants_markers(&to) {

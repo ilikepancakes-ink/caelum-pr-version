@@ -629,6 +629,11 @@ impl SettingsPanel {
                 if matrix {
                     sections.push(("Read receipts", self.render_privacy(account, palette, cx)));
                 }
+                if let Some(receipts) = account.privacy.receipts {
+                    let [read, delivered] = self.render_receipts(receipts, palette, cx);
+                    sections.push(("Read receipts", read));
+                    sections.push(("Delivery receipts", delivered));
+                }
                 if let Some(rules) = &account.privacy.invite_rules {
                     let content = self.render_invitations(rules, palette, window, cx);
                     sections.push(("Invitations", content));

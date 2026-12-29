@@ -522,6 +522,8 @@ pub enum AccountEvent {
     /// Whether read receipts are private (`m.read.private`): others do not
     /// see how far the user read.
     PrivateReceipts(bool),
+    /// Which receipts others get, for accounts that can hold them back.
+    Receipts(Receipts),
     /// Whether the whole history of all rooms loads in the background.
     LoadsHistory(bool),
     /// Whether devices their owners have not verified are left out of

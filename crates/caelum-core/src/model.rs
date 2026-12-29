@@ -2513,6 +2513,26 @@ pub enum ReportTarget {
     User(String),
 }
 
+/// Which receipts others get for the messages they send the user (XMPP).
+/// Those the user holds back, they do not ask of others either.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Receipts {
+    /// How far the user read.
+    pub read: bool,
+    /// That a message reached this device.
+    pub delivered: bool,
+}
+
+impl Default for Receipts {
+    fn default() -> Self {
+        Self {
+            read: true,
+            delivered: true,
+        }
+    }
+}
+
 /// The user's own availability as they set it (Matrix presence).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OwnPresence {

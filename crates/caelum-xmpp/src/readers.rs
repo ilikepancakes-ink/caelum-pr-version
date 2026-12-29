@@ -9,9 +9,13 @@
 //! as other clients do: in a public one, strangers would learn when the
 //! user is there, and every message would bring as many markers as there
 //! are people.
+//!
+//! The user can hold back what tells others that they read a message, or that
+//! one arrived (XEP-0184), which this device keeps per account. Vireo then
+//! does not ask others for it either.
 
 use anyhow::Result;
-use caelum_core::{Reader, now_ms};
+use caelum_core::{AccountEvent, Reader, Receipts, now_ms};
 use tokio_xmpp::jid::{BareJid, Jid};
 use tokio_xmpp::parsers::delay::Delay;
 use tokio_xmpp::parsers::displayed_markers::Displayed;
@@ -21,6 +25,9 @@ use tokio_xmpp::parsers::stanza_id::StanzaId;
 use crate::parse::{self, Unwrapped};
 use crate::timeline::Author;
 use crate::{Session, hint};
+
+/// Keeps which receipts the user lets others have.
+const RECEIPTS: &str = "xmpp-receipts.json";
 
 /// The id a room gave a message.
 fn room_id(message: &XmppMessage, room: &BareJid) -> Option<String> {
@@ -33,10 +40,23 @@ fn room_id(message: &XmppMessage, room: &BareJid) -> Option<String> {
 }
 
 impl Session {
+    /// Reads which receipts the user lets others have, and tells the UI.
+    pub(crate) fn load_receipts(&mut self) {
+        self.receipts = self.ctx.load(RECEIPTS).unwrap_or_default();
+        self.ctx.events.send(AccountEvent::Receipts(self.receipts));
+    }
+
+    /// Answers `SetReceipts`.
+    pub(crate) fn set_receipts(&mut self, receipts: Receipts) {
+        self.receipts = receipts;
+        self.ctx.save(RECEIPTS, &receipts);
+        self.ctx.events.send(AccountEvent::Receipts(receipts));
+    }
+
     /// Whether to ask for markers in a conversation: not in a room open to
-    /// strangers.
+    /// strangers, nor while the user sends none.
     pub(crate) fn wants_markers(&self, conversation: &BareJid) -> bool {
-        self.rooms.get(conversation).is_none_or(|room| room.private)
+        self.receipts.read && self.rooms.get(conversation).is_none_or(|room| room.private)
     }
 
     /// Remembers a room's message whose sender asks for a marker, for when
@@ -52,7 +72,7 @@ impl Session {
         let Some(id) = self.unmarked.remove(room) else {
             return Ok(());
         };
-        if !self.rooms.get(room).is_some_and(|r| r.joined && r.private) {
+        if !self.receipts.read || !self.rooms.get(room).is_some_and(|r| r.joined && r.private) {
             return Ok(());
         }
         let marker = XmppMessage::groupchat(Some(Jid::from(room.clone())))

@@ -268,6 +268,8 @@ struct Session {
     /// The id of the latest markable message per conversation that has not
     /// been marked displayed yet.
     unmarked: HashMap<BareJid, String>,
+    /// Which receipts the user lets others have.
+    receipts: caelum_core::Receipts,
     /// OMEMO state and the fetches and messages waiting on it.
     e2e: OmemoSession,
     /// Room lookups, invitations and bookmarks.
@@ -383,6 +385,7 @@ impl Session {
             in_background: false,
             typing: Default::default(),
             unmarked: HashMap::new(),
+            receipts: Default::default(),
             e2e: OmemoSession::default(),
             muc: MucSession::default(),
             notify_levels: HashMap::new(),
@@ -410,6 +413,7 @@ impl Session {
         self.load_notify_levels();
         self.load_unsaved_levels();
         self.load_own_presence();
+        self.load_receipts();
         self.load_answers();
         self.load_rooms();
         self.load_avatars();
@@ -1063,7 +1067,11 @@ impl Session {
                 if signals.markable {
                     self.unmarked.insert(peer.clone(), id.0.clone());
                 }
-                if direct && signals.wants_receipt && self.shares_presence(&peer) {
+                if direct
+                    && signals.wants_receipt
+                    && self.receipts.delivered
+                    && self.shares_presence(&peer)
+                {
                     let receipt = XmppMessage::chat(Some(from))
                         .with_payload(receipts::Received { id: id.0.clone() });
                     self.send(receipt.into()).await?;
@@ -1488,7 +1496,8 @@ impl Session {
         }
         if self.rooms.contains_key(&jid) {
             self.mark_room_read(&jid).await?;
-        } else if let Some(id) = self.unmarked.get(&jid).cloned()
+        } else if self.receipts.read
+            && let Some(id) = self.unmarked.get(&jid).cloned()
             && self.shares_presence(&jid)
         {
             // To the bare JID, so every client of the contact sees it.
@@ -1611,7 +1620,7 @@ impl Session {
         let encrypted = self.encryption_enabled(&to);
         stanza.payloads.push(ChatState::Active.into());
         self.typing.sent.insert(to.clone(), ChatState::Active);
-        if !group {
+        if !group && self.receipts.delivered {
             stanza.payloads.push(receipts::Request.into());
         }
         if self.wants_markers(&to) {

@@ -5,7 +5,7 @@
 
 use caelum_core::{
     AccountCommand, BackendCommand, DeviceTrust, InviteFilter, InviteRules, MediaPreviews,
-    PolicyList, ShowPictures,
+    PolicyList, Receipts, ShowPictures,
 };
 use gpui::prelude::FluentBuilder as _;
 use gpui::{Context, Entity, FontWeight, ParentElement as _, Styled as _, Window, div};
@@ -195,6 +195,65 @@ impl SettingsPanel {
             );
         }
         list
+    }
+
+    /// Whether others learn that the user read their messages, and that these
+    /// arrived.
+    pub(super) fn render_receipts(
+        &self,
+        receipts: Receipts,
+        palette: &Palette,
+        cx: &Context<Self>,
+    ) -> [gpui::Div; 2] {
+        type Change = fn(&mut Receipts, bool);
+        let read = [
+            (
+                true,
+                "Send read receipts",
+                "People see how far you read, and you see how far they did",
+            ),
+            (
+                false,
+                "Do not send read receipts",
+                "You do not see either whether people read what you send. Your other devices \
+                 still know what you read",
+            ),
+        ];
+        let delivered = [
+            (
+                true,
+                "Send delivery receipts",
+                "People see when a message reaches this device, and you see when yours arrive",
+            ),
+            (
+                false,
+                "Do not send delivery receipts",
+                "You do not see either when what you send arrives",
+            ),
+        ];
+        let choices: [(_, _, _, Change); 2] = [
+            ("read", receipts.read, read, |r, on| r.read = on),
+            ("delivery", receipts.delivered, delivered, |r, on| {
+                r.delivered = on
+            }),
+        ];
+        choices.map(|(id, sends, choices, change)| {
+            let list = crate::widgets::radio_list();
+            choices
+                .into_iter()
+                .fold(list, |list, (value, label, meaning)| {
+                    let on = sends == value;
+                    let id = gpui::ElementId::Name(format!("{id}-receipts-{value}").into());
+                    let row = crate::widgets::radio_row(id, label, meaning, on, palette);
+                    list.child(row.on_click(cx.listener(move |this, _, _, cx| {
+                        if !on {
+                            let mut receipts = receipts;
+                            change(&mut receipts, value);
+                            this.send(AccountCommand::SetReceipts(receipts), cx);
+                        }
+                    })))
+                })
+        })
     }
 
     /// Which devices can read what the user sends in encrypted chats.
