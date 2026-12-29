@@ -13,6 +13,7 @@ use gpui::{
 
 use super::{BELOW_TIMELINE, emoji};
 use crate::emoji_fonts;
+use crate::i18n::{t, tr};
 use crate::icons::{Icon, icon};
 use crate::motion::{HoverFade, HoverFadeExt as _};
 use crate::state::{LinkPreview, ShownLink, page_link};
@@ -177,9 +178,9 @@ impl CaelumApp {
                 .and_then(|(account, id)| account.conversations.get(id))
                 .map(|c| c.name.clone());
             match (chat.thread.is_some(), name) {
-                (true, _) => "Reply in the thread".to_owned(),
-                (false, Some(name)) if !name.is_empty() => format!("Message {name}"),
-                _ => "Message".to_owned(),
+                (true, _) => t("write-thread").to_owned(),
+                (false, Some(name)) if !name.is_empty() => tr!("write-message-to", name = name),
+                _ => t("write-message").to_owned(),
             }
         };
         self.composer
@@ -640,7 +641,7 @@ impl CaelumApp {
                 Icon::CirclePlus,
                 20.,
                 palette.muted_foreground,
-                "Attach",
+                t("write-attach"),
                 palette,
                 cx.listener(move |this, _, _, cx| {
                     // Where the button is once the keyboard is gone, which
@@ -705,7 +706,7 @@ impl CaelumApp {
                 Icon::FaceSlightlySmiling,
                 20.,
                 palette.muted_foreground,
-                "Emoji",
+                t("write-emoji"),
                 palette,
                 cx.listener(|this, _, window, cx| {
                     this.toggle_emoji(emoji::EmojiTarget::Composer, window, cx)
@@ -735,7 +736,7 @@ impl CaelumApp {
                 Icon::Mic,
                 20.,
                 palette.muted_foreground,
-                "Record a voice message",
+                t("write-record"),
                 palette,
                 cx.listener(|this, _, _, cx| this.start_recording(cx)),
             )
@@ -745,7 +746,7 @@ impl CaelumApp {
                 Icon::SendHorizontal,
                 18.,
                 palette.primary_foreground,
-                "Send",
+                t("write-send"),
                 palette,
                 cx.listener(|this, _, window, cx| {
                     this.send(window, cx);
@@ -763,7 +764,7 @@ impl CaelumApp {
                 Icon::SendHorizontal,
                 18.,
                 palette.disabled,
-                "Write a message to send",
+                t("write-nothing"),
                 palette,
                 |_, _, _| {},
             )
@@ -824,14 +825,14 @@ impl CaelumApp {
             Suggestion::Member(member) => {
                 // An XMPP occupant's address is just the room and nickname.
                 let address = match member.is_everyone() {
-                    true => Some("Everyone here".to_owned()),
+                    true => Some(t("write-everyone").to_owned()),
                     false => (!member.id.ends_with(&format!("/{}", member.name)))
                         .then(|| member.id.clone()),
                 };
                 let face = crate::widgets::Face::Person(&member.id);
                 (
                     "mention",
-                    format!("Mention {}", member.name),
+                    tr!("write-mention", name = member.name.as_str()),
                     avatar(face, &member.name, 24., palette).into_any_element(),
                     member.name.clone(),
                     address,
@@ -915,7 +916,7 @@ impl CaelumApp {
         replying_to.map(|(_, preview)| {
             composer_strip(
                 Icon::Reply,
-                Some(format!("Replying to {}", preview.sender_name)),
+                Some(tr!("write-replying", name = preview.sender_name.as_str())),
                 Some(
                     selectable_in_order("reply-preview", preview.body.clone(), BELOW_TIMELINE)
                         .min_w_0()
@@ -928,7 +929,7 @@ impl CaelumApp {
                     Icon::X,
                     16.,
                     palette.muted_foreground,
-                    "Cancel reply",
+                    t("write-cancel-reply"),
                     palette,
                     cx.listener(|this, _, _, cx| {
                         this.writing.along.replying_to = None;
@@ -985,7 +986,7 @@ impl CaelumApp {
                         .border_color(palette.border)
                         .child(icon(Icon::X, 12., palette.foreground)),
                 ),
-            "Remove file",
+            t("write-remove-file"),
         );
         let tile = div()
             .id(("attached-file", ix))
@@ -1078,12 +1079,12 @@ impl CaelumApp {
         };
         let hides = self.writing.along.hides_attached.as_ref();
         let hidden = can.hides_files.then(|| {
-            choice("hide-attached", "Send as spoiler", hides.is_some())
+            choice("hide-attached", t("write-spoiler"), hides.is_some())
                 .on_click(cx.listener(|this, _, window, cx| this.hide_attached(window, cx)))
         });
         let joined = (can.galleries && self.writing.along.attached.len() > 1).then(|| {
             let joins = self.writing.along.joins_attached;
-            choice("join-attached", "Send as one message", joins).on_click(cx.listener(
+            choice("join-attached", t("write-together"), joins).on_click(cx.listener(
                 |this, _, _, cx| {
                     this.writing.along.joins_attached = !this.writing.along.joins_attached;
                     cx.notify();
@@ -1097,7 +1098,7 @@ impl CaelumApp {
                 .min_w(px(160.))
                 .child(bare_text_field(
                     "spoiler-reason",
-                    "Reason for the spoiler",
+                    t("write-spoiler-reason"),
                     &draft.reason,
                     None,
                     false,
@@ -1160,7 +1161,7 @@ impl CaelumApp {
         if self.open.preview.as_ref() != Some(&link.url) {
             let offer = super::action_chip(
                 "preview-link".into(),
-                format!("Add a preview of {host}"),
+                tr!("preview-add", site = host.as_str()),
                 Some(icon(Icon::Link, 12., palette.foreground)),
                 palette,
             );
@@ -1183,12 +1184,10 @@ impl CaelumApp {
         }
         let (label, title) = match self.chat.read(cx).link_preview(link) {
             Some(LinkPreview::Ready { title, .. }) => {
-                ("Preview".to_owned(), title.clone().unwrap_or(host))
+                (t("preview").to_owned(), title.clone().unwrap_or(host))
             }
-            Some(LinkPreview::Loading) => {
-                (format!("Loading the preview of {host}…"), String::new())
-            }
-            _ => (format!("{host} has no preview"), String::new()),
+            Some(LinkPreview::Loading) => (tr!("preview-loading", site = host), String::new()),
+            _ => (tr!("preview-none", site = host), String::new()),
         };
         Some(composer_strip(
             Icon::Link,
@@ -1206,7 +1205,7 @@ impl CaelumApp {
                 Icon::X,
                 16.,
                 palette.muted_foreground,
-                "Remove preview",
+                t("preview-remove"),
                 palette,
                 cx.listener(|this, _, _, cx| {
                     this.open.preview = None;
@@ -1221,14 +1220,14 @@ impl CaelumApp {
         self.open.editing.as_ref().map(|_| {
             composer_strip(
                 Icon::Pencil,
-                Some("Editing your message".to_owned()),
+                Some(t("write-editing").to_owned()),
                 None,
                 icon_button_in(
                     "cancel-edit",
                     Icon::X,
                     16.,
                     palette.muted_foreground,
-                    "Cancel editing",
+                    t("write-cancel-edit"),
                     palette,
                     cx.listener(|this, _, window, cx| this.cancel_editing(window, cx)),
                 ),

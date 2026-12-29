@@ -10,6 +10,7 @@ use caelum_core::{AccountCommand, AccountId, saved};
 use gpui::Context;
 
 use super::ChatState;
+use crate::i18n::Language;
 
 /// Keeps the emojis picked lately and their skin tone.
 pub(super) const EMOJI: &str = "emoji.json";
@@ -23,7 +24,7 @@ pub(super) struct EmojiPrefs {
     pub tone: Option<u8>,
 }
 
-#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[derive(serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub(super) struct DisplayPrefs {
     pub compact: bool,
@@ -39,6 +40,29 @@ pub(super) struct DisplayPrefs {
     pub detailed_list: bool,
     /// Times read as 9:51 PM.
     pub twelve_hours: bool,
+    /// The interface language's code, as `crate::i18n::Language::code`
+    /// names it. English until the user picks another.
+    #[serde(default = "default_language")]
+    pub language: String,
+}
+
+fn default_language() -> String {
+    Language::En.code().to_owned()
+}
+
+impl Default for DisplayPrefs {
+    fn default() -> Self {
+        Self {
+            compact: false,
+            account_colors: HashMap::new(),
+            hidden_notices: HashMap::new(),
+            zoom: None,
+            theme: Default::default(),
+            detailed_list: false,
+            twelve_hours: false,
+            language: default_language(),
+        }
+    }
 }
 
 impl ChatState {
@@ -70,6 +94,18 @@ impl ChatState {
         self.display.twelve_hours = on;
         self.save_display();
         crate::times::set_twelve_hours(on);
+        cx.notify();
+    }
+
+    /// The interface language the user picked.
+    pub(crate) fn language(&self) -> Language {
+        Language::from_code(&self.display.language)
+    }
+
+    pub(crate) fn set_language(&mut self, language: Language, cx: &mut Context<Self>) {
+        self.display.language = language.code().to_owned();
+        self.save_display();
+        crate::i18n::set_language(language);
         cx.notify();
     }
 

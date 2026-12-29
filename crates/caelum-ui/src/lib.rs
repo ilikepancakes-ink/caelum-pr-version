@@ -15,6 +15,7 @@ mod dialog;
 mod drafts;
 mod emoji_fonts;
 mod errors;
+pub mod i18n;
 mod icons;
 mod images;
 pub mod ime;

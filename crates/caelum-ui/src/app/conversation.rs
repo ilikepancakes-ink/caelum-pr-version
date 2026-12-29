@@ -23,6 +23,7 @@ use super::{
     header::{beside_title, title_lines},
     rooms::{Why, typed_reason},
 };
+use crate::i18n::{t, tr};
 use crate::icons::{Icon, icon};
 use crate::layout::Edge as _;
 use crate::motion::HoverFadeExt as _;
@@ -75,7 +76,7 @@ impl CaelumApp {
                 vec![
                     button(
                         "leave-cancel",
-                        "Cancel",
+                        t("cancel"),
                         ButtonKind::Outline,
                         palette,
                         cx.listener(|this, _, _, cx| {
@@ -85,7 +86,7 @@ impl CaelumApp {
                     ),
                     button(
                         "leave-confirm",
-                        "Leave",
+                        t("leave"),
                         ButtonKind::Danger,
                         palette,
                         cx.listener(|this, _, _, cx| {
@@ -124,7 +125,7 @@ impl CaelumApp {
             let mut actions = vec![
                 button(
                     "invite-refuse-cancel",
-                    "Cancel",
+                    t("cancel"),
                     ButtonKind::Outline,
                     palette,
                     cx.listener(|this, _, _, cx| {
@@ -162,12 +163,16 @@ impl CaelumApp {
             };
             let direct = conversation.kind == ConversationKind::Direct;
             let text = match (&invite.inviter, direct) {
-                (Some(inviter), true) => format!("{inviter} wants to chat with you."),
-                (None, true) => format!("{} wants to chat with you.", conversation.name),
+                (Some(inviter), true) => tr!("invite-chat", name = inviter.as_str()),
+                (None, true) => tr!("invite-chat", name = conversation.name.as_str()),
                 (Some(inviter), false) => {
-                    format!("{inviter} invited you to join {}.", conversation.name)
+                    tr!(
+                        "invite-room-by",
+                        name = inviter.as_str(),
+                        room = conversation.name.as_str()
+                    )
                 }
-                (None, false) => format!("You are invited to join {}.", conversation.name),
+                (None, false) => tr!("invite-room", room = conversation.name.as_str()),
             };
             // Strangers can write anything there, so the user asks for it.
             let shown = self.open.shows_reason;
@@ -190,7 +195,7 @@ impl CaelumApp {
             let block = self.refusable(conversation, cx).map(|_| {
                 button(
                     "invite-refuse",
-                    "Block…",
+                    t("invite-block"),
                     ButtonKind::Outline,
                     palette,
                     cx.listener(|this, _, _, cx| {
@@ -203,14 +208,14 @@ impl CaelumApp {
             actions.extend([
                 button(
                     "invite-decline",
-                    "Decline",
+                    t("decline"),
                     ButtonKind::Outline,
                     palette,
                     answer(false),
                 ),
                 button(
                     "invite-accept",
-                    if direct { "Accept" } else { "Join" },
+                    if direct { t("accept") } else { t("join") },
                     ButtonKind::Primary,
                     palette,
                     answer(true),
@@ -221,13 +226,10 @@ impl CaelumApp {
             (
                 Tone::Info,
                 Icon::DoorOpen,
-                format!(
-                    "You asked to join {}. You can read and write here once a member lets you in.",
-                    conversation.name
-                ),
+                tr!("knock-waiting", room = conversation.name.as_str()),
                 vec![button(
                     "knock-cancel",
-                    "Cancel request",
+                    t("knock-cancel"),
                     ButtonKind::Outline,
                     palette,
                     cx.listener(|this, _, _, cx| {
@@ -246,21 +248,18 @@ impl CaelumApp {
             (
                 Tone::Action,
                 Icon::UserPlus,
-                format!(
-                    "{} wants to add you as a contact. If you accept, they can see when you’re online.",
-                    conversation.id.0
-                ),
+                tr!("contact-asks", address = conversation.id.0.as_str()),
                 vec![
                     button(
                         "contact-decline",
-                        "Decline",
+                        t("decline"),
                         ButtonKind::Outline,
                         palette,
                         answer(false),
                     ),
                     button(
                         "contact-accept",
-                        "Accept",
+                        t("accept"),
                         ButtonKind::Primary,
                         palette,
                         answer(true),
@@ -287,10 +286,10 @@ impl CaelumApp {
             (
                 Tone::Info,
                 Icon::UserPlus,
-                format!("{} is not in your contacts.", conversation.name),
+                tr!("contact-missing", name = conversation.name.as_str()),
                 vec![button(
                     "contact-add",
-                    "Add contact",
+                    t("contact-add"),
                     ButtonKind::Secondary,
                     palette,
                     cx.listener(move |this, _, _, cx| {
@@ -375,14 +374,14 @@ impl CaelumApp {
                             .t_small()
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(palette.foreground)
-                            .child("Notifications"),
+                            .child(t("notifications")),
                     )
                     .child(icon_button_in(
                         "notify-close",
                         Icon::X,
                         16.,
                         palette.muted_foreground,
-                        "Close",
+                        t("close"),
                         palette,
                         cx.listener(|this, _, _, cx| {
                             this.open.panel = None;
@@ -604,11 +603,11 @@ impl CaelumApp {
     ) -> AnyElement {
         let join = match visit.join_rule {
             Some(JoinRule::Invite) => None,
-            Some(JoinRule::Knock) => Some("Ask to join"),
-            _ => Some("Join"),
+            Some(JoinRule::Knock) => Some(t("visit-ask")),
+            _ => Some(t("join")),
         };
         let text = match join {
-            Some(_) => "You are reading this room without being in it.",
+            Some(_) => t("visit-reading"),
             None => "You are reading this room without being in it. Only people invited can join.",
         };
         let asks = visit.join_rule == Some(JoinRule::Knock);
@@ -654,7 +653,7 @@ impl CaelumApp {
         let text = if asked {
             "You asked to write here. A moderator decides."
         } else {
-            "You can only read here."
+            t("read-only")
         };
         let ask = (!asked).then(|| {
             button(
@@ -913,9 +912,8 @@ impl CaelumApp {
         cx: &Context<Self>,
     ) -> gpui::Div {
         let label = match count {
-            1 => "1 new message".to_owned(),
-            2..1000 => format!("{count} new messages"),
-            _ => "999+ new messages".to_owned(),
+            ..1000 => tr!("new-messages", count = count),
+            _ => t("new-messages-many").to_owned(),
         };
         div()
             .absolute()
@@ -935,7 +933,7 @@ impl CaelumApp {
                     .shadow(palette.popover_shadow())
                     .child(
                         Button::new("jump-to-unread")
-                            .accessibility_label(format!("{label}. Go to the first"))
+                            .accessibility_label(tr!("new-messages-go", messages = label.as_str()))
                             .flex()
                             .items_center()
                             .gap_2()
@@ -981,7 +979,7 @@ impl CaelumApp {
                         Icon::ArrowDown,
                         18.,
                         palette.foreground,
-                        "Jump to the newest message",
+                        t("jump-to-newest"),
                         palette,
                         cx.listener(|this, _, _, cx| {
                             this.messages.jump_to_end();
@@ -1073,10 +1071,7 @@ impl CaelumApp {
             .enumerate()
             .map(|(ix, entry)| {
                 let root = entry.root.clone();
-                let replies = match entry.summary.replies {
-                    1 => "1 reply".to_string(),
-                    n => format!("{n} replies"),
-                };
+                let replies = tr!("replies", count = entry.summary.replies);
                 let unread = conversation
                     .thread_unread
                     .get(&entry.root)
@@ -1164,7 +1159,7 @@ impl CaelumApp {
                         Icon::ArrowLeft,
                         18.,
                         palette.muted_foreground,
-                        "Back to the conversation",
+                        t("back-to-conversation"),
                         palette,
                         cx.listener(|this, _, window, cx| this.back(window, cx)),
                     ))
@@ -1179,7 +1174,7 @@ impl CaelumApp {
                             .map(|d| if narrow { d.flex_1() } else { d.flex_none() })
                             .child(icon(Icon::MessagesSquare, 20., palette.faint).flex_none())
                             .child(title_lines(
-                                "Threads".to_owned(),
+                                t("threads").to_owned(),
                                 narrow.then(|| conversation.name.clone()),
                                 palette,
                             )),
@@ -1196,7 +1191,7 @@ impl CaelumApp {
                     .overflow_y_scroll()
                     .children(entries)
                     .when(list.loading, |d| {
-                        d.child(div().p_4().t_small().child("Loading threads…"))
+                        d.child(div().p_4().t_small().child(t("threads-loading")))
                     })
                     .when(
                         list.entries.is_empty()
@@ -1206,8 +1201,8 @@ impl CaelumApp {
                         |d| {
                             d.child(div().flex().justify_center().pt_10().child(empty_state(
                                 Icon::MessagesSquare,
-                                "No threads yet",
-                                "Choose “Reply in a thread” in a message’s menu to start one.",
+                                t("threads-empty"),
+                                t("threads-empty-about"),
                                 Vec::new(),
                                 palette,
                             )))
@@ -1219,16 +1214,16 @@ impl CaelumApp {
                                 .p_4()
                                 .t_small()
                                 .text_color(palette.destructive)
-                                .child("Couldn’t load threads."),
+                                .child(t("threads-failed")),
                         )
                     })
                     .when(list.more && !list.loading, |d| {
                         d.child(div().px_4().py_3().child(button(
                             "more-threads",
                             if list.error.is_some() {
-                                "Try again"
+                                t("try-again")
                             } else {
-                                "Load more threads"
+                                t("threads-more")
                             },
                             ButtonKind::Secondary,
                             palette,
@@ -1257,15 +1252,12 @@ impl CaelumApp {
         let (glyph, title, text, actions) = if signed_in {
             (
                 Icon::MessagesSquare,
-                "Pick a conversation".to_owned(),
-                format!(
-                    "Choose one on the left, or press {shortcut} to find one by name. \
-                     Alt+↑ and Alt+↓ move through the list."
-                ),
+                t("pick-conversation").to_owned(),
+                tr!("pick-conversation-about", shortcut = shortcut),
                 vec![
                     button(
                         "placeholder-new",
-                        "New conversation",
+                        t("list-new"),
                         ButtonKind::Primary,
                         palette,
                         cx.listener({
@@ -1279,7 +1271,7 @@ impl CaelumApp {
                     .into_any_element(),
                     button(
                         "placeholder-find",
-                        format!("Find ({shortcut})"),
+                        tr!("pick-find", shortcut = shortcut),
                         ButtonKind::Outline,
                         palette,
                         cx.listener(|this, _, window, cx| this.open_switcher(window, cx)),
@@ -1290,8 +1282,8 @@ impl CaelumApp {
         } else {
             (
                 Icon::UserPlus,
-                "No account yet".to_owned(),
-                "Add an account to start chatting.".to_owned(),
+                t("no-account").to_owned(),
+                t("no-account-about").to_owned(),
                 Vec::new(),
             )
         };
@@ -1323,10 +1315,15 @@ pub(super) fn switch_fade(id: &caelum_core::ConversationId, pane: gpui::Div) -> 
 pub(super) fn typing_line(users: &[String]) -> Option<String> {
     Some(match users {
         [] => return None,
-        [one] => format!("{one} is typing…"),
-        [one, two] => format!("{one} and {two} are typing…"),
-        [one, two, three] => format!("{one}, {two} and {three} are typing…"),
-        _ => "Several people are typing…".to_owned(),
+        [one] => tr!("typing-one", a = one.as_str()),
+        [one, two] => tr!("typing-two", a = one.as_str(), b = two.as_str()),
+        [one, two, three] => tr!(
+            "typing-three",
+            a = one.as_str(),
+            b = two.as_str(),
+            c = three.as_str()
+        ),
+        _ => t("typing-many").to_owned(),
     })
 }
 
@@ -1356,7 +1353,7 @@ fn loading_history(palette: &Palette) -> gpui::Div {
                 .t_meta()
                 .text_color(palette.muted_foreground)
                 .child(icon(Icon::Loader, 12., palette.muted_foreground))
-                .child("Loading history…"),
+                .child(t("history-loading")),
         )
 }
 
@@ -1365,8 +1362,8 @@ fn loading_history(palette: &Palette) -> gpui::Div {
 fn render_offline(account: &crate::state::Account, palette: &Palette) -> Option<gpui::Div> {
     let why = crate::errors::readable(account.offline_for_long()?);
     let text = match why.trim_end_matches('.') {
-        "" => "You are offline.".to_owned(),
-        why => format!("You are offline: {why}."),
+        "" => t("offline").to_owned(),
+        why => tr!("offline-because", reason = why),
     };
     Some(
         notice(Tone::Warning, Icon::CloudOff, text, Vec::new(), palette)
@@ -1376,28 +1373,28 @@ fn render_offline(account: &crate::state::Account, palette: &Palette) -> Option<
 
 /// The words, and their icon, for a conversation without messages.
 fn nothing_yet(conversation: &Conversation, at_start: bool) -> (Icon, String, String) {
-    let name = &conversation.name;
+    let name = conversation.name.as_str();
     if conversation.contact_request {
         (
             Icon::MessageCircle,
-            "No messages yet".to_owned(),
-            format!("Answer {name}'s request above, or say hello first."),
+            t("messages-empty").to_owned(),
+            tr!("messages-empty-request", name = name),
         )
     } else if at_start {
         (
             Icon::MessageCircle,
-            format!("This is the start of {name}"),
+            tr!("messages-start", name = name),
             if conversation.kind == ConversationKind::Group {
-                "Say hello, or share something with everyone.".to_owned()
+                t("messages-start-room").to_owned()
             } else {
-                format!("Messages you send to {name} show here.")
+                tr!("messages-start-chat", name = name)
             },
         )
     } else {
         (
             Icon::Loader,
-            "Loading messages".to_owned(),
-            "They show here in a moment.".to_owned(),
+            t("messages-loading").to_owned(),
+            t("messages-loading-about").to_owned(),
         )
     }
 }

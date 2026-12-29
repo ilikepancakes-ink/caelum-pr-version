@@ -5,6 +5,7 @@
 //! finds a conversation by name.
 
 use crate::dialog::dialog;
+use crate::i18n::t;
 use crate::widgets::Button;
 use crate::zoom::px;
 use caelum_core::{
@@ -247,7 +248,7 @@ impl CaelumApp {
         items.push(MenuItem::action(
             "menu-settings",
             Icon::Settings,
-            "Settings",
+            t("settings"),
             self.menu_action(cx, |this, window, cx| this.open_settings(window, cx)),
         ));
         if !crate::layout::touch_screen() {

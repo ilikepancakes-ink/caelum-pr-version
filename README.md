@@ -62,6 +62,11 @@ What both apps do is below. Their READMEs say what each does besides:
 - Files to send show in the composer first, pictures as such. The attach button
   takes several at once, and they can be dropped or pasted there too. A file on
   its way says how much of it is uploaded, except in the browser version.
+- The list of conversations, the conversations, the message menus and the
+  names in the settings come in 19 languages: **Settings → This app →
+  Language**. The rest is in English for now. The texts are in
+  [`crates/caelum-ui/locales`](crates/caelum-ui/locales/README.md), where
+  corrections are welcome: a language model wrote the translations.
 - **Forward** a message, its text, file or poll, to another conversation of the
   same account from the message's actions.
 - Keyboard shortcuts to go to a conversation by its name, step through the list,

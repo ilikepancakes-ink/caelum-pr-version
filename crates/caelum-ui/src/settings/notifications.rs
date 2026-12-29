@@ -9,6 +9,7 @@ use gpui::{Context, ParentElement as _, SharedString, Styled as _, Window, div};
 
 use super::{SettingsPanel, row_of_choices};
 use crate::app_name;
+use crate::i18n::t;
 use crate::icons::{Icon, icon};
 use crate::layout::{chip_row, row_gap};
 use crate::motion::HoverFadeExt as _;
@@ -372,7 +373,7 @@ impl SettingsPanel {
             NotifyAbout::Mention => "Mentions of you",
             NotifyAbout::RoomMention => "Mentions of everyone",
             NotifyAbout::Keyword => "Your keywords",
-            NotifyAbout::Invite => "Invitations",
+            NotifyAbout::Invite => t("part-invitations"),
             NotifyAbout::Call => "Calls",
             NotifyAbout::Bot => "Messages from bots",
         };

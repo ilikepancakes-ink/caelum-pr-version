@@ -8,7 +8,9 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::{Context, ParentElement as _, Styled as _, Window, div};
 
 use super::{SettingsEvent, SettingsPanel};
+use crate::app::choice_chip;
 use crate::app_name;
+use crate::i18n::t;
 use crate::icons::{Icon, icon};
 use crate::layout::{Edge as _, chip_row};
 use crate::state::Account;
@@ -210,9 +212,9 @@ impl SettingsPanel {
         self.render_choice(
             "settings-theme",
             &[
-                (ThemeChoice::System, "Like the system"),
-                (ThemeChoice::Light, "Light"),
-                (ThemeChoice::Dark, "Dark"),
+                (ThemeChoice::System, t("theme-system")),
+                (ThemeChoice::Light, t("theme-light")),
+                (ThemeChoice::Dark, t("theme-dark")),
             ],
             self.chat.read(cx).theme(),
             palette,
@@ -224,7 +226,7 @@ impl SettingsPanel {
     pub(super) fn render_density(&self, palette: &Palette, cx: &Context<Self>) -> gpui::Div {
         self.render_choice(
             "settings-density",
-            &[(false, "Roomy"), (true, "Compact")],
+            &[(false, t("messages-roomy")), (true, t("messages-compact"))],
             self.chat.read(cx).compact(),
             palette,
             cx,
@@ -242,7 +244,7 @@ impl SettingsPanel {
     pub(super) fn render_list_style(&self, palette: &Palette, cx: &Context<Self>) -> gpui::Div {
         self.render_choice(
             "settings-list",
-            &[(false, "Names"), (true, "Pictures and last messages")],
+            &[(false, t("list-names")), (true, t("list-pictures"))],
             self.chat.read(cx).detailed_list(),
             palette,
             cx,
@@ -253,10 +255,44 @@ impl SettingsPanel {
         )
     }
 
+    /// The language the app speaks.
+    pub(super) fn render_language(&self, palette: &Palette, cx: &Context<Self>) -> gpui::Div {
+        let chosen = self.chat.read(cx).language();
+        let mut row = div().flex().flex_wrap().gap_2();
+        for &language in crate::i18n::Language::ALL {
+            let label = match language {
+                crate::i18n::Language::En => language.name().to_owned(),
+                _ => format!("{} · {}", language.native_name(), language.name()),
+            };
+            let on = language == chosen;
+            let mark = on.then(|| icon(Icon::Check, 14., palette.primary_foreground));
+            row = row.child(
+                choice_chip(
+                    format!("language-{}", language.code()),
+                    label,
+                    mark,
+                    on,
+                    palette,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.chat
+                        .update(cx, |chat, cx| chat.set_language(language, cx));
+                    cx.notify();
+                })),
+            );
+        }
+        div().flex().flex_col().gap_3().child(row).child(
+            div()
+                .t_small()
+                .text_color(palette.muted_foreground)
+                .child(t("language-about")),
+        )
+    }
+
     pub(super) fn render_clock(&self, palette: &Palette, cx: &Context<Self>) -> gpui::Div {
         self.render_choice(
             "settings-clock",
-            &[(false, "24 hours"), (true, "12 hours")],
+            &[(false, t("clock-24")), (true, t("clock-12"))],
             self.chat.read(cx).twelve_hours(),
             palette,
             cx,
@@ -282,7 +318,7 @@ impl SettingsPanel {
         let factor = crate::zoom::factor();
         chip_row()
             .items_center()
-            .child(step("settings-smaller", Icon::Minus, "Smaller", -1))
+            .child(step("settings-smaller", Icon::Minus, t("size-smaller"), -1))
             .child(
                 div()
                     .w(px(48.))
@@ -291,11 +327,11 @@ impl SettingsPanel {
                     .text_color(palette.foreground)
                     .child(format!("{:.0}%", factor * 100.)),
             )
-            .child(step("settings-larger", Icon::Plus, "Larger", 1))
+            .child(step("settings-larger", Icon::Plus, t("size-larger"), 1))
             .when(factor != 1., |d| {
                 d.child(button(
                     "settings-size-reset",
-                    "Reset",
+                    t("size-reset"),
                     ButtonKind::Ghost,
                     palette,
                     cx.listener(|this, _, _, cx| crate::zoom::change(0, &this.chat, cx)),

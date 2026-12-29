@@ -217,6 +217,7 @@ impl ChatState {
             crate::zoom::set_factor(factor);
         }
         crate::times::set_twelve_hours(display.twelve_hours);
+        crate::i18n::set_language(crate::i18n::Language::from_code(&display.language));
         if display.theme != Default::default() {
             crate::theme::choose(display.theme, cx);
         }

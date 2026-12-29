@@ -12,6 +12,7 @@ use gpui::{Context, Entity, FontWeight, ParentElement as _, Styled as _, Window,
 use gpui_base::input::InputState;
 
 use super::{SettingsEvent, SettingsPanel};
+use crate::i18n::t;
 use crate::icons::{Icon, icon};
 use crate::layout::form_row;
 use crate::state::Account;
@@ -166,13 +167,13 @@ impl SettingsPanel {
         for (value, label, meaning) in [
             (
                 false,
-                "Send read receipts",
-                "People see how far you read, with ticks on their messages",
+                t("read-receipts-send"),
+                t("read-receipts-send-about"),
             ),
             (
                 true,
-                "Keep read receipts private",
-                "Your other devices still know what you read; others do not",
+                t("read-receipts-private"),
+                t("read-receipts-private-about"),
             ),
         ] {
             let on = private == value;
@@ -209,12 +210,12 @@ impl SettingsPanel {
         let read = [
             (
                 true,
-                "Send read receipts",
+                t("read-receipts-send"),
                 "People see how far you read, and you see how far they did",
             ),
             (
                 false,
-                "Do not send read receipts",
+                t("read-receipts-off"),
                 "You do not see either whether people read what you send. Your other devices \
                  still know what you read",
             ),
@@ -222,12 +223,12 @@ impl SettingsPanel {
         let delivered = [
             (
                 true,
-                "Send delivery receipts",
+                t("delivered-receipts-send"),
                 "People see when a message reaches this device, and you see when yours arrive",
             ),
             (
                 false,
-                "Do not send delivery receipts",
+                t("delivered-receipts-off"),
                 "You do not see either when what you send arrives",
             ),
         ];

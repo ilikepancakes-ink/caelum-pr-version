@@ -9,6 +9,7 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::{AnyElement, Context, FontWeight, ParentElement as _, Styled as _, Window, div};
 
 use super::{SettingsPanel, answers, field_with_button};
+use crate::i18n::t;
 use crate::icons::{Icon, icon};
 use crate::state::{Account, WhileAway};
 use crate::theme::{Palette, Type as _};
@@ -334,7 +335,7 @@ impl SettingsPanel {
                                     )
                                     .when(device.current, |d| {
                                         d.child(tag(
-                                            "This device",
+                                            t("page-device"),
                                             palette.brand_wash,
                                             palette.brand,
                                         ))

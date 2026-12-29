@@ -8,6 +8,7 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::{Context, FontWeight, ParentElement as _, Styled as _, Window, div};
 
 use super::{SettingsPanel, field_with_button};
+use crate::i18n::t;
 use crate::layout::chip_row;
 use crate::motion::HoverFadeExt as _;
 use crate::state::Account;
@@ -22,10 +23,10 @@ use crate::zoom::px;
 pub fn presence_choices(protocol: Protocol) -> impl Iterator<Item = (Presence, &'static str)> {
     let can = protocol.capabilities();
     [
-        Some((Presence::Online, "Online")),
-        Some((Presence::Away, "Away")),
+        Some((Presence::Online, t("presence-online"))),
+        Some((Presence::Away, t("presence-away"))),
         can.invisible.then_some((Presence::Offline, "Invisible")),
-        can.busy.then_some((Presence::Busy, "Busy")),
+        can.busy.then_some((Presence::Busy, t("presence-busy"))),
     ]
     .into_iter()
     .flatten()

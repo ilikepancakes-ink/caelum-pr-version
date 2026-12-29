@@ -16,6 +16,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use crate::app::choice_chip;
+use crate::i18n::t;
 use crate::layout::chip_row;
 use crate::zoom::px;
 use caelum_core::{
@@ -547,27 +548,27 @@ impl SettingsPanel {
         let notifies = account.notify_defaults.is_some()
             || chat.background.is_some()
             || self.hooks.running.is_some();
-        let mut entries = vec![entry(Page::Profile, "Profile", Icon::UserRound)];
+        let mut entries = vec![entry(Page::Profile, t("page-profile"), Icon::UserRound)];
         if notifies {
-            entries.push(entry(Page::Notifications, "Notifications", Icon::Bell));
+            entries.push(entry(Page::Notifications, t("notifications"), Icon::Bell));
         }
-        entries.push(entry(
-            Page::Privacy,
-            "Privacy and security",
-            Icon::ShieldCheck,
-        ));
+        entries.push(entry(Page::Privacy, t("page-privacy"), Icon::ShieldCheck));
         if matrix {
-            entries.push(entry(Page::Sessions, "Sessions", Icon::MonitorSmartphone));
+            entries.push(entry(
+                Page::Sessions,
+                t("page-sessions"),
+                Icon::MonitorSmartphone,
+            ));
         }
-        entries.push(entry(Page::Account, "Account", Icon::KeyRound));
+        entries.push(entry(Page::Account, t("page-account"), Icon::KeyRound));
         vec![
             Group {
                 label: Some(account.user_id.clone().into()),
                 entries,
             },
             Group {
-                label: Some("This device".into()),
-                entries: vec![entry(Page::App, "This app", Icon::SlidersHorizontal)],
+                label: Some(t("page-device").into()),
+                entries: vec![entry(Page::App, t("page-app"), Icon::SlidersHorizontal)],
             },
         ]
     }
@@ -587,15 +588,15 @@ impl SettingsPanel {
         let mut sections = Vec::new();
         match page {
             Page::Profile => sections.push((
-                "How others see you",
+                t("part-profile"),
                 self.render_profile(account, palette, window, cx),
             )),
             Page::Notifications => {
                 if let Some(defaults) = &account.notify_defaults {
                     let content = self.render_notifications(defaults, palette, window, cx);
-                    sections.push(("What notifies you", content));
+                    sections.push((t("part-notifies"), content));
                 }
-                let closed = "While the app is closed";
+                let closed = t("part-closed");
                 if let Some(running) = &self.hooks.running {
                     let state = (running.state)();
                     sections.push((closed, self.render_running(state, palette, cx)));
@@ -607,7 +608,7 @@ impl SettingsPanel {
             Page::Privacy => {
                 if account.crypto.status.is_some() {
                     sections.push((
-                        "Encryption and recovery",
+                        t("part-encryption"),
                         self.render_encryption(account, palette, cx),
                     ));
                     // A device that is not verified could send nothing.
@@ -619,64 +620,67 @@ impl SettingsPanel {
                         && (verified || account.crypto.verified_only)
                     {
                         let recipients = self.render_key_recipients(account, palette, cx);
-                        sections.push(("Who can read encrypted messages", recipients));
+                        sections.push((t("part-key-recipients"), recipients));
                     }
                     if account.protocol.capabilities().key_files {
                         let keys = self.render_keys(account, palette, window, cx);
-                        sections.push(("Message keys", keys));
+                        sections.push((t("part-keys"), keys));
                     }
                 }
                 if matrix {
-                    sections.push(("Read receipts", self.render_privacy(account, palette, cx)));
+                    sections.push((
+                        t("part-read-receipts"),
+                        self.render_privacy(account, palette, cx),
+                    ));
                 }
                 if let Some(receipts) = account.privacy.receipts {
                     let [read, delivered] = self.render_receipts(receipts, palette, cx);
-                    sections.push(("Read receipts", read));
-                    sections.push(("Delivery receipts", delivered));
+                    sections.push((t("part-read-receipts"), read));
+                    sections.push((t("part-delivered-receipts"), delivered));
                 }
                 if let Some(rules) = &account.privacy.invite_rules {
                     let content = self.render_invitations(rules, palette, window, cx);
-                    sections.push(("Invitations", content));
+                    sections.push((t("part-invitations"), content));
                 }
                 if let Some(chosen) = account.privacy.media_previews {
                     let content = self.render_pictures(chosen, palette, cx);
-                    sections.push(("Pictures and videos", content));
+                    sections.push((t("part-pictures"), content));
                 }
                 sections.push((
                     if matrix {
-                        "Ignored people"
+                        t("part-ignored")
                     } else {
-                        "Blocked people"
+                        t("part-blocked")
                     },
                     self.render_ignored(account, palette, cx),
                 ));
                 if let Some(lists) = &account.privacy.policy_lists {
                     let content = self.render_policy_lists(lists, palette, window, cx);
-                    sections.push(("Lists of people to keep away from", content));
+                    sections.push((t("part-lists"), content));
                 }
             }
             Page::Sessions => {
                 sections.push((
-                    "Where you are signed in",
+                    t("part-sessions"),
                     self.render_sessions(account, palette, window, cx),
                 ));
                 if let Some(state) = &account.crypto.while_away {
                     let content = self.render_while_away(state, palette, window, cx);
-                    sections.push(("While you are signed out everywhere", content));
+                    sections.push((t("part-signed-out"), content));
                 }
                 // The server's own page ends the sessions made on it.
                 if account.login.page.clone().flatten().is_none() {
                     let content = self.render_sign_out_everywhere(account, palette, cx);
-                    sections.push(("Sign out everywhere", content));
+                    sections.push((t("part-sign-out-everywhere"), content));
                 }
             }
             Page::Account => {
                 if matrix {
                     let content = self.render_addresses(account, palette, window, cx);
-                    sections.push(("Email and phone", content));
+                    sections.push((t("part-addresses"), content));
                 }
                 sections.push((
-                    "Password",
+                    t("part-password"),
                     self.render_password(account, palette, window, cx),
                 ));
                 if let Some(support) = &account.support {
@@ -686,34 +690,32 @@ impl SettingsPanel {
                         Standing::Good => sections.len(),
                         Standing::Suspended | Standing::Locked => 0,
                     };
-                    sections.insert(place, ("Help from your server", content));
+                    sections.insert(place, (t("part-support"), content));
                 }
                 sections.push((
-                    "Delete account",
+                    t("part-delete"),
                     self.render_close_account(account, palette, window, cx),
                 ));
             }
             Page::App => {
-                sections.push(("Theme", self.render_theme(palette, cx)));
-                sections.push(("Size", self.render_size(palette, cx)));
+                sections.push((t("part-theme"), self.render_theme(palette, cx)));
+                sections.push((t("part-size"), self.render_size(palette, cx)));
                 // Phones have no room for the roomy ones.
                 if !narrow {
-                    sections.push(("Messages", self.render_density(palette, cx)));
+                    sections.push((t("part-messages"), self.render_density(palette, cx)));
                 }
-                sections.push(("Conversation list", self.render_list_style(palette, cx)));
-                sections.push(("Clock", self.render_clock(palette, cx)));
-                sections.push((
-                    "Account avatar on this device",
-                    self.render_color(account, palette, cx),
-                ));
+                sections.push((t("part-list"), self.render_list_style(palette, cx)));
+                sections.push((t("part-clock"), self.render_clock(palette, cx)));
+                sections.push((t("part-avatar"), self.render_color(account, palette, cx)));
                 if matrix {
                     let content = self.render_search_depth(account, palette, cx);
-                    sections.push(("Message search", content));
+                    sections.push((t("part-search"), content));
                 }
                 if self.hooks.passphrase_changed.is_some() {
-                    sections.push(("Passphrase", self.render_lock(palette, window, cx)));
+                    sections.push((t("part-passphrase"), self.render_lock(palette, window, cx)));
                 }
-                sections.push(("About", self.render_about(palette, cx)));
+                sections.push((t("part-language"), self.render_language(palette, cx)));
+                sections.push((t("part-about"), self.render_about(palette, cx)));
             }
         }
         sections
@@ -772,7 +774,7 @@ impl Render for SettingsPanel {
         let pick = this.clone();
         let pages = Pages {
             id: "settings",
-            title: "Settings".into(),
+            title: t("settings").into(),
             groups: self.pages(account, chat),
             chosen: self.page,
             narrow,
