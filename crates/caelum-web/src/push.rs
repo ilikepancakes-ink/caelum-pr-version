@@ -19,7 +19,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-use caelum_core::{PushEndpoint, PushKeys};
+use caelum_core::{Protocol, PushEndpoint, PushKeys};
 use caelum_ui::{
     ANSWER_ACTION, DECLINE_ACTION, NotificationAction, NotificationResponse, PushHooks,
 };
@@ -260,7 +260,7 @@ impl WebPush {
         }
         // Caelum is open now: what it said while closed is out of date.
         close(registration.clone(), None).await;
-        let (key, gateway) = if account.starts_with("mx-") {
+        let (key, gateway) = if caelum_core::app().protocol == Protocol::Matrix {
             let Some(gateway) = matrix_gateway() else {
                 return Ok(Some(None));
             };
