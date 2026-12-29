@@ -76,6 +76,9 @@ struct Scheme {
     border_control: Rgba,
     fill_hover: Rgba,
     fill_selected: Rgba,
+    /// The same on `surface_raised`, which `fill_selected` is too close to in
+    /// the dark.
+    fill_selected_raised: Rgba,
     fill_avatar: Rgba,
     fill_skeleton: Rgba,
     accent: Rgba,
@@ -115,6 +118,7 @@ const fn light(accent: u32) -> Scheme {
         border_control: solid(G400),
         fill_hover: Rgba(0x141415, 0.05),
         fill_selected: solid(G150),
+        fill_selected_raised: solid(G150),
         fill_avatar: solid(G250),
         fill_skeleton: solid(G100),
         accent: solid(accent),
@@ -149,6 +153,7 @@ const fn dark(accent: u32) -> Scheme {
         border_control: solid(G450),
         fill_hover: Rgba(0xFFFFFF, 0.06),
         fill_selected: solid(G700),
+        fill_selected_raised: solid(0x434348),
         fill_avatar: solid(G600),
         fill_skeleton: solid(G700),
         accent: solid(accent),
@@ -489,6 +494,8 @@ pub struct Palette {
     pub border_control: Hsla,
     pub fill_hover: Hsla,
     pub fill_selected: Hsla,
+    /// The same on `elevated`.
+    pub fill_selected_raised: Hsla,
     /// Behind the initials of a room.
     pub avatar: Hsla,
     pub accent_subtle: Hsla,
@@ -600,6 +607,7 @@ impl Palette {
             border_control: color(s.border_control),
             fill_hover: color(s.fill_hover),
             fill_selected: color(s.fill_selected),
+            fill_selected_raised: color(s.fill_selected_raised),
             avatar: color(s.fill_avatar),
             accent_subtle: color(s.accent_subtle),
             danger_subtle: color(s.danger_subtle),
@@ -779,6 +787,14 @@ mod tests {
             for ink in [p.foreground, p.muted_foreground, p.faint] {
                 assert!(ratio(ink, p.fill_selected) >= 4.5, "dark={dark}");
             }
+            for ink in [p.foreground, p.muted_foreground] {
+                assert!(ratio(ink, p.fill_selected_raised) >= 4.5, "dark={dark}");
+            }
+            // The arrow keys move it, so it has to be seen without a pointer.
+            assert!(
+                ratio(p.fill_selected_raised, p.elevated) >= 1.3,
+                "dark={dark}"
+            );
             for fill in [p.primary, p.primary_hover, p.primary_pressed] {
                 assert!(ratio(p.primary_foreground, fill) >= 4.5, "dark={dark}");
             }

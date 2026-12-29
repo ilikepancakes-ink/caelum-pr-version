@@ -858,9 +858,10 @@ impl CaelumApp {
                 )
             }
         };
-        let rest = match chosen {
-            true => palette.fill_selected,
-            false => gpui::transparent_black(),
+        // The chosen one stays so under the pointer.
+        let (rest, hover) = match chosen {
+            true => (palette.fill_selected_raised, palette.fill_selected_raised),
+            false => (gpui::transparent_black(), palette.fill_hover),
         };
         Button::new((id, ix))
             .accessibility_label(label)
@@ -875,7 +876,7 @@ impl CaelumApp {
             .min_h(target_size(space::FIELD))
             .rounded(px(6.))
             .cursor_pointer()
-            .hover_fade(rest, palette.fill_hover)
+            .hover_fade(rest, hover)
             .child(picture)
             .child(
                 div()
