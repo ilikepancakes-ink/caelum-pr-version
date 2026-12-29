@@ -106,7 +106,7 @@ fn reach_note(search: &Search) -> Option<String> {
 impl CaelumApp {
     /// Shows the search of the open conversation, its field focused.
     pub(super) fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.selected = None;
+        self.menus.message = None;
         self.open.emoji = None;
         self.chat.update(cx, |chat, cx| chat.open_search(cx));
         self.fields.search.update(cx, |input, cx| {

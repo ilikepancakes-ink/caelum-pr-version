@@ -35,7 +35,7 @@ impl CaelumApp {
         cx: &Context<Self>,
     ) -> Option<gpui::Div> {
         let chat = self.chat.read(cx);
-        let account = chat.active()?.server_accounts.get(user)?;
+        let account = chat.active()?.people.server_accounts.get(user)?;
         let part = div().flex().flex_col().gap_2();
         let asked = self.open.confirm.as_ref().filter(
             |asked| matches!(asked, Confirm::Suspend(of) | Confirm::Lock(of) if of == user),

@@ -115,14 +115,14 @@ fn system_back_unwinds_one_layer_at_a_time(cx: &mut TestAppContext) {
     assert!(!changes.try_recv().unwrap());
 
     chat.update(&mut cx, |chat, cx| {
-        chat.accounts[0].recovery = crate::state::RecoveryTask::NewKey("test key".into());
+        chat.accounts[0].crypto.recovery = crate::state::RecoveryTask::NewKey("test key".into());
         cx.notify();
     });
     draw(&mut cx);
     assert!(changes.try_recv().unwrap());
     back(&mut cx);
     assert!(chat.read_with(&cx, |chat, _| matches!(
-        chat.accounts[0].recovery,
+        chat.accounts[0].crypto.recovery,
         crate::state::RecoveryTask::NewKey(_)
     )));
     assert!(changes.is_empty());
@@ -1708,7 +1708,7 @@ fn an_attached_file_goes_with_the_text_as_its_caption(cx: &mut TestAppContext) {
     let [one, two] = paths;
     assert_eq!(captions, [(one, String::new()), (two, "both".into())]);
     app.read_with(&cx, |app, cx| {
-        assert!(app.along.attached.is_empty() && app.written(cx).is_empty());
+        assert!(app.writing.along.attached.is_empty() && app.written(cx).is_empty());
     });
 }
 
@@ -1852,9 +1852,9 @@ fn several_files_are_picked_at_once_and_pictures_show(cx: &mut TestAppContext) {
             let picture = file.picture.as_ref()?.read(cx).cover(files::TILE);
             Some(picture.is_some())
         };
-        let shown: Vec<_> = app.along.attached.iter().map(shows).collect();
+        let shown: Vec<_> = app.writing.along.attached.iter().map(shows).collect();
         assert_eq!(shown, [Some(true), Some(false), None]);
-        assert_eq!(app.along.attached[2].size, Some(6));
+        assert_eq!(app.writing.along.attached[2].size, Some(6));
     });
     press(&mut cx, "detach-1");
     app.update_in(&mut cx, |app, window, cx| app.send(window, cx));
@@ -1947,7 +1947,7 @@ fn attached_files_stay_out_of_other_conversations(cx: &mut TestAppContext) {
         chat.notification_opened(id, ConversationId("!b:example.org".into()), None, cx)
     });
     cx.run_until_parked();
-    assert!(app.read_with(&cx, |app, _| app.along.attached.is_empty()));
+    assert!(app.read_with(&cx, |app, _| app.writing.along.attached.is_empty()));
 }
 
 #[gpui::test]
@@ -2765,7 +2765,7 @@ fn a_link_to_a_room_shows_it_first_unless_the_user_is_in_it(cx: &mut TestAppCont
     chat.update(&mut cx, |chat, cx| {
         assert_eq!(chat.active_conversation.as_ref(), Some(&a));
         chat.join_previewed(None, cx);
-        assert!(chat.previewed.is_none());
+        assert!(chat.pages.previewed.is_none());
     });
     assert!(matches!(
         &room_commands(&rx)[..],
@@ -2790,7 +2790,7 @@ fn a_link_to_a_room_shows_it_first_unless_the_user_is_in_it(cx: &mut TestAppCont
     follow(&mut cx);
     answer(&mut cx, true);
     chat.read_with(&cx, |chat, _| {
-        assert!(chat.previewed.is_none());
+        assert!(chat.pages.previewed.is_none());
         assert_eq!(chat.active_conversation.as_ref(), Some(&b));
     });
     assert_eq!(finds(&rx), 1);
@@ -2814,7 +2814,7 @@ fn a_link_to_a_person_shows_them_before_a_chat_starts(cx: &mut TestAppContext) {
         });
     }
     app.update_in(&mut cx, |app, window, cx| app.system_back(window, cx));
-    assert!(chat.read_with(&cx, |chat, _| chat.previewed_person.is_none()));
+    assert!(chat.read_with(&cx, |chat, _| chat.pages.previewed_person.is_none()));
 }
 
 #[gpui::test]
@@ -2990,11 +2990,11 @@ fn the_link_the_app_was_opened_with_waits_for_an_account(cx: &mut TestAppContext
     let shown = |cx: &mut VisualTestContext, event| {
         chat.update(cx, |chat, cx| chat.apply_test_event(id.clone(), event, cx));
         cx.run_until_parked();
-        chat.read_with(cx, |chat, _| chat.previewed_person.clone())
+        chat.read_with(cx, |chat, _| chat.pages.previewed_person.clone())
     };
     shown(&mut cx, BackendEvent::Disconnected("no network".into()));
     app.update_in(&mut cx, |app, window, cx| {
-        app.link_to_follow = Some(ChatLink::Person("@bo:example.org".into()));
+        app.from_outside.link = Some(ChatLink::Person("@bo:example.org".into()));
         app.follow_waiting_link(window, cx);
     });
     let trying = BackendEvent::Status("Connecting…".into());
@@ -3031,7 +3031,13 @@ fn what_is_shared_goes_into_the_composer_of_a_conversation(cx: &mut TestAppConte
     });
     draw(&mut cx);
     let holds = |app: &CaelumApp, cx: &gpui::App| {
-        let files: Vec<_> = app.along.attached.iter().map(|f| f.path.clone()).collect();
+        let files: Vec<_> = app
+            .writing
+            .along
+            .attached
+            .iter()
+            .map(|f| f.path.clone())
+            .collect();
         (app.composer.read(cx).value().to_string(), files)
     };
     app.read_with(&cx, |app, cx| {
@@ -3053,7 +3059,7 @@ fn what_is_shared_goes_into_the_composer_of_a_conversation(cx: &mut TestAppConte
         app.shared_with(another, window, cx);
         assert_eq!(app.back_target(cx), Some(BackTarget::Switcher));
         app.system_back(window, cx);
-        assert!(!app.switcher.shown && app.to_share.is_none());
+        assert!(!app.switcher.shown && app.from_outside.shared.is_none());
         assert_eq!(app.back_target(cx), Some(BackTarget::Chat));
     });
 }
@@ -3148,7 +3154,10 @@ fn a_room_is_shown_before_it_is_joined(cx: &mut TestAppContext) {
     };
     let answered = |cx: &VisualTestContext| {
         chat.read_with(cx, |chat, _| {
-            chat.previewed.as_ref().is_some_and(|p| p.result.is_some())
+            chat.pages
+                .previewed
+                .as_ref()
+                .is_some_and(|p| p.result.is_some())
         })
     };
     answer(&mut cx, "#dogs:example.org");
@@ -3463,7 +3472,7 @@ fn a_space_takes_new_rooms_and_changes(cx: &mut TestAppContext) {
         app.start_space_edit(crate::state::SpaceEdit::Order, window, cx);
     });
     chat.update(&mut cx, |chat, cx| {
-        let listing = chat.space_rooms.as_mut().unwrap();
+        let listing = chat.pages.space_rooms.as_mut().unwrap();
         listing.rooms.push(SpaceChild {
             id: b.clone(),
             name: "B".into(),
@@ -3474,7 +3483,7 @@ fn a_space_takes_new_rooms_and_changes(cx: &mut TestAppContext) {
         chat.move_space_room(&b, true, cx);
         chat.move_space_room(&b, false, cx);
         chat.suggest_space_room(&b, true, cx);
-        let listing = chat.space_rooms.as_ref().unwrap();
+        let listing = chat.pages.space_rooms.as_ref().unwrap();
         assert!(listing.rooms[1].id == b && listing.rooms[1].suggested);
     });
     draw(&mut cx);
@@ -3490,7 +3499,7 @@ fn a_space_takes_new_rooms_and_changes(cx: &mut TestAppContext) {
     for (ticked, expected) in [(true, Some(space.id.clone())), (false, None)] {
         app.update_in(&mut cx, |app, window, cx| {
             app.open_add_box(AddBox::Create, window, cx);
-            app.create_in_space = ticked;
+            app.add.in_space = ticked;
             app.fields
                 .create_name
                 .update(cx, |s, cx| s.set_value("New", window, cx));
@@ -3508,7 +3517,7 @@ fn a_space_takes_new_rooms_and_changes(cx: &mut TestAppContext) {
     ] {
         app.update_in(&mut cx, |app, window, cx| {
             app.open_add_box(kind, window, cx);
-            app.create_in_space = false;
+            app.add.in_space = false;
         });
         draw(&mut cx);
         app.update_in(&mut cx, |app, window, cx| {
@@ -3631,7 +3640,7 @@ fn a_space_three_levels_down_opens_as_a_space(cx: &mut TestAppContext) {
         assert_eq!(shown, [ConversationId("!a:example.org".into())]);
         app.open_known(deep.id.clone(), window, cx);
         let chat = app.chat.read(cx);
-        assert_eq!(chat.space_rooms.as_ref().unwrap().space, deep.id);
+        assert_eq!(chat.pages.space_rooms.as_ref().unwrap().space, deep.id);
         assert_eq!(chat.active_conversation, None);
     });
     assert!(matches!(
@@ -3744,7 +3753,7 @@ fn only_changed_room_settings_are_saved(cx: &mut TestAppContext) {
     app.update(&mut cx, |app, cx| app.save_room_form(cx));
     assert_eq!(room_commands(&rx).len(), 1);
     event(&mut cx, saved(Ok(())));
-    assert!(chat.read_with(&cx, |chat, _| chat.room_form.is_none()));
+    assert!(chat.read_with(&cx, |chat, _| chat.pages.room_form.is_none()));
     assert!(app.read_with(&cx, |app, _| app.rooms.form.is_none()));
 }
 
@@ -4662,7 +4671,7 @@ fn an_address_is_linked_from_the_settings(cx: &mut TestAppContext) {
     assert!(sent().is_empty());
     let linking = |cx: &mut VisualTestContext| {
         chat.update(cx, |chat, _| {
-            chat.account(&account).unwrap().linking.clone()
+            chat.account(&account).unwrap().login.linking.clone()
         })
     };
     assert!(linking(&mut cx).error().is_some());
@@ -4839,7 +4848,7 @@ fn messages_from_while_signed_out_are_kept_with_the_recovery_key(cx: &mut TestAp
     let now = |cx: &mut VisualTestContext| {
         draw(cx);
         chat.read_with(cx, |chat, _| {
-            chat.account(&account).unwrap().while_away.clone()
+            chat.account(&account).unwrap().crypto.while_away.clone()
         })
     };
     let hear = |cx: &mut VisualTestContext, state| {
@@ -5031,7 +5040,7 @@ fn only_members_in_sight_are_built_and_pictured(cx: &mut TestAppContext) {
     });
     draw(&mut cx);
     assert!(asked(&rx).len() < 60);
-    let handle = app.read_with(&cx, |app, _| app.members_keep.handle.clone());
+    let handle = app.read_with(&cx, |app, _| app.keeps.members.handle.clone());
     assert!(
         handle.max_offset().y > gpui::px(4900. * 44.),
         "room for all"
@@ -5392,7 +5401,7 @@ fn a_right_click_or_a_held_touch_opens_a_rows_menu(cx: &mut TestAppContext) {
             draw(cx);
             app.update(cx, |app, cx| {
                 if let Some((MenuKind::Row, _)) = app.open.menu.take() {
-                    rows.extend(app.menu_row.clone().map(|id| id.0));
+                    rows.extend(app.menus.row.clone().map(|id| id.0));
                 }
                 cx.notify();
             });
@@ -5667,7 +5676,7 @@ fn a_shorter_message_lifetime_is_asked_about_first(cx: &mut TestAppContext) {
     assert!(has(&mut cx, limits, Some(7)));
     room_commands(&rx);
     let sent = |cx: &mut VisualTestContext, press: &'static str| {
-        let handle = app.read_with(cx, |app, _| app.settings_keep.handle.clone());
+        let handle = app.read_with(cx, |app, _| app.keeps.settings.handle.clone());
         let find = |cx: &mut VisualTestContext| cx.debug_bounds(press).expect(press).center();
         let mut at = find(cx);
         if press.starts_with("lifetime") {
@@ -5793,13 +5802,13 @@ fn every_new_conversation_starts_at_the_pencil(cx: &mut TestAppContext) {
     }
     press(&mut cx, "new-chat");
     press(&mut cx, "menu-directory");
-    assert!(chat.read_with(&cx, |chat, _| chat.directory.is_some()));
+    assert!(chat.read_with(&cx, |chat, _| chat.pages.directory.is_some()));
     // Whoever has no address to join is shown there, too.
     press(&mut cx, "page-close");
     press(&mut cx, "new-chat");
     press(&mut cx, "menu-join");
     press(&mut cx, "add-box-browse");
-    assert!(chat.read_with(&cx, |chat, _| chat.directory.is_some()));
+    assert!(chat.read_with(&cx, |chat, _| chat.pages.directory.is_some()));
     assert_ne!(target(&cx), Some(BackTarget::AddBox));
 }
 
@@ -6188,7 +6197,7 @@ fn whom_to_turn_to_about_the_server_is_shown(cx: &mut TestAppContext) {
     assert_eq!(cx.opened_url().as_deref(), Some("https://example.org/help"));
     press("support-address-0", &mut cx);
     assert!(cx.debug_bounds("support-address-0").is_none(), "it closed");
-    let shown = chat.read_with(&cx, |chat, _| chat.previewed_person.clone());
+    let shown = chat.read_with(&cx, |chat, _| chat.pages.previewed_person.clone());
     assert_eq!(shown.as_deref(), Some("@admin:example.org"));
 }
 
@@ -6498,7 +6507,7 @@ fn shortcuts_work_when_nothing_has_focus(cx: &mut TestAppContext) {
     });
     draw(&mut cx);
     app.update(&mut cx, |app, cx| {
-        app.add_box = None;
+        app.add.dialog = None;
         cx.notify();
     });
     draw(&mut cx);
@@ -6557,7 +6566,7 @@ fn a_member_to_mention_is_chosen_with_the_arrows(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("enter");
     assert_eq!(text(&cx), "Anya");
     app.read_with(&cx, |app, _| {
-        assert_eq!(app.along.mentions.last().unwrap().name, "Anya")
+        assert_eq!(app.writing.along.mentions.last().unwrap().name, "Anya")
     });
 
     open(&mut cx);
@@ -7221,7 +7230,11 @@ fn the_message_under_the_pointer_has_buttons(cx: &mut TestAppContext) {
     draw(&mut cx);
     press(&mut cx, "bar-reply-m2");
     let answers = app.read_with(&cx, |app, _| {
-        app.along.replying_to.as_ref().map(|(id, _)| id.clone())
+        app.writing
+            .along
+            .replying_to
+            .as_ref()
+            .map(|(id, _)| id.clone())
     });
     assert_eq!(answers.as_deref(), Some("$m2"));
     assert!(shown(&mut cx, "bar-reply-m2").is_none());
@@ -7259,7 +7272,11 @@ fn pulling_a_message_aside_answers_it(cx: &mut TestAppContext) {
     unread_room(&app, &chat, &id, (4, 0), &mut cx);
     let answers = |cx: &VisualTestContext| {
         app.read_with(cx, |app, _| {
-            app.along.replying_to.as_ref().map(|(id, _)| id.clone())
+            app.writing
+                .along
+                .replying_to
+                .as_ref()
+                .map(|(id, _)| id.clone())
         })
     };
     let at = shown(&mut cx, "msg-content-m2").unwrap().center();
@@ -7327,16 +7344,20 @@ fn what_goes_along_with_a_draft_waits_with_it(cx: &mut TestAppContext) {
     app.update_in(&mut cx, |app, window, cx| {
         app.attach_paths(std::slice::from_ref(&file), cx);
         app.reply_to(&message, window, cx);
-        app.along.mentions.push(bo.clone());
+        app.writing.along.mentions.push(bo.clone());
     });
     open(&mut cx, &a);
     app.read_with(&cx, |app, cx| {
-        assert!(app.along.attached.is_empty());
-        assert!(app.along.replying_to.is_none());
-        assert!(app.along.mentions.is_empty());
+        assert!(app.writing.along.attached.is_empty());
+        assert!(app.writing.along.replying_to.is_none());
+        assert!(app.writing.along.mentions.is_empty());
         let key = (id.clone(), b.clone(), None);
         assert_eq!(app.chat.read(cx).draft(&key), None, "it has no text");
-        let waits = app.set_aside.get(&key).and_then(|along| along.waits());
+        let waits = app
+            .writing
+            .set_aside
+            .get(&key)
+            .and_then(|along| along.waits());
         assert_eq!(waits.as_deref(), Some("1 file"));
     });
     open(&mut cx, &b);
@@ -7362,7 +7383,7 @@ fn what_goes_along_with_a_draft_waits_with_it(cx: &mut TestAppContext) {
     assert_eq!(mentions, [bo]);
     open(&mut cx, &a);
     open(&mut cx, &b);
-    app.read_with(&cx, |app, _| assert!(app.along.attached.is_empty()));
+    app.read_with(&cx, |app, _| assert!(app.writing.along.attached.is_empty()));
 }
 
 /// Correcting a message puts what was being written aside, reply and all.
@@ -7513,7 +7534,7 @@ fn a_room_looked_up_leads_back_to_what_was_typed(cx: &mut TestAppContext) {
     press(&mut cx, "preview-join");
     draw(&mut cx);
     app.read_with(&cx, |app, _| {
-        assert!(matches!(app.asked, super::add::Asked::Waiting(_)));
+        assert!(matches!(app.add.asked, super::add::Asked::Waiting(_)));
     });
     assert!(shown(&mut cx, "add-box-submit").is_some());
     assert!(matches!(

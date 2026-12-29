@@ -293,7 +293,7 @@ impl CaelumApp {
         palette: &Palette,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let now = account.presence.as_ref();
+        let now = account.profile.presence.as_ref();
         let chips = presence_choices(account.protocol).map(|(presence, label)| {
             let command = AccountCommand::SetPresence(OwnPresence {
                 presence,
@@ -538,7 +538,7 @@ impl CaelumApp {
                 }),
             ));
         }
-        let encrypted_panel = account.security.contains_key(&conversation.id);
+        let encrypted_panel = account.rooms.security.contains_key(&conversation.id);
         if encrypted_panel || conversation.peer.is_some() {
             items.push(MenuItem::action(
                 "menu-security",
@@ -583,7 +583,7 @@ impl CaelumApp {
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         let closing = self.open.menu.is_none();
-        let (kind, mut at) = self.open.menu.or(self.menu_last)?;
+        let (kind, mut at) = self.open.menu.or(self.menus.last)?;
         let items = match kind {
             MenuKind::Account => self.account_menu(cx),
             MenuKind::NewChat | MenuKind::NewRoom => {
@@ -1153,10 +1153,10 @@ impl CaelumApp {
                 && !self.open.show_details
                 && !self.media.recording()
                 && self.open.editing.is_none()
-                && self.along.replying_to.is_none()
+                && self.writing.along.replying_to.is_none()
                 && self.open.poll.is_none()
                 && self.open.location.is_none()
-                && self.along.attached.is_empty()
+                && self.writing.along.attached.is_empty()
         };
         // A dialog over it goes first.
         let bare_chat = bare_chat && matches!(self.back_target(cx), Some(BackTarget::Chat));

@@ -61,7 +61,7 @@ impl CaelumApp {
         window.activate_window();
         match chat_link(url) {
             Some(link) => {
-                self.link_to_follow = Some(link);
+                self.from_outside.link = Some(link);
                 self.follow_waiting_link(window, cx);
             }
             None => self.link_leads_nowhere(cx),
@@ -75,7 +75,7 @@ impl CaelumApp {
             .read(cx)
             .active()
             .is_some_and(|a| a.connection == Connection::Online);
-        if ready && let Some(link) = self.link_to_follow.take() {
+        if ready && let Some(link) = self.from_outside.link.take() {
             self.adding_account = false;
             self.settings.update(cx, |settings, cx| settings.close(cx));
             self.open_chat_link(link, window, cx);

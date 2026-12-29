@@ -115,6 +115,19 @@ impl SetAside {
     }
 }
 
+/// The text in the composer.
+#[derive(Default)]
+pub(super) struct Writing {
+    /// The conversation or thread it belongs to.
+    pub target: Option<DraftKey>,
+    /// What goes along with it.
+    pub along: Along,
+    /// What waits elsewhere.
+    pub set_aside: SetAside,
+    /// What it was before the edit began, to bring back after.
+    pub before_edit: Option<String>,
+}
+
 /// What the menu of a message shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) enum MenuPage {

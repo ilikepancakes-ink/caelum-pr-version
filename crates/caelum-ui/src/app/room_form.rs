@@ -154,6 +154,7 @@ impl CaelumApp {
         let form = self
             .chat
             .read(cx)
+            .pages
             .room_form
             .as_ref()
             .and_then(|f| f.form.as_ref()?.as_ref().ok());
@@ -193,7 +194,7 @@ impl CaelumApp {
         };
         let changes = ui.changes(cx);
         self.chat.update(cx, |chat, cx| {
-            let Some(form) = chat.room_form.as_mut().filter(|f| !f.saving) else {
+            let Some(form) = chat.pages.room_form.as_mut().filter(|f| !f.saving) else {
                 return;
             };
             if changes.is_empty() {
@@ -227,7 +228,7 @@ impl CaelumApp {
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         let chat = self.chat.read(cx);
-        let state = chat.room_form.as_ref()?;
+        let state = chat.pages.room_form.as_ref()?;
         let name = chat
             .active()
             .and_then(|a| a.conversations.get(&state.conversation))

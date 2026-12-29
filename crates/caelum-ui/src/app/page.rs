@@ -50,7 +50,7 @@ impl CaelumApp {
     ) -> Option<AnyElement> {
         let chat = self.chat.read(cx);
         let account = chat.active()?;
-        let page = match (&chat.space_rooms, &chat.directory) {
+        let page = match (&chat.pages.space_rooms, &chat.pages.directory) {
             (Some(listing), _) => self.space_page(account, listing, palette, window, cx),
             (None, Some(directory)) => self.directory_page(account, directory, palette, window, cx),
             (None, None) => return None,

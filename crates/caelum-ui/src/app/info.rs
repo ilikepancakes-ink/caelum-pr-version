@@ -288,7 +288,11 @@ impl CaelumApp {
         let notifications = info
             .section("Notifications".into())
             .child(self.notify_choices(conversation, info.protocol, palette, cx));
-        let chosen = self.chat.read(cx).active().and_then(|a| a.media_previews);
+        let chosen = self
+            .chat
+            .read(cx)
+            .active()
+            .and_then(|a| a.privacy.media_previews);
         let pictures = (chosen.is_some() && conversation.joined()).then(|| {
             info.section("Pictures".into())
                 .child(self.picture_choices(conversation, palette, cx))
@@ -331,8 +335,8 @@ impl CaelumApp {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .track_scroll(&self.info_keep.handle)
-                    .child(self.info_keep.start())
+                    .track_scroll(&self.keeps.info.handle)
+                    .child(self.keeps.info.start())
                     .child(self.render_info_identity(info, cx))
                     .child(self.render_quick_actions(info, cx))
                     .children(self.render_info_encryption(info, cx))
@@ -345,7 +349,7 @@ impl CaelumApp {
                     .children(self.render_info_account(info, cx))
                     .children(self.render_danger(info, window, cx))
                     .child(div().h(px(24.)))
-                    .child(self.info_keep.apply(keyboard)),
+                    .child(self.keeps.info.apply(keyboard)),
             )
             .into_any_element()
     }
@@ -868,7 +872,7 @@ impl CaelumApp {
             .chat
             .read(cx)
             .active()
-            .map(|a| a.ignored.clone())
+            .map(|a| a.privacy.ignored.clone())
             .unwrap_or_default();
         let name = conversation.name.clone();
         let mut chips = word_chip_row().child(

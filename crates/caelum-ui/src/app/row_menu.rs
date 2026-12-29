@@ -25,7 +25,7 @@ impl CaelumApp {
         at: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
-        self.menu_row = Some(id);
+        self.menus.row = Some(id);
         self.open.menu = Some((MenuKind::Row, Bounds::new(at, Default::default())));
         cx.notify();
     }
@@ -41,13 +41,13 @@ impl CaelumApp {
         if self.chat.read(cx).space_can_move(&id) == (false, false) {
             return;
         }
-        self.menu_row = Some(id);
+        self.menus.row = Some(id);
         self.open.menu = Some((MenuKind::Space, Bounds::new(at, Default::default())));
         cx.notify();
     }
 
     pub(super) fn space_menu(&self, cx: &Context<Self>) -> Vec<MenuItem> {
-        let Some(space) = &self.menu_row else {
+        let Some(space) = &self.menus.row else {
             return Vec::new();
         };
         let (up, down) = self.chat.read(cx).space_can_move(space);
@@ -76,7 +76,7 @@ impl CaelumApp {
                 kind,
                 MenuKind::Row | MenuKind::RowNotify | MenuKind::RowLeave
             )
-        }) && self.menu_row.as_ref() == Some(id)
+        }) && self.menus.row.as_ref() == Some(id)
     }
 
     /// Goes to another page of the open menu, where it is.
@@ -99,7 +99,7 @@ impl CaelumApp {
     /// The conversation [`Self::menu_row`].
     fn row_of_menu(&self, cx: &gpui::App) -> Option<Conversation> {
         let account = self.chat.read(cx).active()?;
-        account.conversations.get(self.menu_row.as_ref()?).cloned()
+        account.conversations.get(self.menus.row.as_ref()?).cloned()
     }
 
     /// Closes the menu and has the server do `command`.

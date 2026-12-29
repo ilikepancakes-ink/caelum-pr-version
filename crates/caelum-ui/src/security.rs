@@ -87,7 +87,7 @@ enum Ask {
 }
 
 fn ask(account: &Account) -> Option<Ask> {
-    let status = account.encryption?;
+    let status = account.crypto.status?;
     match (status.device, status.recovery) {
         (DeviceTrust::Unverified, _) => Some(Ask::Verify),
         (DeviceTrust::Verified, RecoveryStatus::Incomplete) => Some(Ask::FinishRecovery),
@@ -124,7 +124,7 @@ impl SecurityPanel {
             cx.observe_in(&chat, window, |this, chat, window, cx| {
                 let chat = chat.read(cx);
                 // A reset waiting for approval opens its page in the browser.
-                let url = chat.accounts.iter().find_map(|a| match &a.recovery {
+                let url = chat.accounts.iter().find_map(|a| match &a.crypto.recovery {
                     RecoveryTask::ResetApproval(url) => Some(url.clone()),
                     _ => None,
                 });
@@ -134,7 +134,7 @@ impl SecurityPanel {
                     .and_then(|id| chat.account(id))
                     .is_some_and(|a| {
                         matches!(
-                            a.recovery,
+                            a.crypto.recovery,
                             RecoveryTask::ResetPassword { .. }
                                 | RecoveryTask::Grant(LoginGrant::Password { .. })
                         )
@@ -249,7 +249,7 @@ impl SecurityPanel {
     ) -> Option<AnyElement> {
         let ask = ask(account)?;
         let id = account.id.clone();
-        let (text, action): (SharedString, &'static str) = match (ask, &account.recovery) {
+        let (text, action): (SharedString, &'static str) = match (ask, &account.crypto.recovery) {
             (Ask::SetUpRecovery, RecoveryTask::Enabling) => ("Setting up recovery…".into(), ""),
             (Ask::SetUpRecovery, RecoveryTask::Failed(reason)) if this.read(cx).open.is_none() => {
                 (format!("Recovery setup failed: {reason}").into(), "Retry")
@@ -457,7 +457,7 @@ impl SecurityPanel {
         self.chat.update(cx, |chat, cx| {
             let granting = chat
                 .account(&account)
-                .is_some_and(|a| matches!(a.recovery, RecoveryTask::Grant(_)));
+                .is_some_and(|a| matches!(a.crypto.recovery, RecoveryTask::Grant(_)));
             match granting {
                 true => chat.login_grant(&account, GrantAction::Password(password), cx),
                 false => chat.reset_recovery(&account, Some(password), None, cx),
@@ -505,11 +505,11 @@ impl SecurityPanel {
     pub fn dialog_account<'a>(&self, chat: &'a ChatState) -> Option<&'a Account> {
         chat.accounts
             .iter()
-            .find(|a| a.verification.is_some())
+            .find(|a| a.crypto.verification.is_some())
             .or_else(|| {
                 chat.accounts
                     .iter()
-                    .find(|a| matches!(a.recovery, RecoveryTask::NewKey(_)))
+                    .find(|a| matches!(a.crypto.recovery, RecoveryTask::NewKey(_)))
             })
             .or_else(|| self.open.as_ref().and_then(|id| chat.account(id)))
     }
@@ -518,7 +518,7 @@ impl SecurityPanel {
         let Some(account) = self.dialog_account(self.chat.read(cx)) else {
             return;
         };
-        if account.verification.is_some() {
+        if account.crypto.verification.is_some() {
             let id = account.id.clone();
             self.chat
                 .update(cx, |chat, cx| chat.close_verification(&id, cx));
@@ -526,7 +526,7 @@ impl SecurityPanel {
         }
         // Don't interrupt a reset or acknowledge a one-time key on a swipe.
         if matches!(
-            account.recovery,
+            account.crypto.recovery,
             RecoveryTask::NewKey(_) | RecoveryTask::Resetting
         ) {
             return;
@@ -1008,12 +1008,12 @@ impl SecurityPanel {
 
     fn check_grant(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.open.clone() else { return };
-        if !self
-            .chat
-            .read(cx)
-            .account(&id)
-            .is_some_and(|a| matches!(a.recovery, RecoveryTask::Grant(LoginGrant::EnterCode)))
-        {
+        if !self.chat.read(cx).account(&id).is_some_and(|a| {
+            matches!(
+                a.crypto.recovery,
+                RecoveryTask::Grant(LoginGrant::EnterCode)
+            )
+        }) {
             return;
         }
         let value = self.check_input.read(cx).value();
@@ -1485,7 +1485,7 @@ impl SecurityPanel {
         });
         let set_up = recovery == RecoveryStatus::Enabled;
         let ways = self.chat.read(cx).account(&id);
-        let ways = ways.map(|a| a.grant_ways).unwrap_or_default();
+        let ways = ways.map(|a| a.crypto.grant_ways).unwrap_or_default();
         // A token brings no keys along, so that needs none set up.
         let show = ways.show && set_up || ways.token;
         let scan = ways.scan && set_up && self.chat.read(cx).can_scan_qr();
@@ -1582,19 +1582,19 @@ impl Render for SecurityPanel {
         self.narrow = crate::zoom::viewport_width(window) < 440.;
         let current = self.dialog_account(self.chat.read(cx)).map(|account| {
             let id = account.id.clone();
-            if let Some(stage) = account.verification.clone() {
+            if let Some(stage) = account.crypto.verification.clone() {
                 Shown::Verification {
                     account: id,
                     stage,
-                    peer: account.verification_with.clone(),
+                    peer: account.crypto.verification_with.clone(),
                 }
             } else {
-                match account.recovery.clone() {
+                match account.crypto.recovery.clone() {
                     RecoveryTask::NewKey(key) => Shown::NewKey { account: id, key },
                     recovery => Shown::Unlock {
                         account: id,
                         recovery,
-                        encryption: account.encryption,
+                        encryption: account.crypto.status,
                     },
                 }
             }

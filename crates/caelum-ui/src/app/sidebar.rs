@@ -561,7 +561,7 @@ impl CaelumApp {
                 .hash(&mut context);
             let keys: Vec<ConversationId> = rows.iter().map(|r| r.key().clone()).collect();
             let heights: Vec<Pixels> = sizes.iter().map(|s| s.height).collect();
-            self.reorder.borrow_mut().update(
+            self.list_motion.reorder.borrow_mut().update(
                 &keys,
                 &heights,
                 context.finish(),
@@ -611,7 +611,7 @@ impl CaelumApp {
                     .text_color(palette.foreground),
             )
             .when_some(top.map(|t| t.id.clone()), |d, space| {
-                let on = chat.space_rooms.is_some();
+                let on = chat.pages.space_rooms.is_some();
                 d.child(
                     icon_button_in(
                         "browse-space",
@@ -798,14 +798,14 @@ impl CaelumApp {
                     let palette = Palette::get(cx);
                     let now = cx.background_executor().now();
                     let still = cx.reduce_motion();
-                    if !still && this.reorder.borrow().running(now) {
+                    if !still && this.list_motion.reorder.borrow().running(now) {
                         window.request_animation_frame();
                     }
                     range
                         .filter_map(|ix| rows.get(ix).cloned())
                         .map(|row| {
                             let motion = (!still)
-                                .then(|| this.reorder.borrow().motion(row.key(), now))
+                                .then(|| this.list_motion.reorder.borrow().motion(row.key(), now))
                                 .flatten();
                             match row {
                                 SidebarRow::Section { label, add, .. } => {
@@ -1331,7 +1331,11 @@ impl CaelumApp {
     ) -> AnyElement {
         let touch = cfg!(target_os = "android");
         let chat = self.chat.read(cx);
-        let open = chat.space_rooms.as_ref().is_some_and(|l| l.space == id);
+        let open = chat
+            .pages
+            .space_rooms
+            .as_ref()
+            .is_some_and(|l| l.space == id);
         let ink = match open {
             true => palette.foreground,
             false => palette.muted_foreground,
@@ -1414,7 +1418,11 @@ impl CaelumApp {
         let id = conversation.id.clone();
         let request = conversation.contact_request || conversation.invite.is_some();
         let muted = conversation.notify == NotifyLevel::Off;
-        let live = account.live_shares.iter().any(|s| s.conversation == id);
+        let live = account
+            .rooms
+            .live_shares
+            .iter()
+            .any(|s| s.conversation == id);
         // Marked unread reads as unread.
         let unread = conversation.looks_unread() && !muted;
         let person = conversation.kind == ConversationKind::Direct;
@@ -1454,7 +1462,7 @@ impl CaelumApp {
                 let key = (account.id.clone(), conversation.id.clone(), None);
                 chat.draft(&key)
                     .map(|d| d.trim().replace('\n', " "))
-                    .or_else(|| self.set_aside.get(&key)?.waits())
+                    .or_else(|| self.writing.set_aside.get(&key)?.waits())
             })
             .flatten()
             .filter(|d| !d.is_empty());

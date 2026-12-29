@@ -200,7 +200,7 @@ fn a_spaces_buttons_end_in_one_column(cx: &mut TestAppContext) {
         screen.show(|app, window, cx| app.demo_space(demo::space(), window, cx));
         screen.event(demo::space_rooms());
         let rooms = chat.read_with(&screen.cx, |chat, _| {
-            let listing = chat.space_rooms.as_ref().unwrap();
+            let listing = chat.pages.space_rooms.as_ref().unwrap();
             listing
                 .rooms
                 .iter()

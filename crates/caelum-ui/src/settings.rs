@@ -383,7 +383,7 @@ impl SettingsPanel {
                     .open
                     .as_ref()
                     .and_then(|id| chat.read(cx).account(id))
-                    .and_then(|a| match &a.sign_out_needs {
+                    .and_then(|a| match &a.login.sign_out_needs {
                         Some(ResetAuth::Approve(url)) => Some(url.clone()),
                         _ => None,
                     });
@@ -457,8 +457,9 @@ impl SettingsPanel {
                 return;
             };
             (
-                account.display_name.clone().unwrap_or_default(),
+                account.profile.name.clone().unwrap_or_default(),
                 account
+                    .profile
                     .presence
                     .as_ref()
                     .and_then(|p| p.status.clone())
@@ -728,7 +729,7 @@ impl SettingsPanel {
             .open
             .as_ref()
             .and_then(|id| self.chat.read(cx).account(id))
-            .and_then(|a| a.presence.as_ref().map(|p| p.presence));
+            .and_then(|a| a.profile.presence.as_ref().map(|p| p.presence));
         let presence = self.presence.or(current).unwrap_or(Presence::Online);
         let status = self.status.read(cx).value().trim().to_owned();
         self.send(
@@ -1024,6 +1025,7 @@ impl SettingsPanel {
         let written = self.chat.update(cx, |chat, _| {
             chat.accounts.iter_mut().find_map(|account| {
                 match account
+                    .crypto
                     .key_file
                     .take_if(|f| matches!(f, KeyFile::Exported(Ok(_))))
                 {
@@ -1102,8 +1104,8 @@ impl SettingsPanel {
         palette: &Palette,
         cx: &Context<Self>,
     ) -> gpui::Div {
-        let image = account.avatar_image(account.avatar.as_deref());
-        let has = account.avatar.is_some();
+        let image = account.avatar_image(account.profile.avatar.as_deref());
+        let has = account.profile.avatar.is_some();
         div()
             .flex()
             .items_center()
@@ -1157,7 +1159,7 @@ impl SettingsPanel {
     ) -> gpui::Div {
         let muted = palette.muted_foreground;
         let mut column = div().flex().flex_col().gap_3();
-        match &account.account_page {
+        match &account.login.page {
             None => return column.child(div().t_small().text_color(muted).child("Loading…")),
             Some(Some(url)) => {
                 let url = url.clone();
@@ -1196,7 +1198,7 @@ impl SettingsPanel {
         ] {
             column = column.child(text_field(id, label, input, palette, window, cx));
         }
-        let outcome = match (&self.password_problem, &account.password_changed) {
+        let outcome = match (&self.password_problem, &account.login.password_changed) {
             (Some(problem), _) => Some((problem.to_string(), palette.destructive)),
             (None, Some(Err(e))) => Some((e.clone(), palette.destructive)),
             (None, Some(Ok(()))) => Some(("Your password is changed.".to_owned(), palette.brand)),
@@ -1225,7 +1227,7 @@ impl SettingsPanel {
         let muted = palette.muted_foreground;
         let small = |text: SharedString, color| div().t_small().text_color(color).child(text);
         let mut column = div().flex().flex_col().gap_3();
-        match &account.account_page {
+        match &account.login.page {
             None => return column.child(small("Loading…".into(), muted)),
             Some(Some(url)) => {
                 let url = url.clone();
@@ -1245,7 +1247,7 @@ impl SettingsPanel {
             "Your server can use these to let you reset a forgotten password.".into(),
             muted,
         ));
-        match &account.addresses {
+        match &account.login.addresses {
             None => column = column.child(small("Loading…".into(), muted)),
             Some(Err(e)) => {
                 let text = format!("Couldn’t list your addresses: {e}");
@@ -1257,7 +1259,7 @@ impl SettingsPanel {
                 }
             }
         }
-        let linking = &account.linking;
+        let linking = &account.login.linking;
         let working = linking.is_working();
         match linking {
             Linking::Enter { .. } => {
@@ -1506,7 +1508,7 @@ impl SettingsPanel {
     ) -> gpui::Div {
         let muted = palette.muted_foreground;
         let column = div().flex().flex_col().gap_3();
-        let server_page = account.account_page.clone().flatten();
+        let server_page = account.login.page.clone().flatten();
         if !self.deleting {
             let explain = if server_page.is_some() {
                 "Close the account on your server's page. Nobody can sign in to it again."
@@ -1563,7 +1565,7 @@ impl SettingsPanel {
                 window,
                 cx,
             ));
-        if let Some(reason) = &account.delete_failed {
+        if let Some(reason) = &account.login.delete_failed {
             column = column.child(
                 div()
                     .t_small()
@@ -1601,7 +1603,7 @@ impl SettingsPanel {
         window: &Window,
         cx: &Context<Self>,
     ) -> gpui::Div {
-        let current = account.presence.as_ref().map(|p| p.presence);
+        let current = account.profile.presence.as_ref().map(|p| p.presence);
         let chosen = self.presence.or(current);
         let can = account.protocol.capabilities();
         let presences =
@@ -1678,10 +1680,10 @@ impl SettingsPanel {
                         Protocol::Xmpp => "Your contacts and the group chats you are in see it.",
                     }),
             )
-            .when_some(account.time_zone.as_ref(), |d, zone| {
+            .when_some(account.profile.time_zone.as_ref(), |d, zone| {
                 d.child(self.render_time_zone(zone.as_deref(), palette, cx))
             })
-            .when_some(account.shares_calls, |d, shares| {
+            .when_some(account.profile.shares_calls, |d, shares| {
                 d.child(self.render_shares_calls(shares, palette, cx))
             })
     }
@@ -1780,7 +1782,7 @@ impl SettingsPanel {
         palette: &Palette,
         cx: &Context<Self>,
     ) -> gpui::Div {
-        let private = account.private_receipts;
+        let private = account.privacy.private_receipts;
         let mut list = crate::widgets::radio_list();
         for (value, label, meaning) in [
             (
@@ -1837,7 +1839,7 @@ impl SettingsPanel {
                  set up verification cannot read what you send, or hear you in calls",
             ),
         ] {
-            let on = account.verified_only == value;
+            let on = account.crypto.verified_only == value;
             list = list.child(
                 crate::widgets::radio_row(
                     gpui::ElementId::Name(format!("verified-only-{value}").into()),
@@ -2266,9 +2268,9 @@ impl SettingsPanel {
             Some(KeyTransfer::Import(_)) => "Enter the passphrase the file was saved with.",
         };
         column = column.child(div().t_small().text_color(muted).child(text));
-        let working = account.key_file == Some(KeyFile::Working);
+        let working = account.crypto.key_file == Some(KeyFile::Working);
         let Some(transfer) = &self.keys else {
-            let outcome = match &account.key_file {
+            let outcome = match &account.crypto.key_file {
                 Some(KeyFile::Working) => Some(("One moment…".to_owned(), muted)),
                 Some(KeyFile::Exported(Ok(path))) => {
                     let name = path.file_name().unwrap_or_default().to_string_lossy();
@@ -2624,7 +2626,7 @@ impl SettingsPanel {
     ) -> gpui::Div {
         let muted = palette.muted_foreground;
         let mut list = div().flex().flex_col().gap_2();
-        match &account.devices {
+        match &account.login.devices {
             None => {
                 list = list.child(div().t_small().text_color(muted).child("Loading…"));
             }
@@ -2749,7 +2751,12 @@ impl SettingsPanel {
                          with your exported keys.{}",
                         account.user_id,
                         // The server drops all that signing in made.
-                        match account.while_away.as_ref().is_some_and(|away| away.on) {
+                        match account
+                            .crypto
+                            .while_away
+                            .as_ref()
+                            .is_some_and(|away| away.on)
+                        {
                             true =>
                                 " Encrypted messages sent until then won’t be readable. To keep \
                                  those, sign out of your sessions one by one.",
@@ -2881,7 +2888,7 @@ impl SettingsPanel {
                 |this, cx| this.save_device_name(cx),
             ));
         } else if signing_out {
-            let needs = account.sign_out_needs.clone();
+            let needs = account.login.sign_out_needs.clone();
             let mut confirm = div()
                 .flex()
                 .flex_col()
@@ -3049,7 +3056,7 @@ impl SettingsPanel {
     ) -> gpui::Div {
         let mut list = div().flex().flex_col().gap_1();
         let blocks = account.protocol.capabilities().blocks_on_server;
-        if account.ignored.is_empty() {
+        if account.privacy.ignored.is_empty() {
             return list.child(div().t_small().text_color(palette.muted_foreground).child(
                 if blocks {
                     "Nobody. Block someone from a chat's details or a group chat's members; \
@@ -3059,7 +3066,7 @@ impl SettingsPanel {
                 },
             ));
         }
-        for user in &account.ignored {
+        for user in &account.privacy.ignored {
             let id = user.clone();
             list = list.child(
                 div()
@@ -3486,17 +3493,18 @@ impl SettingsPanel {
                 }
             }
             Page::Privacy => {
-                if account.encryption.is_some() {
+                if account.crypto.status.is_some() {
                     sections.push((
                         "Encryption and recovery",
                         self.render_encryption(account, palette, cx),
                     ));
                     // A device that is not verified could send nothing.
                     let verified = account
-                        .encryption
+                        .crypto
+                        .status
                         .is_some_and(|e| e.device == DeviceTrust::Verified);
                     if account.protocol.capabilities().device_exclusion
-                        && (verified || account.verified_only)
+                        && (verified || account.crypto.verified_only)
                     {
                         let recipients = self.render_key_recipients(account, palette, cx);
                         sections.push(("Who can read encrypted messages", recipients));
@@ -3509,11 +3517,11 @@ impl SettingsPanel {
                 if matrix {
                     sections.push(("Read receipts", self.render_privacy(account, palette, cx)));
                 }
-                if let Some(rules) = &account.invite_rules {
+                if let Some(rules) = &account.privacy.invite_rules {
                     let content = self.render_invitations(rules, palette, window, cx);
                     sections.push(("Invitations", content));
                 }
-                if let Some(chosen) = account.media_previews {
+                if let Some(chosen) = account.privacy.media_previews {
                     let content = self.render_pictures(chosen, palette, cx);
                     sections.push(("Pictures and videos", content));
                 }
@@ -3525,7 +3533,7 @@ impl SettingsPanel {
                     },
                     self.render_ignored(account, palette, cx),
                 ));
-                if let Some(lists) = &account.policy_lists {
+                if let Some(lists) = &account.privacy.policy_lists {
                     let content = self.render_policy_lists(lists, palette, window, cx);
                     sections.push(("Lists of people to keep away from", content));
                 }
@@ -3535,12 +3543,12 @@ impl SettingsPanel {
                     "Where you are signed in",
                     self.render_sessions(account, palette, window, cx),
                 ));
-                if let Some(state) = &account.while_away {
+                if let Some(state) = &account.crypto.while_away {
                     let content = self.render_while_away(state, palette, window, cx);
                     sections.push(("While you are signed out everywhere", content));
                 }
                 // The server's own page ends the sessions made on it.
-                if account.account_page.clone().flatten().is_none() {
+                if account.login.page.clone().flatten().is_none() {
                     let content = self.render_sign_out_everywhere(account, palette, cx);
                     sections.push(("Sign out everywhere", content));
                 }
@@ -3787,7 +3795,8 @@ impl SettingsPanel {
         cx: &Context<Self>,
     ) -> gpui::Div {
         let verified = account
-            .encryption
+            .crypto
+            .status
             .is_some_and(|e| e.device == DeviceTrust::Verified);
         let (glyph, color, text) = if verified {
             (Icon::ShieldCheck, palette.brand, "This device is verified.")

@@ -3,8 +3,6 @@
 
 //! Setting the app up: its fields, and what it listens to.
 
-use std::collections::{HashMap, HashSet};
-
 use caelum_core::{AccountId, ChatLink};
 use gpui::{
     App, AppContext as _, Context, Entity, FollowMode, ListAlignment, ListState, Subscription,
@@ -262,40 +260,25 @@ impl CaelumApp {
             open: Default::default(),
             adding_account: false,
             composer,
-            create_private: true,
-            create_in_space: true,
-            add_box: None,
-            asked: Default::default(),
+            add: Default::default(),
             confirm_sign_out: false,
+            menus: Default::default(),
+            keeps: Default::default(),
+            writing: Default::default(),
+            platform: Default::default(),
+            from_outside: Default::default(),
+            list_motion: Default::default(),
             shortcuts: false,
-            selected: None,
-            menu_row: None,
-            info_keep: Default::default(),
-            members_keep: Default::default(),
-            settings_keep: Default::default(),
-            along: Default::default(),
-            set_aside: Default::default(),
-            editing_draft: None,
-            composer_target: None,
-            downloads: HashMap::new(),
             media: Default::default(),
             viewer: None,
             call,
             camera: None,
-            pushing: HashSet::new(),
             show_members: true,
-            kept_alive: None,
             compact: false,
-            link_to_follow: None,
-            to_share: None,
             zoom: zoom::factor(),
-            menu_last: None,
-            list_returned: None,
-            list_covered: false,
             search_debounce: None,
             focus: cx.focus_handle(),
             beneath: Default::default(),
-            reorder: Default::default(),
             _subscriptions: subscriptions,
             _tasks: tasks,
         }
@@ -495,7 +478,7 @@ impl CaelumApp {
         if self.camera.is_some() {
             self.close_camera();
         }
-        let draft = self.composer_target.clone().map(|k| (k, self.written(cx)));
+        let draft = self.writing.target.clone().map(|k| (k, self.written(cx)));
         self.chat.update(cx, |chat, cx| {
             if let Some((key, written)) = draft {
                 chat.set_draft(key, &written);
@@ -531,8 +514,8 @@ impl CaelumApp {
             cx.observe(chat, |this, chat, cx| {
                 // Stay connected in the background while signed in.
                 let signed_in = chat.read(cx).signed_in().next().is_some();
-                if this.kept_alive != Some(signed_in) {
-                    this.kept_alive = Some(signed_in);
+                if this.platform.kept_alive != Some(signed_in) {
+                    this.platform.kept_alive = Some(signed_in);
                     this.hooks.keep_alive(signed_in);
                 }
                 if chat.read(cx).active_conversation.is_none() {
@@ -565,7 +548,7 @@ impl CaelumApp {
                 self.open_linked(conversation.clone(), message.clone(), window, cx)
             }
             ChatEvent::ConversationReady(account) => {
-                if self.asked == super::add::Asked::Waiting(account.clone()) {
+                if self.add.asked == super::add::Asked::Waiting(account.clone()) {
                     self.finish_add_box(window, cx);
                 }
             }
@@ -632,7 +615,7 @@ impl CaelumApp {
             ChatEvent::Arriving(path, file) => self.media_arriving(path, file, cx),
             ChatEvent::Saved(path) => self.saved(path.clone(), cx),
             ChatEvent::SaveFailed(path) => {
-                self.downloads.remove(path);
+                self.platform.downloads.remove(path);
                 self.media_save_failed(path, cx);
             }
             ChatEvent::PushKey(account, key) => {

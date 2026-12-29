@@ -42,7 +42,7 @@ impl CaelumApp {
     ) -> Option<AnyElement> {
         let chat = self.chat.read(cx);
         let account = chat.active()?;
-        let previewed = chat.previewed.as_ref()?;
+        let previewed = chat.pages.previewed.as_ref()?;
         let muted = palette.muted_foreground;
         let line = |text: String| div().t_small().text_color(muted).child(text);
         let fact = |glyph: Icon, text: String| {
@@ -228,7 +228,7 @@ impl CaelumApp {
     ) -> Option<AnyElement> {
         let chat = self.chat.read(cx);
         let account = chat.active()?;
-        let id = chat.previewed_person.clone()?;
+        let id = chat.pages.previewed_person.clone()?;
         let member = chat
             .open_members()
             .and_then(|members| members.iter().find(|m| m.id == id));

@@ -110,7 +110,7 @@ impl CaelumApp {
         if self.open.editing.is_some() {
             self.cancel_editing(window, cx);
         }
-        self.along.replying_to = None;
+        self.writing.along.replying_to = None;
         self.open.location = None;
         let mut draft = PollDraft::new(self, window, cx);
         while draft.answers.len() < poll.answers.len() {

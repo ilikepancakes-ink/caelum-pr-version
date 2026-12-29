@@ -108,8 +108,8 @@ impl ChatState {
             BackendEvent::Disconnected(reason) => account.connection = Connection::Offline(reason),
             BackendEvent::Error(message) => {
                 // A failed verification start leaves its dialog waiting.
-                if account.verification == Some(VerificationStage::Waiting) {
-                    account.verification = None;
+                if account.crypto.verification == Some(VerificationStage::Waiting) {
+                    account.crypto.verification = None;
                 }
                 self.error = Some(message);
             }
@@ -314,11 +314,11 @@ impl ChatState {
                 end,
                 error,
             } => self.past_page((id, conversation, thread), older, end, error, cx),
-            TimelineEvent::LiveShares(shares) => account.live_shares = shares,
+            TimelineEvent::LiveShares(shares) => account.rooms.live_shares = shares,
             TimelineEvent::UnreadThreads { conversation, any } => {
                 match any {
-                    true => account.unread_threads.insert(conversation),
-                    false => account.unread_threads.remove(&conversation),
+                    true => account.rooms.unread_threads.insert(conversation),
+                    false => account.rooms.unread_threads.remove(&conversation),
                 };
             }
             TimelineEvent::HistoryExhausted(conversation) => {
@@ -405,8 +405,8 @@ impl ChatState {
                 self.open_ready_conversation(cx);
             }
             RoomEvent::ConversationReady(conversation) => {
-                self.open_when_listed = Some((id.clone(), conversation, None));
-                self.message_when_open = self.after_joining.take();
+                self.opening.when_listed = Some((id.clone(), conversation, None));
+                self.opening.message = self.opening.after_joining.take();
                 self.open_ready_conversation(cx);
                 cx.emit(ChatEvent::ConversationReady(id));
             }
@@ -433,6 +433,7 @@ impl ChatState {
             }
             RoomEvent::Details(details) => {
                 account
+                    .rooms
                     .details
                     .insert(details.conversation.clone(), *details);
             }
@@ -440,13 +441,13 @@ impl ChatState {
                 conversation,
                 query,
                 members,
-            } => account.member_matches = Some((conversation, query, members)),
+            } => account.rooms.member_matches = Some((conversation, query, members)),
             RoomEvent::Members {
                 conversation,
                 members,
             } => {
                 // Their pictures are asked for as they show.
-                account.members.insert(conversation, members);
+                account.rooms.members.insert(conversation, members);
             }
             RoomEvent::Spaces(spaces) => {
                 account.request_avatars(spaces.iter().filter_map(|s| s.avatar.as_ref()));
@@ -466,6 +467,7 @@ impl ChatState {
                 result,
             } => {
                 if let Some(form) = self
+                    .pages
                     .room_form
                     .as_mut()
                     .filter(|f| is_active && f.conversation == conversation && f.form.is_none())
@@ -478,6 +480,7 @@ impl ChatState {
                 result,
             } => {
                 let open = self
+                    .pages
                     .room_form
                     .as_mut()
                     .filter(|f| is_active && f.conversation == conversation);
@@ -486,7 +489,7 @@ impl ChatState {
                         form.saving = false;
                         form.error = Some(error);
                     }
-                    (Some(_), Ok(())) => self.room_form = None,
+                    (Some(_), Ok(())) => self.pages.room_form = None,
                     // Closed meanwhile: only trouble is worth telling.
                     (None, Err(error)) => {
                         self.set_notice(format!("The settings were not saved: {error}"), cx)
@@ -500,6 +503,7 @@ impl ChatState {
                     account.is_in(preview).then(|| preview.room.id.clone())
                 });
                 if let Some(previewed) = self
+                    .pages
                     .previewed
                     .as_mut()
                     .filter(|p| is_active && p.target == target)
@@ -507,7 +511,7 @@ impl ChatState {
                     previewed.result = Some(result);
                     if let Some(room) = joined.filter(|_| previewed.linked) {
                         let message = previewed.message.take();
-                        self.previewed = None;
+                        self.pages.previewed = None;
                         cx.emit(ChatEvent::RoomLinked(room, message));
                     }
                 }
@@ -520,6 +524,7 @@ impl ChatState {
             } => {
                 account.request_avatars(rooms.iter().filter_map(|r| r.avatar.as_ref()));
                 if let Some(listing) = self
+                    .pages
                     .space_rooms
                     .as_mut()
                     .filter(|l| is_active && l.space == space)
@@ -534,13 +539,13 @@ impl ChatState {
                 conversation,
                 messages,
             } => {
-                account.pinned.insert(conversation, messages);
+                account.rooms.pinned.insert(conversation, messages);
             }
             RoomEvent::ServerNotices {
                 conversation,
                 messages,
             } => {
-                account.server_notices.insert(conversation, messages);
+                account.rooms.server_notices.insert(conversation, messages);
             }
             RoomEvent::PublicRooms {
                 server,
@@ -551,7 +556,7 @@ impl ChatState {
                 error,
             } => {
                 account.request_avatars(rooms.iter().filter_map(|r| r.avatar.as_ref()));
-                if let Some(directory) = self.directory.as_mut().filter(|d| {
+                if let Some(directory) = self.pages.directory.as_mut().filter(|d| {
                     is_active && d.server == server && d.query == query && d.network == network
                 }) {
                     directory.rooms = rooms;
@@ -581,9 +586,9 @@ impl ChatState {
             } => {
                 let open = is_active && active_conversation.as_ref() == Some(&conversation);
                 if open {
-                    self.downloads.remove(&message_id);
+                    self.files.downloads.remove(&message_id);
                 }
-                if open && self.previews.contains_key(&message_id) {
+                if open && self.files.previews.contains_key(&message_id) {
                     let preview = match result.map(Preview::decode) {
                         Ok(Preview::Ready { image, size, .. }) => {
                             Preview::Ready { image, size, whole }
@@ -591,7 +596,7 @@ impl ChatState {
                         Ok(preview) => preview,
                         Err(reason) => Preview::Failed(reason),
                     };
-                    self.previews.insert(message_id.clone(), preview);
+                    self.files.previews.insert(message_id.clone(), preview);
                     cx.emit(ChatEvent::PreviewChanged(id, conversation, message_id));
                 }
             }
@@ -602,7 +607,7 @@ impl ChatState {
                 total,
             } => {
                 if is_active && active_conversation.as_ref() == Some(&conversation) {
-                    self.downloads.insert(message_id, (received, total));
+                    self.files.downloads.insert(message_id, (received, total));
                 }
             }
             MediaEvent::UploadProgress {
@@ -613,10 +618,10 @@ impl ChatState {
             } => {
                 if is_active && active_conversation.as_ref() == Some(&conversation) {
                     if sent < total {
-                        self.uploads.insert(message_id, (sent, total));
+                        self.files.uploads.insert(message_id, (sent, total));
                     } else {
                         // Now the server has to take it.
-                        self.uploads.remove(&message_id);
+                        self.files.uploads.remove(&message_id);
                     }
                 }
             }
@@ -635,8 +640,8 @@ impl ChatState {
                     Ok(Preview::Ready { image, .. }) => Avatar::Ready(image),
                     _ => Avatar::Failed,
                 };
-                account.asked_avatars.borrow_mut().remove(&key);
-                account.avatars.insert(key.clone(), avatar);
+                account.pictures.asked.borrow_mut().remove(&key);
+                account.pictures.known.insert(key.clone(), avatar);
                 // A text without its picture is as tall as its words.
                 cx.emit(ChatEvent::TextPictureLoaded(key));
             }
@@ -675,30 +680,30 @@ impl ChatState {
                 can_create,
             } => {
                 if can_create {
-                    account.makes_packs.insert(conversation.clone());
+                    account.packs.can_make.insert(conversation.clone());
                 } else {
-                    account.makes_packs.remove(&conversation);
+                    account.packs.can_make.remove(&conversation);
                 }
                 account.request_images(packs.iter().flat_map(|pack| {
                     pack.avatar
                         .iter()
                         .chain(pack.images.iter().map(|image| &image.key))
                 }));
-                let adding = account.adding_pack.as_ref();
+                let adding = account.packs.adding.as_ref();
                 let added = packs
                     .iter()
                     .find(|pack| Some(&pack.id) == adding)
                     .map(|pack| pack.name.clone());
-                account.image_packs.insert(conversation, packs);
+                account.packs.listed.insert(conversation, packs);
                 if let Some(name) = added {
-                    account.adding_pack = None;
+                    account.packs.adding = None;
                     self.set_notice(format!("Added “{name}” to your stickers."), cx);
                 }
             }
             MediaEvent::PackReplaced { from, to } => {
                 // Changed back, it has an id it had before.
-                account.replaced_packs.remove(&to);
-                account.replaced_packs.insert(from, to);
+                account.packs.replaced.remove(&to);
+                account.packs.replaced.insert(from, to);
             }
             MediaEvent::PackFailed(reason) => {
                 self.error = Some(format!("Could not change the pack: {reason}"));
@@ -712,21 +717,22 @@ impl ChatState {
             return;
         };
         match event {
-            EncryptionEvent::CanGrantLogin(ways) => account.grant_ways = ways,
+            EncryptionEvent::CanGrantLogin(ways) => account.crypto.grant_ways = ways,
             EncryptionEvent::LoginGrant(stage) => {
-                if matches!(account.recovery, RecoveryTask::Grant(_)) {
-                    account.recovery = RecoveryTask::Grant(stage);
+                if matches!(account.crypto.recovery, RecoveryTask::Grant(_)) {
+                    account.crypto.recovery = RecoveryTask::Grant(stage);
                 }
             }
-            EncryptionEvent::Encryption(status) => account.encryption = Some(status),
+            EncryptionEvent::Encryption(status) => account.crypto.status = Some(status),
             EncryptionEvent::Security(security) => {
                 account
+                    .rooms
                     .security
                     .insert(security.conversation.clone(), security);
             }
             EncryptionEvent::KeysWhileAway(state) => {
-                let before = account.while_away.take().unwrap_or_default();
-                account.while_away = Some(WhileAway {
+                let before = account.crypto.while_away.take().unwrap_or_default();
+                account.crypto.while_away = Some(WhileAway {
                     on: match &state {
                         KeysWhileAway::On => true,
                         KeysWhileAway::Off => false,
@@ -739,38 +745,40 @@ impl ChatState {
                     },
                 });
             }
-            EncryptionEvent::VerificationWith(peer) => account.verification_with = peer,
+            EncryptionEvent::VerificationWith(peer) => account.crypto.verification_with = peer,
             EncryptionEvent::Verification(stage) => {
                 // The end of a flow the user already closed needs no dialog.
-                if !(stage.is_finished() && account.verification.is_none()) {
-                    account.verification = Some(stage);
+                if !(stage.is_finished() && account.crypto.verification.is_none()) {
+                    account.crypto.verification = Some(stage);
                 }
             }
-            EncryptionEvent::RecoveryKey(key) => account.recovery = RecoveryTask::NewKey(key),
-            EncryptionEvent::RecoveryUnlocked => account.recovery = RecoveryTask::Unlocked,
+            EncryptionEvent::RecoveryKey(key) => {
+                account.crypto.recovery = RecoveryTask::NewKey(key)
+            }
+            EncryptionEvent::RecoveryUnlocked => account.crypto.recovery = RecoveryTask::Unlocked,
             EncryptionEvent::RecoveryFailed(reason) => {
-                account.recovery = RecoveryTask::Failed(reason)
+                account.crypto.recovery = RecoveryTask::Failed(reason)
             }
             EncryptionEvent::KeysExported(result) => {
-                account.key_file = Some(KeyFile::Exported(result));
+                account.crypto.key_file = Some(KeyFile::Exported(result));
             }
             EncryptionEvent::KeysImported(result) => {
-                account.key_file = Some(KeyFile::Imported(result));
+                account.crypto.key_file = Some(KeyFile::Imported(result));
             }
             EncryptionEvent::ResetNeeds(ResetAuth::Password { retry }) => {
-                account.recovery = RecoveryTask::ResetPassword { retry }
+                account.crypto.recovery = RecoveryTask::ResetPassword { retry }
             }
             EncryptionEvent::ResetNeeds(ResetAuth::Approve(url)) => {
-                account.recovery = RecoveryTask::ResetApproval(url)
+                account.crypto.recovery = RecoveryTask::ResetApproval(url)
             }
             EncryptionEvent::IdentityChanges {
                 conversation,
                 changes,
             } => {
                 if changes.is_empty() {
-                    account.identity_changes.remove(&conversation);
+                    account.rooms.identity_changes.remove(&conversation);
                 } else {
-                    account.identity_changes.insert(conversation, changes);
+                    account.rooms.identity_changes.insert(conversation, changes);
                 }
             }
         }
@@ -784,10 +792,10 @@ impl ChatState {
         match event {
             AccountEvent::OwnAvatar(key) => {
                 account.request_avatars(key.as_ref());
-                account.avatar = key;
+                account.profile.avatar = key;
             }
             AccountEvent::OwnName(name) => {
-                account.display_name = name.filter(|n| !n.trim().is_empty());
+                account.profile.name = name.filter(|n| !n.trim().is_empty());
             }
             AccountEvent::PushKey(key) => cx.emit(ChatEvent::PushKey(id, key)),
             AccountEvent::UserMatches {
@@ -796,44 +804,44 @@ impl ChatState {
                 error,
             } => {
                 account.request_avatars(users.iter().filter_map(|u| u.avatar.as_ref()));
-                account.user_matches = Some((query, users, error));
+                account.people.found = Some((query, users, error));
             }
             AccountEvent::Devices(devices) => {
-                account.devices = Some(devices);
-                account.sign_out_needs = None;
+                account.login.devices = Some(devices);
+                account.login.sign_out_needs = None;
             }
-            AccountEvent::SignOutNeeds(auth) => account.sign_out_needs = Some(auth),
-            AccountEvent::IgnoredUsers(users) => account.ignored = users,
+            AccountEvent::SignOutNeeds(auth) => account.login.sign_out_needs = Some(auth),
+            AccountEvent::IgnoredUsers(users) => account.privacy.ignored = users,
             AccountEvent::MutualRooms { user, rooms } => {
-                account.mutual_rooms.insert(user, rooms);
+                account.people.mutual_rooms.insert(user, rooms);
             }
             AccountEvent::ServerAccount {
                 user,
                 account: found,
             } => {
-                account.server_accounts.insert(user, found);
+                account.people.server_accounts.insert(user, found);
             }
-            AccountEvent::OwnPresence(presence) => account.presence = Some(presence),
-            AccountEvent::TimeZone(zone) => account.time_zone = Some(zone),
-            AccountEvent::SharesCalls(shares) => account.shares_calls = Some(shares),
+            AccountEvent::OwnPresence(presence) => account.profile.presence = Some(presence),
+            AccountEvent::TimeZone(zone) => account.profile.time_zone = Some(zone),
+            AccountEvent::SharesCalls(shares) => account.profile.shares_calls = Some(shares),
             AccountEvent::RecentEmoji(emoji) => account.recent_emoji = emoji,
             AccountEvent::NotifyDefaults(defaults) => account.notify_defaults = Some(defaults),
-            AccountEvent::Addresses(addresses) => account.addresses = Some(addresses),
+            AccountEvent::Addresses(addresses) => account.login.addresses = Some(addresses),
             AccountEvent::AddressStep(step) => match step {
                 AddressStep::Confirm { address, code } => {
-                    account.linking = Linking::Confirm {
+                    account.login.linking = Linking::Confirm {
                         address,
                         code,
                         working: false,
                         error: None,
                     };
                 }
-                AddressStep::Failed(reason) => account.linking.failed(reason),
-                AddressStep::Done => account.linking = Linking::default(),
+                AddressStep::Failed(reason) => account.login.linking.failed(reason),
+                AddressStep::Done => account.login.linking = Linking::default(),
             },
-            AccountEvent::PrivateReceipts(private) => account.private_receipts = private,
+            AccountEvent::PrivateReceipts(private) => account.privacy.private_receipts = private,
             AccountEvent::LoadsHistory(on) => account.loads_history = on,
-            AccountEvent::VerifiedOnly(on) => account.verified_only = on,
+            AccountEvent::VerifiedOnly(on) => account.crypto.verified_only = on,
             AccountEvent::Standing(standing) => {
                 account.standing = standing;
                 // Its administrators are who can change that.
@@ -842,13 +850,13 @@ impl ChatState {
                 }
             }
             AccountEvent::Support(support) => account.support = Some(support),
-            AccountEvent::InviteRules(rules) => account.invite_rules = Some(rules),
-            AccountEvent::PolicyLists(lists) => account.policy_lists = Some(lists),
-            AccountEvent::MediaPreviews(chosen) => account.media_previews = Some(chosen),
-            AccountEvent::AccountPage(page) => account.account_page = Some(page),
-            AccountEvent::OpenPage(url) => account.open_page = Some(url),
-            AccountEvent::PasswordChanged(result) => account.password_changed = Some(result),
-            AccountEvent::DeleteFailed(reason) => account.delete_failed = Some(reason),
+            AccountEvent::InviteRules(rules) => account.privacy.invite_rules = Some(rules),
+            AccountEvent::PolicyLists(lists) => account.privacy.policy_lists = Some(lists),
+            AccountEvent::MediaPreviews(chosen) => account.privacy.media_previews = Some(chosen),
+            AccountEvent::AccountPage(page) => account.login.page = Some(page),
+            AccountEvent::OpenPage(url) => account.login.open_page = Some(url),
+            AccountEvent::PasswordChanged(result) => account.login.password_changed = Some(result),
+            AccountEvent::DeleteFailed(reason) => account.login.delete_failed = Some(reason),
         }
     }
 }

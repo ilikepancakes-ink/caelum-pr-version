@@ -264,7 +264,7 @@ impl CaelumApp {
     /// Lists a room in the space being browsed, or takes it out.
     fn list_in_space(&self, room: ConversationId, listed: bool, cx: &mut Context<Self>) {
         self.chat.update(cx, |chat, cx| {
-            if let Some(listing) = &chat.space_rooms {
+            if let Some(listing) = &chat.pages.space_rooms {
                 let space = listing.space.clone();
                 chat.send_active(RoomCommand::SetInSpace {
                     space,
@@ -608,7 +608,7 @@ impl CaelumApp {
         let (name, topic) = {
             let chat = self.chat.read(cx);
             chat.active()
-                .zip(chat.space_rooms.as_ref())
+                .zip(chat.pages.space_rooms.as_ref())
                 .and_then(|(a, listing)| a.spaces.iter().find(|s| s.id == listing.space))
                 .map(|space| {
                     let topic = space.topic.clone().unwrap_or_default();
@@ -645,6 +645,7 @@ impl CaelumApp {
         let Some(conversation) = self
             .chat
             .read(cx)
+            .pages
             .space_rooms
             .as_ref()
             .map(|l| l.space.clone())
@@ -690,7 +691,7 @@ impl CaelumApp {
         let done = matches!(change, SpaceChange::Invite | SpaceChange::Leave);
         self.chat.update(cx, |chat, cx| {
             chat.send_active(command);
-            if let Some(listing) = chat.space_rooms.as_mut().filter(|_| done) {
+            if let Some(listing) = chat.pages.space_rooms.as_mut().filter(|_| done) {
                 listing.edit = None;
             }
             cx.notify();

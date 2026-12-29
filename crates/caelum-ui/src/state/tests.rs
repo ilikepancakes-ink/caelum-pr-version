@@ -3,15 +3,19 @@
 
 //! The state fed with events, and what it asks backends for.
 
-use super::*;
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use caelum_core::{
-    AccountEvent, BackendEvent, CallKind, ConversationKind, DeviceTrust, EncryptionEvent,
-    EncryptionStatus, LinkPreviewResult, MediaEvent, RecoveryStatus, RoomEvent, TimelineEvent,
+    AccountEvent, AttachmentKind, BackendEvent, CallKind, ConversationKind, DeviceTrust,
+    DirectoryNetwork, EncryptionCommand, EncryptionEvent, EncryptionStatus, IdentityChange,
+    ImagePack, LinkPreviewResult, LoginRequest, MediaCommand, MediaEvent, PreviewSource,
+    PreviewedLink, Protocol, RecoveryStatus, ResetAuth, RoomEvent, Space, SpaceChild,
+    TimelineEvent, VerificationPeer, VerificationStage,
 };
 use gpui::{AppContext as _, TestAppContext};
+
+use super::*;
 
 #[gpui::test]
 fn display_preferences_survive_restart_and_forget_removed_accounts(cx: &mut TestAppContext) {
@@ -42,7 +46,7 @@ fn display_preferences_survive_restart_and_forget_removed_accounts(cx: &mut Test
 }
 
 fn stage(chat: &ChatState, id: &AccountId) -> Option<VerificationStage> {
-    chat.account(id).unwrap().verification.clone()
+    chat.account(id).unwrap().crypto.verification.clone()
 }
 
 #[gpui::test]
@@ -52,7 +56,7 @@ fn verification_dialog_follows_backend_and_user(cx: &mut TestAppContext) {
     let chat = cx.new(|cx| ChatState::new(storage, cx));
     chat.update(cx, |chat, cx| {
         let id = chat.add_demo_account(Protocol::Matrix, "@me:example.org", vec![], cx);
-        assert_eq!(chat.account(&id).unwrap().encryption, None);
+        assert_eq!(chat.account(&id).unwrap().crypto.status, None);
         let status = EncryptionStatus {
             device: DeviceTrust::Unverified,
             recovery: RecoveryStatus::Incomplete,
@@ -62,7 +66,7 @@ fn verification_dialog_follows_backend_and_user(cx: &mut TestAppContext) {
             BackendEvent::Encryption(EncryptionEvent::Encryption(status)),
             cx,
         );
-        assert_eq!(chat.account(&id).unwrap().encryption, Some(status));
+        assert_eq!(chat.account(&id).unwrap().crypto.status, Some(status));
 
         let incoming = VerificationStage::Incoming {
             device: "Phone".into(),
@@ -107,15 +111,18 @@ fn verification_dialog_follows_backend_and_user(cx: &mut TestAppContext) {
         // device again names no one.
         chat.verify_user("@bob:example.org".into(), "Bob".into(), cx);
         let account = chat.account(&id).unwrap();
-        assert_eq!(account.verification, Some(VerificationStage::Waiting));
         assert_eq!(
-            account.verification_with,
+            account.crypto.verification,
+            Some(VerificationStage::Waiting)
+        );
+        assert_eq!(
+            account.crypto.verification_with,
             VerificationPeer::User("Bob".into())
         );
         chat.close_verification(&id, cx);
         chat.start_verification(&id, cx);
         assert_eq!(
-            chat.account(&id).unwrap().verification_with,
+            chat.account(&id).unwrap().crypto.verification_with,
             VerificationPeer::OwnDevice
         );
         chat.close_verification(&id, cx);
@@ -134,9 +141,9 @@ fn verification_dialog_follows_backend_and_user(cx: &mut TestAppContext) {
             cx,
         );
         let account = chat.account(&id).unwrap();
-        assert_eq!(account.verification, Some(incoming));
+        assert_eq!(account.crypto.verification, Some(incoming));
         assert_eq!(
-            account.verification_with,
+            account.crypto.verification_with,
             VerificationPeer::User("Carol".into())
         );
     });
@@ -501,7 +508,7 @@ fn recovery_progress_is_tracked(cx: &mut TestAppContext) {
     let chat = cx.new(|cx| ChatState::new(storage, cx));
     chat.update(cx, |chat, cx| {
         let id = chat.add_demo_account(Protocol::Matrix, "@me:example.org", vec![], cx);
-        let recovery = |chat: &ChatState| chat.account(&id).unwrap().recovery.clone();
+        let recovery = |chat: &ChatState| chat.account(&id).unwrap().crypto.recovery.clone();
         chat.recover(&id, "key".into(), cx);
         assert_eq!(recovery(chat), RecoveryTask::Unlocking);
         chat.apply(
@@ -761,7 +768,11 @@ fn avatars_are_fetched_once_and_shown_when_they_decode(cx: &mut TestAppContext) 
                 .is_some()
         );
         // Initials stand in, and the picture is not asked for again.
-        assert!(account.avatar_image(account.avatar.as_deref()).is_none());
+        assert!(
+            account
+                .avatar_image(account.profile.avatar.as_deref())
+                .is_none()
+        );
         chat.apply(
             id.clone(),
             BackendEvent::Account(AccountEvent::OwnAvatar(Some("mxc://example.org/me".into()))),
@@ -939,7 +950,7 @@ fn a_chosen_space_lists_only_its_rooms_while_it_exists(cx: &mut TestAppContext) 
             }),
             cx,
         );
-        let listing = chat.space_rooms.as_ref().unwrap();
+        let listing = chat.pages.space_rooms.as_ref().unwrap();
         assert_eq!(listing.rooms, [child]);
         assert!(listing.more && !listing.loading);
 
@@ -1406,7 +1417,7 @@ fn pins_directory_and_people_found_land_where_the_ui_reads_them(cx: &mut TestApp
             }),
             cx,
         );
-        let directory = chat.directory.as_ref().unwrap();
+        let directory = chat.pages.directory.as_ref().unwrap();
         assert_eq!(directory.rooms, [found]);
         assert!(directory.more && !directory.loading);
         // An answer to another search is not this one's.
@@ -1422,7 +1433,7 @@ fn pins_directory_and_people_found_land_where_the_ui_reads_them(cx: &mut TestApp
             }),
             cx,
         );
-        assert_eq!(chat.directory.as_ref().unwrap().rooms.len(), 1);
+        assert_eq!(chat.pages.directory.as_ref().unwrap().rooms.len(), 1);
         // Nor is one about another network, and those are of the account's
         // own server alone.
         let network = DirectoryNetwork::Bridged("irc|libera".into());
@@ -1439,9 +1450,9 @@ fn pins_directory_and_people_found_land_where_the_ui_reads_them(cx: &mut TestApp
             }),
             cx,
         );
-        assert!(chat.directory.as_ref().unwrap().rooms.is_empty());
+        assert!(chat.pages.directory.as_ref().unwrap().rooms.is_empty());
         chat.browse_directory(Some("example.com".into()), String::new(), network, cx);
-        let directory = chat.directory.as_ref().unwrap();
+        let directory = chat.pages.directory.as_ref().unwrap();
         assert_eq!(directory.network, DirectoryNetwork::Own);
         while commands.try_recv().is_ok() {}
 

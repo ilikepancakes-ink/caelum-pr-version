@@ -38,7 +38,7 @@ impl CaelumApp {
         at: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
-        self.selected = Some(id);
+        self.menus.message = Some(id);
         self.open.jumped = None;
         self.open.menu_page = MenuPage::Choices;
         self.open.emoji = None;
@@ -63,7 +63,7 @@ impl CaelumApp {
         self.open
             .menu
             .is_some_and(|(kind, _)| kind == MenuKind::Message)
-            && self.selected.as_deref() == Some(id)
+            && self.menus.message.as_deref() == Some(id)
     }
 
     /// Shows the custom emoji of a message, the pictures in its text and that
@@ -91,7 +91,8 @@ impl CaelumApp {
         let palette = Palette::get(cx);
         let mut items = Vec::new();
         let Some(message) = self
-            .selected
+            .menus
+            .message
             .as_ref()
             .and_then(|id| self.messages.find(id))
             .cloned()
@@ -420,7 +421,7 @@ impl CaelumApp {
             let details = chat
                 .active_conversation
                 .as_ref()
-                .and_then(|id| chat.active().and_then(|a| a.details.get(id)));
+                .and_then(|id| chat.active().and_then(|a| a.rooms.details.get(id)));
             let room = details.and_then(|d| d.room.as_ref());
             (
                 room.is_some_and(|r| r.can_pin),

@@ -91,7 +91,7 @@ impl CaelumApp {
     /// Hides the files in the composer from those who get them, until they ask
     /// to see them, or stops that.
     pub(super) fn hide_attached(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.along.hides_attached = match self.along.hides_attached {
+        self.writing.along.hides_attached = match self.writing.along.hides_attached {
             Some(_) => None,
             None => {
                 let reason = new_field("Reason (optional)", Field::Prose, &self.hooks, window, cx);
@@ -108,9 +108,9 @@ impl CaelumApp {
 
     /// Takes the files out of the composer again.
     pub(super) fn detach(&mut self) {
-        self.along.attached.clear();
-        self.along.hides_attached = None;
-        self.along.joins_attached = false;
+        self.writing.along.attached.clear();
+        self.writing.along.hides_attached = None;
+        self.writing.along.joins_attached = false;
     }
 
     /// Puts files picked, dropped on the conversation or pasted into the
@@ -120,8 +120,17 @@ impl CaelumApp {
             return;
         }
         for path in paths.iter().filter(|p| caelum_core::fs::is_file(p)) {
-            if !self.along.attached.iter().any(|file| &file.path == path) {
-                self.along.attached.push(Attached::new(path.clone(), cx));
+            if !self
+                .writing
+                .along
+                .attached
+                .iter()
+                .any(|file| &file.path == path)
+            {
+                self.writing
+                    .along
+                    .attached
+                    .push(Attached::new(path.clone(), cx));
             }
         }
         cx.notify();
@@ -135,12 +144,12 @@ impl CaelumApp {
         mentions: Vec<Member>,
         cx: &mut Context<Self>,
     ) {
-        let attached = std::mem::take(&mut self.along.attached);
+        let attached = std::mem::take(&mut self.writing.along.attached);
         let mut files: Vec<_> = attached.into_iter().map(|file| file.path).collect();
-        let hidden = self.along.hides_attached.take();
+        let hidden = self.writing.along.hides_attached.take();
         let spoiler = hidden.map(|draft| draft.reason.read(cx).value().trim().to_owned());
-        let joined = std::mem::take(&mut self.along.joins_attached) && files.len() > 1;
-        let reply_to = self.along.replying_to.take().map(|(id, _)| id);
+        let joined = std::mem::take(&mut self.writing.along.joins_attached) && files.len() > 1;
+        let reply_to = self.writing.along.replying_to.take().map(|(id, _)| id);
         if joined {
             self.chat.update(cx, |chat, _| {
                 chat.send_files(files, text, spoiler, reply_to, mentions)
@@ -210,7 +219,7 @@ impl CaelumApp {
             let name = attachment.name.clone();
             self.chat.update(cx, |chat, cx| match chat.staging_path() {
                 Ok(path) => {
-                    self.downloads.insert(path.clone(), name);
+                    self.platform.downloads.insert(path.clone(), name);
                     chat.save_media(id, path, false);
                 }
                 Err(e) => {
@@ -258,7 +267,7 @@ impl CaelumApp {
             return;
         }
         let (Some(name), Some(publish)) = (
-            self.downloads.remove(&path),
+            self.platform.downloads.remove(&path),
             self.hooks.save_download.clone(),
         ) else {
             let name = path

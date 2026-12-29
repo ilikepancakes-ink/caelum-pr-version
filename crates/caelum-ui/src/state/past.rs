@@ -92,9 +92,9 @@ impl ChatState {
             return;
         };
         self.marked_read = None;
-        self.previews.clear();
-        self.asked_pictures.clear();
-        self.downloads.clear();
+        self.files.previews.clear();
+        self.files.asked_pictures.clear();
+        self.files.downloads.clear();
         self.request_previews(&account, &conversation);
         cx.emit(ChatEvent::TimelineChanged(account, conversation));
         cx.notify();

@@ -235,7 +235,7 @@ impl RoomUi {
                 window,
                 |this, _, event: &InputEvent, window, cx| {
                     if let InputEvent::PressEnter { .. } = event {
-                        match this.chat.read(cx).space_rooms.is_some() {
+                        match this.chat.read(cx).pages.space_rooms.is_some() {
                             true => this.submit_space_change(SpaceChange::Invite, cx),
                             false => this.submit_detail(super::Detail::Invite, window, cx),
                         }
@@ -284,8 +284,8 @@ impl CaelumApp {
         let about = (
             chat.active_account.clone(),
             chat.active_conversation.clone(),
-            chat.previewed.as_ref().map(|p| p.target.clone()),
-            chat.space_rooms.as_ref().map(|l| l.space.clone()),
+            chat.pages.previewed.as_ref().map(|p| p.target.clone()),
+            chat.pages.space_rooms.as_ref().map(|l| l.space.clone()),
         );
         if self.rooms.reasons_about == about {
             return;
@@ -523,7 +523,7 @@ impl CaelumApp {
         let query = self.rooms.directory_query.read(cx).value().to_string();
         let server = self.rooms.directory_server.read(cx).value().to_string();
         self.chat.update(cx, |chat, cx| {
-            let network = chat.directory.as_ref().map(|d| d.network.clone());
+            let network = chat.pages.directory.as_ref().map(|d| d.network.clone());
             chat.browse_directory(Some(server), query, network.unwrap_or_default(), cx)
         });
     }

@@ -89,19 +89,19 @@ enum MenuKind {
     NewChat,
     /// Ways to get into a group chat.
     NewRoom,
-    /// A conversation's actions, for [`CaelumApp::menu_row`].
+    /// A conversation's actions, for [`Menus::row`].
     Row,
     /// What of that conversation notifies the user.
     RowNotify,
     /// Whether to leave that one.
     RowLeave,
-    /// A space's actions on the rail, for [`CaelumApp::menu_row`].
+    /// A space's actions on the rail, for [`Menus::row`].
     Space,
     /// The kinds of call to the open conversation.
     Call,
     /// The open conversation's actions.
     Room,
-    /// A message's actions, for [`CaelumApp::selected`].
+    /// A message's actions, for [`Menus::message`].
     Message,
     /// What the composer can send besides text.
     Attach,
@@ -118,7 +118,7 @@ fn account_avatar(
             .into_any_element();
     }
     avatar_or_image(
-        account.avatar_image(account.avatar.as_deref()),
+        account.avatar_image(account.profile.avatar.as_deref()),
         Face::Person(&account.user_id),
         account.name(),
         size,
@@ -240,41 +240,16 @@ pub struct CaelumApp {
     open: OpenConversation,
     adding_account: bool,
     composer: Entity<TextareaState>,
-    /// The new group chat or space is private: members only, and a group
-    /// chat encrypted.
-    create_private: bool,
-    /// The new group chat goes in the space whose rooms the list shows.
-    create_in_space: bool,
-    /// The dialog that joins a room, adds a contact or creates either.
-    add_box: Option<AddBox>,
-    /// What became of what that dialog asked for.
-    asked: add::Asked,
+    /// Joining a room, adding a contact or creating either.
+    add: add::Adding,
     confirm_sign_out: bool,
     /// The list of keyboard shortcuts is open.
     shortcuts: bool,
-    /// The message whose menu (react, reply, edit, delete) is open, or was
-    /// last open: it stays while the menu fades away.
-    selected: Option<String>,
-    /// The conversation in the list, or the space on the rail, whose menu is
-    /// open, or was.
-    menu_row: Option<caelum_core::ConversationId>,
-    /// Keeps the focused field of the side panel's tabs, and of the room's
-    /// settings, above the keyboard.
-    info_keep: crate::widgets::KeepInView,
-    members_keep: crate::widgets::KeepInView,
-    settings_keep: crate::widgets::KeepInView,
-    /// What goes along with the composer's text, and what waits elsewhere.
-    along: open::Along,
-    set_aside: open::SetAside,
-    /// What the composer held before the edit began, to bring back after.
-    editing_draft: Option<String>,
-    /// The conversation or thread the composer's text belongs to.
-    composer_target: Option<crate::drafts::DraftKey>,
-    /// Accounts with a push endpoint asked for.
-    pushing: HashSet<AccountId>,
-    /// Files being saved for the platform to move into the user's
-    /// downloads, with the names they get there (Android).
-    downloads: HashMap<PathBuf, String>,
+    menus: Menus,
+    keeps: Keeps,
+    /// The text in the composer, and what waits elsewhere.
+    writing: open::Writing,
+    platform: Platform,
     /// Audio playing, attachments downloading to play or open, and the
     /// voice message being recorded.
     media: media::MediaState,
@@ -286,34 +261,76 @@ pub struct CaelumApp {
     camera: Option<camera::CameraLayer>,
     /// The member list beside a group chat is showing, on wide windows.
     show_members: bool,
-    /// Whether the platform was last asked to keep the app connected in
-    /// the background.
-    kept_alive: Option<bool>,
     compact: bool,
-    /// The link the app was opened with, until an account that is connected
-    /// can follow it.
-    link_to_follow: Option<caelum_core::ChatLink>,
-    /// What another app shared, until an account can send it.
-    to_share: Option<crate::Shared>,
+    from_outside: FromOutside,
     /// The zoom factor the timeline was last measured at.
     zoom: f32,
-    /// The menu last open, shown while it fades away.
-    menu_last: Option<(MenuKind, Bounds<Pixels>)>,
-    /// When the phone list came back from a conversation, to slide it in.
-    list_returned: Option<web_time::Instant>,
-    /// Whether the last frame showed a conversation or a page over that
-    /// list.
-    list_covered: bool,
+    list_motion: ListMotion,
     /// Searches a moment after the user stops typing.
     search_debounce: Option<Task<()>>,
     /// Receives key bindings when nothing inside has focus.
     focus: FocusHandle,
     /// Where focus was before a dialog or a menu opened, to go back to.
     beneath: navigation::Beneath,
-    /// The conversation list's last order, so rows can move to new places.
-    reorder: std::cell::RefCell<crate::motion::Reorder<caelum_core::ConversationId>>,
     _subscriptions: Vec<Subscription>,
     _tasks: Vec<Task<()>>,
+}
+
+/// Which menus are open. The kind is in [`OpenConversation`], as another
+/// conversation closes them.
+#[derive(Default)]
+struct Menus {
+    /// The message whose menu (react, reply, edit, delete) is open, or was
+    /// last open: it stays while the menu fades away.
+    message: Option<String>,
+    /// The conversation in the list, or the space on the rail, whose menu is
+    /// open, or was.
+    row: Option<caelum_core::ConversationId>,
+    /// The menu last open, shown while it fades away.
+    last: Option<(MenuKind, Bounds<Pixels>)>,
+}
+
+/// Keeps the focused field of the side panel's tabs, and of the room's
+/// settings, above the keyboard.
+#[derive(Default)]
+struct Keeps {
+    info: crate::widgets::KeepInView,
+    members: crate::widgets::KeepInView,
+    settings: crate::widgets::KeepInView,
+}
+
+/// What the platform was asked for.
+#[derive(Default)]
+struct Platform {
+    /// Accounts with a push endpoint asked for.
+    pushing: HashSet<AccountId>,
+    /// Files being saved for it to move into the user's downloads, with the
+    /// names they get there (Android).
+    downloads: HashMap<PathBuf, String>,
+    /// Whether it was last asked to keep the app connected in the background.
+    kept_alive: Option<bool>,
+}
+
+/// What came from outside the app and waits for an account.
+#[derive(Default)]
+struct FromOutside {
+    /// The link the app was opened with, until an account that is connected
+    /// can follow it.
+    link: Option<caelum_core::ChatLink>,
+    /// What another app shared, until an account can send it.
+    shared: Option<crate::Shared>,
+}
+
+/// How the conversation list last looked, for what moves in it.
+#[derive(Default)]
+struct ListMotion {
+    /// When the phone list came back from a conversation, to slide it in.
+    returned: Option<web_time::Instant>,
+    /// Whether the last frame showed a conversation or a page over that
+    /// list.
+    covered: bool,
+    /// Its last order, so rows can move to new places.
+    reorder: std::cell::RefCell<crate::motion::Reorder<caelum_core::ConversationId>>,
 }
 
 impl CaelumApp {
@@ -351,13 +368,13 @@ impl CaelumApp {
             .signed_in()
             .map(|a| a.id.clone())
             .collect();
-        for account in wanted.difference(&self.pushing) {
+        for account in wanted.difference(&self.platform.pushing) {
             (push.register)(&account.0, true);
         }
-        for account in self.pushing.difference(&wanted) {
+        for account in self.platform.pushing.difference(&wanted) {
             (push.register)(&account.0, false);
         }
-        self.pushing = wanted;
+        self.platform.pushing = wanted;
     }
 
     /// Asks whether to leave the open room: under its header or, where its
@@ -365,7 +382,7 @@ impl CaelumApp {
     fn ask_to_leave(&mut self) {
         self.open.confirm_leave = true;
         if self.open.show_details && self.open.tab == SideTab::Info {
-            self.info_keep.handle.scroll_to_bottom();
+            self.keeps.info.handle.scroll_to_bottom();
         }
     }
 
@@ -666,10 +683,10 @@ impl CaelumApp {
         // A conversation, or a page of rooms in its place.
         let pane_open = chat.active_conversation.is_some() || chat.page_open();
         let covered = narrow && pane_open;
-        if narrow && !pane_open && self.list_covered {
-            self.list_returned = Some(cx.background_executor().now());
+        if narrow && !pane_open && self.list_motion.covered {
+            self.list_motion.returned = Some(cx.background_executor().now());
         }
-        self.list_covered = covered;
+        self.list_motion.covered = covered;
 
         let call = self.place_call(narrow, cx);
         let signing_in = !has_accounts || self.adding_account;
@@ -696,7 +713,7 @@ impl CaelumApp {
                 // Back from a conversation, the list slides in from the
                 // side it left by. The wrapper stays put otherwise, so the
                 // list keeps its state; at launch it rests.
-                let returning = self.list_returned.is_some_and(|at| {
+                let returning = self.list_motion.returned.is_some_and(|at| {
                     cx.background_executor().now().saturating_duration_since(at)
                         < Duration::from_millis(220)
                 });
@@ -753,12 +770,12 @@ impl CaelumApp {
             cx,
         );
         if self.open.menu.is_some() {
-            self.menu_last = self.open.menu;
+            self.menus.last = self.open.menu;
         }
         let menu =
             menu_shown.and_then(|shown| self.render_menu(&palette, narrow, shown, window, cx));
         if menu_shown.is_none() {
-            self.menu_last = None;
+            self.menus.last = None;
         }
         let switcher_shown = crate::motion::presence(
             "switcher",

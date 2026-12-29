@@ -193,13 +193,15 @@ impl CaelumApp {
             Some(BackTarget::Settings)
         } else if signed_in && self.rooms.why.is_some() {
             Some(BackTarget::Why)
-        } else if signed_in && chat.room_form.is_some() {
+        } else if signed_in && chat.pages.room_form.is_some() {
             Some(BackTarget::RoomForm)
-        } else if signed_in && (chat.previewed.is_some() || chat.previewed_person.is_some()) {
+        } else if signed_in
+            && (chat.pages.previewed.is_some() || chat.pages.previewed_person.is_some())
+        {
             Some(BackTarget::Preview)
         } else if signed_in && chat.open_revisions().is_some() {
             Some(BackTarget::Revisions)
-        } else if signed_in && self.add_box.is_some() {
+        } else if signed_in && self.add.dialog.is_some() {
             Some(BackTarget::AddBox)
         } else if signed_in && self.open.show_settings {
             Some(BackTarget::RoomSettings)
@@ -275,10 +277,10 @@ impl CaelumApp {
                     self.open.poll = None;
                 } else if self.open.location.is_some() {
                     self.open.location = None;
-                } else if !self.along.attached.is_empty() {
+                } else if !self.writing.along.attached.is_empty() {
                     self.detach();
-                } else if self.along.replying_to.is_some() {
-                    self.along.replying_to = None;
+                } else if self.writing.along.replying_to.is_some() {
+                    self.writing.along.replying_to = None;
                 } else {
                     self.back(window, cx);
                 }

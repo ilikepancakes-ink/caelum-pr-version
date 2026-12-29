@@ -38,7 +38,7 @@ impl CaelumApp {
             let text = format!("Sign in to {} to share that.", app().name);
             self.chat.update(cx, |chat, cx| chat.set_notice(text, cx));
         }
-        self.to_share = Some(shared);
+        self.from_outside.shared = Some(shared);
         self.offer_waiting_share(window, cx);
     }
 
@@ -48,7 +48,7 @@ impl CaelumApp {
         if self.chat.read(cx).signed_in().next().is_none() {
             return;
         }
-        let Some(shared) = self.to_share.take() else {
+        let Some(shared) = self.from_outside.shared.take() else {
             return;
         };
         // What covers the conversation goes, as that shows next.

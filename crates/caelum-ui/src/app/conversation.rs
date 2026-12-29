@@ -333,7 +333,7 @@ impl CaelumApp {
         cx: &gpui::App,
     ) -> Option<(String, Option<String>)> {
         let account = self.chat.read(cx).active()?;
-        account.invite_rules.as_ref()?;
+        account.privacy.invite_rules.as_ref()?;
         let inviter = conversation.invite.as_ref()?.inviter_address.clone()?;
         let server = |address: &str| Some(address.split_once(':')?.1.to_owned());
         let theirs = server(&inviter).filter(|theirs| {
@@ -422,7 +422,7 @@ impl CaelumApp {
                 false => page,
             };
         };
-        let details = account.details.get(&conversation.id).cloned();
+        let details = account.rooms.details.get(&conversation.id).cloned();
         let protocol = account.protocol;
         let width = zoom::viewport_width(window);
         let side = self.side_shown(width, cx).map(|tab| match tab {
@@ -516,7 +516,8 @@ impl CaelumApp {
         let pending = conversation.pending();
         let in_thread = chat.thread.is_some();
         let own_verified = account
-            .encryption
+            .crypto
+            .status
             .is_some_and(|e| e.device == DeviceTrust::Verified);
         let typing = chat.active_timeline().and_then(|t| typing_line(&t.typing));
         let ended = account.ended.map(|_| account.id.clone());

@@ -113,7 +113,7 @@ impl CaelumApp {
     pub(super) fn show_room_page(&mut self, page: Option<RoomPage>, cx: &mut Context<Self>) {
         self.open.settings_page = page;
         self.open.confirm = None;
-        self.settings_keep = Default::default();
+        self.keeps.settings = Default::default();
         cx.notify();
     }
 
@@ -207,7 +207,7 @@ impl CaelumApp {
                 sections
             }
         };
-        Some(pages.render(&self.hooks, &self.settings_keep, opened, palette, content))
+        Some(pages.render(&self.hooks, &self.keeps.settings, opened, palette, content))
     }
 
     /// Its name, topic and picture and, where its server has more to set in
@@ -705,7 +705,7 @@ impl CaelumApp {
             |this, max_ms, cx| this.pick_lifetime(max_ms, cx),
         ));
         if asked.is_none() {
-            self.settings_keep.hidden();
+            self.keeps.settings.hidden();
         }
         if let Some(max_ms) = asked {
             let span = lifetime_text(max_ms);
@@ -728,7 +728,7 @@ impl CaelumApp {
                 move |this, cx| this.set_lifetime(Some(max_ms), cx),
             );
             // The list above it is long.
-            lifetime = lifetime.child(asking.relative().child(self.settings_keep.reveal(max_ms)));
+            lifetime = lifetime.child(asking.relative().child(self.keeps.settings.reveal(max_ms)));
         } else if !limits.enforced {
             lifetime = lifetime.child(
                 div()
@@ -1048,6 +1048,7 @@ impl CaelumApp {
             return Vec::new();
         };
         let now: Vec<ConversationId> = account
+            .rooms
             .details
             .get(open)
             .and_then(|details| details.room.as_ref())

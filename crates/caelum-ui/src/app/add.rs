@@ -71,6 +71,30 @@ impl AddBox {
     }
 }
 
+/// Joining a room, adding a contact or creating either.
+pub(super) struct Adding {
+    /// The dialog that does it.
+    pub dialog: Option<AddBox>,
+    /// What became of what that asked for.
+    pub asked: Asked,
+    /// The new group chat or space is private: members only, and a group
+    /// chat encrypted.
+    pub private: bool,
+    /// The new group chat goes in the space whose rooms the list shows.
+    pub in_space: bool,
+}
+
+impl Default for Adding {
+    fn default() -> Self {
+        Self {
+            dialog: None,
+            asked: Asked::Nothing,
+            private: true,
+            in_space: true,
+        }
+    }
+}
+
 impl CaelumApp {
     pub(super) fn add_box_input(&self, kind: AddBox) -> &Entity<InputState> {
         match kind {
@@ -94,8 +118,8 @@ impl CaelumApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.add_box = Some(kind);
-        self.asked = Asked::Nothing;
+        self.add.dialog = Some(kind);
+        self.add.asked = Asked::Nothing;
         self.open.menu = None;
         let hint = self.address_hint(cx);
         let join = match self.chat.read(cx).active().map(|a| a.protocol) {
@@ -106,7 +130,7 @@ impl CaelumApp {
             AddBox::Contact => (&self.fields.contact, hint),
             AddBox::Room => (&self.fields.join, join),
             AddBox::Create | AddBox::Space | AddBox::Subspace => {
-                self.create_in_space = true;
+                self.add.in_space = true;
                 (&self.fields.create_invite, hint)
             }
         };
@@ -118,14 +142,14 @@ impl CaelumApp {
 
     /// Closes the dialog and keeps what was typed in it.
     pub(super) fn close_add_box(&mut self, cx: &mut Context<Self>) {
-        self.add_box = None;
-        self.asked = Asked::Nothing;
+        self.add.dialog = None;
+        self.add.asked = Asked::Nothing;
         cx.notify();
     }
 
     /// Closes the dialog once it did what it is for.
     pub(super) fn finish_add_box(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(kind) = self.add_box else {
+        let Some(kind) = self.add.dialog else {
             return;
         };
         let mut inputs = vec![self.add_box_input(kind).clone()];
@@ -141,8 +165,8 @@ impl CaelumApp {
     /// Keeps the dialog, if it is open, until the server has answered.
     pub(super) fn wait_for_conversation(&mut self, cx: &mut Context<Self>) {
         let account = self.chat.read(cx).active_account.clone();
-        if let Some(account) = account.filter(|_| self.add_box.is_some()) {
-            self.asked = Asked::Waiting(account);
+        if let Some(account) = account.filter(|_| self.add.dialog.is_some()) {
+            self.add.asked = Asked::Waiting(account);
             cx.notify();
         }
     }
@@ -150,8 +174,8 @@ impl CaelumApp {
     /// Says why a conversation cannot be had, in the dialog that asked for
     /// it if that is still there.
     pub(super) fn not_ready(&mut self, account: &AccountId, why: &str, cx: &mut Context<Self>) {
-        if self.asked == Asked::Waiting(account.clone()) {
-            self.asked = Asked::Failed(crate::errors::told(why));
+        if self.add.asked == Asked::Waiting(account.clone()) {
+            self.add.asked = Asked::Failed(crate::errors::told(why));
         } else {
             self.chat
                 .update(cx, |chat, _| chat.error = Some(why.to_owned()));
@@ -163,7 +187,7 @@ impl CaelumApp {
     /// looked them up if one did.
     pub(super) fn leave_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.chat.update(cx, |chat, cx| chat.close_preview(cx));
-        if let Some(kind) = self.add_box {
+        if let Some(kind) = self.add.dialog {
             self.add_box_input(kind)
                 .update(cx, |s, cx| s.focus(window, cx));
         }
@@ -172,16 +196,16 @@ impl CaelumApp {
 
     /// Joins the room or adds the contact the dialog names.
     pub(super) fn submit_add_box(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(kind) = self.add_box else {
+        let Some(kind) = self.add.dialog else {
             return;
         };
         if matches!(kind, AddBox::Create | AddBox::Space | AddBox::Subspace) {
             return self.submit_create(window, cx);
         }
-        if matches!(self.asked, Asked::Waiting(_)) {
+        if matches!(self.add.asked, Asked::Waiting(_)) {
             return;
         }
-        self.asked = Asked::Nothing;
+        self.add.asked = Asked::Nothing;
         let target = self.add_box_input(kind).read(cx).value();
         let target = target.trim().to_string();
         if target.is_empty() {
@@ -197,7 +221,7 @@ impl CaelumApp {
         }
         let chat = self.chat.read(cx);
         // What was found shows in place of the dialog, and leads back to it.
-        if chat.previewed.is_some() || chat.previewed_person.is_some() {
+        if chat.pages.previewed.is_some() || chat.pages.previewed_person.is_some() {
             cx.notify();
         } else if linked {
             self.finish_add_box(window, cx);
@@ -213,7 +237,7 @@ impl CaelumApp {
         let chat = self.chat.read(cx);
         let chosen = match kind {
             AddBox::Create => chat.space.as_ref()?,
-            AddBox::Subspace => &chat.space_rooms.as_ref()?.space,
+            AddBox::Subspace => &chat.pages.space_rooms.as_ref()?.space,
             AddBox::Room | AddBox::Contact | AddBox::Space => return None,
         };
         let space = chat.active()?.spaces.iter().find(|s| &s.id == chosen)?;
@@ -223,8 +247,9 @@ impl CaelumApp {
     /// Creates the group chat or space the dialog describes.
     pub(super) fn submit_create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(kind) = self
-            .add_box
-            .filter(|_| !matches!(self.asked, Asked::Waiting(_)))
+            .add
+            .dialog
+            .filter(|_| !matches!(self.add.asked, Asked::Waiting(_)))
         else {
             return;
         };
@@ -244,14 +269,14 @@ impl CaelumApp {
             .filter(|a| !a.is_empty())
             .map(str::to_owned)
             .collect();
-        let private = self.create_private;
+        let private = self.add.private;
         let space = self
             .creating_in(kind, cx)
-            .filter(|_| self.create_in_space || kind == AddBox::Subspace)
+            .filter(|_| self.add.in_space || kind == AddBox::Subspace)
             .map(|space| space.id.clone());
         if kind == AddBox::Subspace && space.is_none() {
             // Not one at the top instead.
-            self.asked = Asked::Failed("You can no longer add to the space it is for.".into());
+            self.add.asked = Asked::Failed("You can no longer add to the space it is for.".into());
             cx.notify();
             return;
         }
@@ -269,10 +294,10 @@ impl CaelumApp {
         window: &Window,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
-        let kind = self.add_box?;
+        let kind = self.add.dialog?;
         let chat = self.chat.read(cx);
         let protocol = chat.active()?.protocol;
-        if chat.previewed.is_some() || chat.previewed_person.is_some() {
+        if chat.pages.previewed.is_some() || chat.pages.previewed_person.is_some() {
             return None;
         }
         let form = match kind {
@@ -282,9 +307,9 @@ impl CaelumApp {
                 self.render_create_form(kind, protocol, palette, window, cx)
             }
         };
-        let waiting = matches!(self.asked, Asked::Waiting(_));
+        let waiting = matches!(self.add.asked, Asked::Waiting(_));
         let (action, going_on) = kind.action(protocol);
-        let failed = match &self.asked {
+        let failed = match &self.add.asked {
             Asked::Failed(why) => Some(why.clone()),
             _ => None,
         };
@@ -457,23 +482,23 @@ impl CaelumApp {
     ) -> gpui::Div {
         let mut choices = chip_row();
         for (private, label) in [(true, "Private"), (false, "Public")] {
-            let on = self.create_private == private;
+            let on = self.add.private == private;
             let chip = choice_chip(format!("create-{label}"), label, None, on, palette);
             choices = choices.child(chip.on_click(cx.listener(move |this, _, _, cx| {
-                this.create_private = private;
+                this.add.private = private;
                 cx.notify();
             })));
         }
         let parent = self.creating_in(kind, cx);
         // A subspace has to be in its space: nothing to choose.
         let space = parent.filter(|_| kind == AddBox::Create);
-        let in_space = space.filter(|_| self.create_in_space);
-        let explanation = match (self.create_private, protocol) {
-            _ if kind == AddBox::Subspace => match self.create_private {
+        let in_space = space.filter(|_| self.add.in_space);
+        let explanation = match (self.add.private, protocol) {
+            _ if kind == AddBox::Subspace => match self.add.private {
                 true => "Members of the space it is in and people you invite can join.",
                 false => "Anyone with its address can join.",
             },
-            _ if kind == AddBox::Space => match self.create_private {
+            _ if kind == AddBox::Space => match self.add.private {
                 true => "A space groups rooms. Only people you invite can join this one.",
                 false => "A space groups rooms. Anyone with this one's address can join it.",
             },
@@ -510,13 +535,13 @@ impl CaelumApp {
             }))
             .children(space.map(|space| {
                 let label = format!("In {}", space.name);
-                let on = self.create_in_space;
+                let on = self.add.in_space;
                 let mark = on.then(|| icon(Icon::Check, 14., palette.primary_foreground));
                 let chip = choice_chip("create-in-space".into(), label, mark, on, palette);
                 div()
                     .flex()
                     .child(chip.on_click(cx.listener(move |this, _, _, cx| {
-                        this.create_in_space = !on;
+                        this.add.in_space = !on;
                         cx.notify();
                     })))
             }))

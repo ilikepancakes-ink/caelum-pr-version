@@ -354,7 +354,7 @@ impl CaelumApp {
         });
         self.attach_paths(&paths, cx);
         self.hide_attached(window, cx);
-        if let Some(draft) = &self.along.hides_attached {
+        if let Some(draft) = &self.writing.along.hides_attached {
             draft
                 .reason
                 .update(cx, |s, cx| s.set_value("what won the prize", window, cx));

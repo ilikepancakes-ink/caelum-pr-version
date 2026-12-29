@@ -351,7 +351,7 @@ impl CaelumApp {
         self.chat
             .read(cx)
             .active()
-            .and_then(|a| a.encryption)
+            .and_then(|a| a.crypto.status)
             .is_none_or(|e| e.device == DeviceTrust::Verified)
     }
 

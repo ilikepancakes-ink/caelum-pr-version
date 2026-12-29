@@ -65,12 +65,12 @@ impl CaelumApp {
                         .flex_1()
                         .min_h_0()
                         .overflow_y_scroll()
-                        .track_scroll(&self.members_keep.handle)
-                        .child(self.members_keep.start())
+                        .track_scroll(&self.keeps.members.handle)
+                        .child(self.keeps.members.start())
                         .children(invite.map(|invite| div().px_4().pt_4().children(invite)))
                         .child(self.render_people(&info, window, cx))
                         .child(div().h(px(24.)))
-                        .child(self.members_keep.apply(keyboard)),
+                        .child(self.keeps.members.apply(keyboard)),
                 )
                 .into_any_element(),
         )
@@ -85,7 +85,10 @@ impl CaelumApp {
         let Some(all) = chat.open_members() else {
             return list.child(div().t_small().text_color(muted).child("Loading members…"));
         };
-        let ignored = chat.active().map(|a| a.ignored.clone()).unwrap_or_default();
+        let ignored = chat
+            .active()
+            .map(|a| a.privacy.ignored.clone())
+            .unwrap_or_default();
         let actions = info.protocol.capabilities().members_before_joining
             // XMPP rooms have actions once joined.
             || info.room().is_some();
