@@ -269,7 +269,7 @@
 {"name": "gpui_platform_ios", "version": "0.3.0", "license": "Apache-2.0", "page": "https://github.com/zed-industries/gpui", "texts": [0]},
 {"name": "gpui_platform_linux", "version": "0.3.0", "license": "Apache-2.0", "page": "https://github.com/zed-industries/gpui", "texts": [0]},
 {"name": "gpui_platform_macos", "version": "0.3.0", "license": "Apache-2.0", "page": "https://github.com/zed-industries/gpui", "texts": [0]},
-{"name": "gpui_platform_web", "version": "0.3.0", "license": "Apache-2.0", "page": "https://github.com/zed-industries/gpui", "texts": [0]},
+{"name": "gpui_platform_web", "version": "0.3.0", "license": "Apache-2.0", "page": "https://github.com/caelum-im/caelum/tree/main/patches/gpui_platform_web", "changed": true, "texts": [0]},
 {"name": "gpui_platform_windows", "version": "0.3.0", "license": "Apache-2.0", "page": "https://github.com/zed-industries/gpui", "texts": [0]},
 {"name": "gpui_refineable", "version": "0.3.0", "license": "Apache-2.0", "page": "https://github.com/zed-industries/gpui", "texts": [0]},
 {"name": "gpui_renderer_d3d11", "version": "0.3.0", "license": "Apache-2.0", "page": "https://github.com/zed-industries/gpui", "texts": [0]},

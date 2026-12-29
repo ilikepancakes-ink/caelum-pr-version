@@ -1,0 +1,133 @@
+diff --git a/src/canvas_text.rs b/src/canvas_text.rs
+index aab243b..f4b69ef 100644
+--- a/src/canvas_text.rs
++++ b/src/canvas_text.rs
+@@ -1,3 +1,4 @@
++use crate::color_ink::CanvasTextMetrics;
+ use anyhow::{Context as _, Result, anyhow, ensure};
+ use gpui::{Bounds, DevicePixels};
+ use std::cell::RefCell;
+@@ -11,15 +12,6 @@ thread_local! {
+     static CANVAS: RefCell<Option<TextCanvas>> = const { RefCell::new(None) };
+ }
+ 
+-#[derive(Clone, Copy, Debug)]
+-pub(crate) struct CanvasTextMetrics {
+-    pub(crate) advance: f32,
+-    pub(crate) left: f32,
+-    pub(crate) right: f32,
+-    pub(crate) ascent: f32,
+-    pub(crate) descent: f32,
+-}
+-
+ struct TextCanvas {
+     canvas: OffscreenCanvas,
+     context: OffscreenCanvasRenderingContext2d,
+diff --git b/src/color_ink.rs b/src/color_ink.rs
+new file mode 100644
+index 0000000..2bd1612
+--- /dev/null
++++ b/src/color_ink.rs
+@@ -0,0 +1,60 @@
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub(crate) struct CanvasTextMetrics {
++    pub(crate) advance: f32,
++    pub(crate) left: f32,
++    pub(crate) right: f32,
++    pub(crate) ascent: f32,
++    pub(crate) descent: f32,
++}
++
++/// How far color pictures reach above and below the baseline, in ems, with
++/// room to spare. Noto's reach 0.92 up and 0.27 down.
++const COLOR_ASCENT: f32 = 1.1;
++const COLOR_DESCENT: f32 = 0.4;
++
++/// Widens the ink extents of a color glyph to where such pictures are drawn.
++/// Firefox on Android places those of fonts with an `sbix` table, such as
++/// Noto's 3D emoji, half an em too high, which would cut off the lower half.
++pub(crate) fn with_color_ink(metrics: CanvasTextMetrics, font_size: f32) -> CanvasTextMetrics {
++    CanvasTextMetrics {
++        advance: metrics.advance,
++        left: metrics.left.min(0.),
++        right: metrics.right.max(metrics.advance),
++        ascent: metrics.ascent.max(font_size * COLOR_ASCENT),
++        descent: metrics.descent.max(font_size * COLOR_DESCENT),
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn color_ink_covers_what_is_drawn_when_the_browser_misplaces_it() {
++        // Firefox 162 on Android, a 37 px emoji of Noto's 3D font, which it
++        // draws from 33 px above the baseline to 10 px below.
++        let reported = CanvasTextMetrics {
++            advance: 46.0,
++            left: 0.0,
++            right: 43.3,
++            ascent: 52.3,
++            descent: -9.0,
++        };
++        let ink = with_color_ink(reported, 37.);
++        assert!(ink.ascent >= 33. && ink.descent >= 10.);
++        assert!(ink.left <= 0. && ink.right >= 43.3);
++        assert_eq!(ink.advance, reported.advance);
++    }
++
++    #[test]
++    fn color_ink_keeps_larger_extents() {
++        let reported = CanvasTextMetrics {
++            advance: 10.,
++            left: -3.,
++            right: 14.,
++            ascent: 20.,
++            descent: 9.,
++        };
++        assert_eq!(with_color_ink(reported, 10.), reported);
++    }
++}
+diff --git a/src/gpui_platform_web.rs b/src/gpui_platform_web.rs
+index f74cc3d..84a07bd 100644
+--- a/src/gpui_platform_web.rs
++++ b/src/gpui_platform_web.rs
+@@ -9,6 +9,8 @@ pub use canvas_fallback::CanvasFontFallback;
+ 
+ #[cfg(target_family = "wasm")]
+ mod canvas_text;
++#[cfg(any(target_family = "wasm", test))]
++mod color_ink;
+ #[cfg(target_family = "wasm")]
+ mod dispatcher;
+ #[cfg(target_family = "wasm")]
+diff --git a/src/text_system.rs b/src/text_system.rs
+index 8b2d81c..4e23f1c 100644
+--- a/src/text_system.rs
++++ b/src/text_system.rs
+@@ -1,5 +1,6 @@
+ use crate::canvas_fallback::{CanvasFontFallback, classify_canvas_fallback};
+-use crate::canvas_text::{self, CanvasTextMetrics};
++use crate::canvas_text;
++use crate::color_ink::{CanvasTextMetrics, with_color_ink};
+ use crate::glyph_cache::{CanvasGlyph, GlyphCache};
+ use crate::run_replacements::{Replacement, apply_replacements, collect_candidates};
+ use anyhow::{Context as _, Result, ensure};
+@@ -344,11 +345,11 @@ impl PlatformTextSystem for WebTextSystem {
+         if self.canvas_font(params.font_id).is_none() {
+             return self.native.glyph_raster_bounds(params);
+         }
+-        let metrics = self.measure(
+-            params.font_id,
+-            params.glyph_id,
+-            params.font_size * params.scale_factor,
+-        )?;
++        let font_size = params.font_size * params.scale_factor;
++        let mut metrics = self.measure(params.font_id, params.glyph_id, font_size)?;
++        if self.canvas_glyph(params.font_id, params.glyph_id)?.color {
++            metrics = with_color_ink(metrics, f32::from(font_size));
++        }
+         if metrics.right <= metrics.left || metrics.ascent + metrics.descent <= 0. {
+             return Ok(Bounds::default());
+         }

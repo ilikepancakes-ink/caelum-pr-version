@@ -285,6 +285,8 @@ debug = false
 ndk-context = { path = "patches/ndk-context" }
 # Streams left for the server to resume: see patches/tokio-xmpp/README.caelum.md.
 tokio-xmpp = { path = "patches/tokio-xmpp" }
+# Emojis cut off in Firefox on Android: see patches/gpui_platform_web/README.caelum.md.
+gpui_platform_web = { path = "patches/gpui_platform_web" }
 # Emoji fonts as font fallbacks: see patches/gpui_renderer_wgpu/README.caelum.md.
 gpui_renderer_wgpu = { path = "patches/gpui_renderer_wgpu" }
 # "The chunk is not found" panics: see patches/matrix-sdk-common/README.caelum.md.

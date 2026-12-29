@@ -507,9 +507,9 @@ under `fixed` in `upstream.json`.
 gpui-mobile (pinned to a git revision) depends on the official `gpui =0.3.0`.
 gpui-base **1.0.0** and gpui-icons **0.11.0** are built against that exact
 GPUI, so all of them are pinned with `=`. Moving any of them means moving
-gpui-mobile, `gpui`, `gpui_platform`, `gpui_renderer_wgpu` (vendored in
-`patches/`), gpui-base and gpui-icons together. `cargo tree -i gpui` must
-show a single version.
+gpui-mobile, `gpui`, `gpui_platform`, `gpui_platform_web` and
+`gpui_renderer_wgpu` (both vendored in `patches/`), gpui-base and gpui-icons
+together. `cargo tree -i gpui` must show a single version.
 
 ## Development
 
