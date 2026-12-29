@@ -64,11 +64,14 @@ impl Session {
                 follow,
             } => {
                 let room = self.room(&conversation)?;
-                threads::set_followed(&room, &root, follow).await?;
-                self.ctx.events.send(TimelineEvent::ThreadFollowed {
-                    conversation,
-                    root,
-                    followed: follow,
+                self.errand(move |server| async move {
+                    threads::set_followed(&room, &root, follow).await?;
+                    server.events.send(TimelineEvent::ThreadFollowed {
+                        conversation,
+                        root,
+                        followed: follow,
+                    });
+                    Ok(())
                 });
             }
         }

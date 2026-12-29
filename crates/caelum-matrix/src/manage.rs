@@ -6,10 +6,8 @@
 //! pinned messages and moderation. Also the user's own grouping of rooms
 //! (tags, marked unread) and reports to the server's administrators.
 
-use crate::error::SdkResult as _;
-use crate::permissions::current_levels;
-use crate::policy_server;
-use crate::topic;
+use std::sync::{Arc, Mutex, MutexGuard};
+
 use anyhow::{Context as _, Result, anyhow, bail};
 use caelum_core::{
     AccountEvent, BackendEvent, ConversationDetails, ConversationId, ConversationTag,
@@ -37,12 +35,15 @@ use matrix_sdk::ruma::events::{InitialStateEvent, StateEventType};
 use matrix_sdk::ruma::serde::Raw;
 use matrix_sdk::ruma::{
     Int, OwnedEventId, OwnedRoomAliasId, OwnedRoomId, OwnedServerName, OwnedUserId, RoomAliasId,
-    UInt, UserId,
+    RoomId, UInt, UserId,
 };
-
 use serde_json::json;
 
-use crate::{Session, networks};
+use crate::error::SdkResult as _;
+use crate::joining::forget_not_encrypted;
+use crate::permissions::current_levels;
+use crate::server::{News, Server};
+use crate::{Session, networks, policy_server, topic};
 
 /// A user ID as the user typed it.
 pub(crate) fn user_id(address: &str) -> Result<OwnedUserId> {
@@ -68,7 +69,30 @@ fn levels() -> serde_json::Value {
     })
 }
 
-impl Session {
+impl Server {
+    /// Opens the direct chat with a user, creating it (and inviting them)
+    /// if there is none.
+    pub(crate) async fn start_direct_chat(&self, address: &str) -> Result<()> {
+        let user = user_id(address)?;
+        if Some(&*user) == self.client.user_id() {
+            bail!("that is your own user ID");
+        }
+        let room = match self.client.get_dm_room(&user) {
+            Some(room) => room,
+            None => self
+                .client
+                .create_dm(&user)
+                .await
+                .into_anyhow()
+                .with_context(|| format!("starting a chat with {user}"))?,
+        };
+        self.events
+            .send(RoomEvent::ConversationReady(ConversationId(
+                room.room_id().to_string(),
+            )));
+        Ok(())
+    }
+
     /// The request for a room called `name` with these people invited.
     pub(crate) fn new_room(
         &self,
@@ -98,7 +122,7 @@ impl Session {
     /// One in a `space` is listed there, and a private one lets the space's
     /// members in too.
     pub(crate) async fn create_room(
-        &mut self,
+        &self,
         name: &str,
         private: bool,
         invite: &[String],
@@ -162,8 +186,7 @@ impl Session {
                 .into_anyhow()
                 .with_context(|| format!("listing {} in its space", name.trim()))?;
         }
-        self.ctx
-            .events
+        self.events
             .send(RoomEvent::ConversationReady(ConversationId(
                 room.room_id().to_string(),
             )));
@@ -207,89 +230,21 @@ impl Session {
         Ok(())
     }
 
-    /// Tells the UI what the user can see and change about an open room.
-    /// A direct chat keeps to its two people, so it offers no renaming or
-    /// inviting.
-    pub(crate) async fn send_details(&self, room: &Room) {
-        let Some(own) = self.client.user_id() else {
-            return;
-        };
-        let levels = room.power_levels_or_default().await;
-        let group = room.direct_targets_length() == 0;
-        let published = self
-            .published
-            .lock()
-            .ok()
-            .and_then(|p| p.get(room.room_id()).copied());
-        let default_version = self.default_room_version().await;
-        let (lifetime, limits) = {
-            let retention = self.retention.borrow();
-            let may = levels.user_can_send_state(own, StateEventType::RoomRetention);
-            let limits = may.then(|| retention.limits(room)).flatten();
-            (retention.lifetime(room), limits)
-        };
-        self.note_lifetime(room, lifetime);
-        let policy_server = policy_server::of(room).await;
-        let conversation = ConversationId(room.room_id().to_string());
-        let open = self.timelines.get(&conversation);
-        self.ctx
-            .events
-            .send(RoomEvent::Details(Box::new(ConversationDetails {
-                via: open.map(|open| open.via.clone()).unwrap_or_default(),
-                conversation,
-                topic: room.topic().filter(|t| !t.trim().is_empty()),
-                formatted_topic: topic::formatted(room).await,
-                can_rename: group && levels.user_can_send_state(own, StateEventType::RoomName),
-                can_set_topic: levels.user_can_send_state(own, StateEventType::RoomTopic),
-                can_set_avatar: levels.user_can_send_state(own, StateEventType::RoomAvatar),
-                can_invite: group && levels.user_can_invite(own),
-                can_remove: false,
-                can_configure: group && room.state() == RoomState::Joined,
-                can_destroy: false,
-                nickname: None,
-                voice: Default::default(),
-                room: (room.state() == RoomState::Joined).then(|| RoomSettings {
-                    message_lifetime: lifetime,
-                    lifetime_limits: limits,
-                    policy_server,
-                    ..settings(room, own, &levels, published, default_version)
-                }),
-            })));
+    /// Finds out which room version the server makes new rooms with.
+    pub(crate) async fn ask_default_room_version(&self) {
+        match self.client.homeserver_capabilities().room_versions().await {
+            Ok(versions) => self.tell(News::DefaultRoomVersion(versions.default.to_string())),
+            Err(e) => log::debug!("room versions: {e}"),
+        }
     }
 
-    /// The room version the server makes new rooms with, asked once.
-    async fn default_room_version(&self) -> Option<String> {
-        if let Some(known) = self.default_room_version.lock().ok()?.clone() {
-            return known;
-        }
-        let version = match self.client.homeserver_capabilities().room_versions().await {
-            Ok(versions) => Some(versions.default.to_string()),
-            Err(e) => {
-                log::debug!("room versions: {e}");
-                None
-            }
-        };
-        *self.default_room_version.lock().ok()? = Some(version.clone());
-        version
-    }
-
-    /// Learns whether a room is in the server's directory, for its
-    /// details. Asked once per room while Anemo runs.
-    pub(crate) async fn learn_published(&self, room: &Room) {
-        if room.direct_targets_length() > 0
-            || self
-                .published
-                .lock()
-                .is_ok_and(|p| p.contains_key(room.room_id()))
-        {
-            return;
-        }
+    /// Finds out whether a room is in the server's directory.
+    pub(crate) async fn ask_published(&self, room: Room) {
         match room.privacy_settings().get_room_visibility().await {
-            Ok(visibility) => {
-                if let Ok(mut published) = self.published.lock() {
-                    published.insert(room.room_id().to_owned(), visibility == Visibility::Public);
-                }
-            }
+            Ok(visibility) => self.tell(News::Published(
+                room.room_id().to_owned(),
+                visibility == Visibility::Public,
+            )),
             Err(e) => log::debug!("directory visibility of {}: {e}", room.room_id()),
         }
     }
@@ -425,10 +380,7 @@ impl Session {
             .await
             .into_anyhow()
             .context("changing the room's directory listing")?;
-        if let Ok(mut known) = self.published.lock() {
-            known.insert(room.room_id().to_owned(), published);
-        }
-        self.send_details(&room).await;
+        self.tell(News::Published(room.room_id().to_owned(), published));
         Ok(())
     }
 
@@ -609,55 +561,35 @@ impl Session {
                 }
             });
         }
-        self.ctx
-            .events
+        self.events
             .send(RoomEvent::ConversationReady(ConversationId(
                 response.replacement_room.to_string(),
             )));
         Ok(())
     }
 
-    /// Goes to the room that replaced this one, joining it through the
-    /// server of whoever replaced it if the user is not in it yet.
-    pub(crate) async fn open_successor(&self, conversation: &ConversationId) -> Result<()> {
-        let room = self.room(conversation)?;
-        let successor = room
-            .successor_room()
-            .ok_or_else(|| anyhow!("this room was not replaced"))?
-            .room_id;
+    /// Joins the room that replaced `room`, through the server of whoever
+    /// replaced it.
+    async fn join_successor(&self, room: &Room, successor: &RoomId) -> Result<()> {
+        let mut via: Vec<OwnedServerName> = Vec::new();
+        if let Ok(Some(event)) = room
+            .get_state_event_static::<RoomTombstoneEventContent>()
+            .await
+            && let Ok(event) = event.deserialize()
+        {
+            via.push(event.sender().server_name().to_owned());
+        }
+        if let Some(own) = self.client.user_id() {
+            via.push(own.server_name().to_owned());
+        }
+        via.dedup();
         let joined = self
             .client
-            .get_room(&successor)
-            .is_some_and(|r| r.state() == RoomState::Joined);
-        if !joined {
-            let mut via: Vec<OwnedServerName> = Vec::new();
-            if let Ok(Some(event)) = room
-                .get_state_event_static::<RoomTombstoneEventContent>()
-                .await
-                && let Ok(event) = event.deserialize()
-            {
-                via.push(event.sender().server_name().to_owned());
-            }
-            if let Some(own) = self.client.user_id() {
-                via.push(own.server_name().to_owned());
-            }
-            via.dedup();
-            let room = self
-                .client
-                .join_room_by_id_or_alias(
-                    <&matrix_sdk::ruma::RoomOrAliasId>::from(&*successor),
-                    &via,
-                )
-                .await
-                .into_anyhow()
-                .context("joining the new room")?;
-            crate::forget_not_encrypted(&room).await;
-        }
-        self.ctx
-            .events
-            .send(RoomEvent::ConversationReady(ConversationId(
-                successor.to_string(),
-            )));
+            .join_room_by_id_or_alias(successor.into(), &via)
+            .await
+            .into_anyhow()
+            .context("joining the new room")?;
+        forget_not_encrypted(&joined).await;
         Ok(())
     }
 
@@ -741,16 +673,16 @@ impl Session {
                     .with_context(|| format!("reporting {user}"))?;
             }
         }
-        self.ctx.events.send(BackendEvent::Done(
+        self.events.send(BackendEvent::Done(
             "Reported. Your server's administrators will look into it.".into(),
         ));
         Ok(())
     }
 
     /// Answers `ListPublicRooms`: the first page of a server's directory,
-    /// or the next one.
+    /// or the next one. One at a time, as each goes on from the last.
     pub(crate) async fn list_public_rooms(
-        &mut self,
+        &self,
         server: Option<String>,
         query: String,
         network: DirectoryNetwork,
@@ -760,28 +692,32 @@ impl Session {
             .map(|s| s.trim().to_owned())
             .filter(|s| !s.is_empty());
         let query = query.trim().to_owned();
-        let continuing = more
-            && self.directory.as_ref().is_some_and(|d| {
-                d.server == server && d.query == query && d.network == network && d.next.is_some()
-            });
-        if !continuing {
-            // The user's homeserver knows its own networks alone.
-            if server.is_none() {
-                self.ask_networks();
+        let since = {
+            let mut shown = self.shown_directory();
+            let next = shown
+                .as_ref()
+                .filter(|d| more && d.server == server && d.query == query && d.network == network)
+                .and_then(|d| d.next.clone());
+            if next.is_none() {
+                *shown = Some(Directory {
+                    server: server.clone(),
+                    query: query.clone(),
+                    network: network.clone(),
+                    rooms: Vec::new(),
+                    via: Vec::new(),
+                    next: None,
+                });
             }
-            self.directory = Some(Directory {
-                server: server.clone(),
-                query: query.clone(),
-                network: network.clone(),
-                rooms: Vec::new(),
-                via: Vec::new(),
-                next: None,
-            });
+            next
+        };
+        let continuing = since.is_some();
+        // The user's homeserver knows its own networks alone.
+        if !continuing && server.is_none() {
+            self.ask_networks();
         }
-        let directory = self.directory.as_mut().expect("set above");
         let mut request = public_rooms::Request::new();
         request.limit = Some(UInt::from(DIRECTORY_PAGE));
-        request.since = directory.next.clone();
+        request.since = since;
         request.server = match &server {
             Some(name) => Some(
                 OwnedServerName::try_from(name.as_str())
@@ -809,7 +745,10 @@ impl Session {
         };
         let (result, found) =
             futures_util::future::join(self.client.public_rooms_filtered(request), look_up).await;
-        let directory = self.directory.as_mut().expect("set above");
+        let mut shown = self.shown_directory();
+        let Some(directory) = shown.as_mut() else {
+            return Ok(());
+        };
         let found = found.iter().map(|room| room.row(&self.client));
         directory.rooms.extend(found);
         let error = match result {
@@ -845,7 +784,7 @@ impl Session {
             }
             Err(e) => Some(crate::error::plain(&e)),
         };
-        self.ctx.events.send(RoomEvent::PublicRooms {
+        self.events.send(RoomEvent::PublicRooms {
             server: directory.server.clone(),
             query: directory.query.clone(),
             network: directory.network.clone(),
@@ -859,7 +798,7 @@ impl Session {
     /// Answers `SearchUsers` from the server's user directory.
     pub(crate) fn search_users(&self, query: String) {
         let client = self.client.clone();
-        let events = self.ctx.events.clone();
+        let events = self.events.clone();
         caelum_core::rt::spawn(async move {
             let term = query.trim();
             let (users, error) = if term.is_empty() {
@@ -896,7 +835,7 @@ impl Session {
 
     /// The servers to join a room listed in the directory through.
     pub(crate) fn directory_via(&self, room: &str) -> Vec<OwnedServerName> {
-        match &self.directory {
+        match &*self.shown_directory() {
             Some(d) if d.via.iter().any(|id| id.as_str() == room) => d
                 .server
                 .as_deref()
@@ -906,12 +845,106 @@ impl Session {
             _ => Vec::new(),
         }
     }
+
+    fn shown_directory(&self) -> MutexGuard<'_, Option<Directory>> {
+        self.directory.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+impl Session {
+    /// Goes to the room that replaced this one, joining it if the user is not
+    /// in it yet.
+    pub(crate) fn open_successor(&self, conversation: &ConversationId) -> Result<()> {
+        let room = self.room(conversation)?;
+        let successor = room
+            .successor_room()
+            .ok_or_else(|| anyhow!("this room was not replaced"))?
+            .room_id;
+        let joined = self
+            .client
+            .get_room(&successor)
+            .is_some_and(|room| room.state() == RoomState::Joined);
+        let entering = (!joined).then(|| self.server.joining.start(vec![successor.clone()]));
+        self.errand(move |server| async move {
+            if !joined {
+                server.join_successor(&room, &successor).await?;
+            }
+            drop(entering);
+            let successor = ConversationId(successor.to_string());
+            server.events.send(RoomEvent::ConversationReady(successor));
+            Ok(())
+        });
+        Ok(())
+    }
+
+    /// Tells the UI what the user can see and change about an open room.
+    /// A direct chat keeps to its two people, so it offers no renaming or
+    /// inviting.
+    pub(crate) async fn send_details(&self, room: &Room) {
+        let Some(own) = self.client.user_id() else {
+            return;
+        };
+        let levels = room.power_levels_or_default().await;
+        let group = room.direct_targets_length() == 0;
+        let published = self.published.get(room.room_id()).copied();
+        let default_version = self.default_room_version.clone();
+        let (lifetime, limits) = {
+            let retention = self.retention.borrow();
+            let may = levels.user_can_send_state(own, StateEventType::RoomRetention);
+            let limits = may.then(|| retention.limits(room)).flatten();
+            (retention.lifetime(room), limits)
+        };
+        self.note_lifetime(room, lifetime);
+        let policy_server = policy_server::of(room).await;
+        let conversation = ConversationId(room.room_id().to_string());
+        let open = self.timelines.get(&conversation);
+        self.ctx
+            .events
+            .send(RoomEvent::Details(Box::new(ConversationDetails {
+                via: open.map(|open| open.via.clone()).unwrap_or_default(),
+                conversation,
+                topic: room.topic().filter(|t| !t.trim().is_empty()),
+                formatted_topic: topic::formatted(room).await,
+                can_rename: group && levels.user_can_send_state(own, StateEventType::RoomName),
+                can_set_topic: levels.user_can_send_state(own, StateEventType::RoomTopic),
+                can_set_avatar: levels.user_can_send_state(own, StateEventType::RoomAvatar),
+                can_invite: group && levels.user_can_invite(own),
+                can_remove: false,
+                can_configure: group && room.state() == RoomState::Joined,
+                can_destroy: false,
+                nickname: None,
+                voice: Default::default(),
+                room: (room.state() == RoomState::Joined).then(|| RoomSettings {
+                    message_lifetime: lifetime,
+                    lifetime_limits: limits,
+                    policy_server,
+                    ..settings(room, own, &levels, published, default_version)
+                }),
+            })));
+    }
+
+    /// Finds out what the details of an open room say of the server, where
+    /// that is not known yet. They are sent again once it answers.
+    pub(crate) fn ask_about(&self, room: &Room) {
+        let server = &self.server;
+        if self.default_room_version.is_none() {
+            let server = server.clone();
+            caelum_core::rt::spawn(async move { server.ask_default_room_version().await });
+        }
+        if room.direct_targets_length() == 0 && !self.published.contains_key(room.room_id()) {
+            let (server, room) = (server.clone(), room.clone());
+            caelum_core::rt::spawn(async move { server.ask_published(room).await });
+        }
+    }
 }
 
 /// Rooms listed per page of a directory.
 const DIRECTORY_PAGE: u32 = 30;
 /// People listed at most from the user directory.
 const USERS_FOUND: u64 = 20;
+
+/// The room directory the user browses, if any.
+pub(crate) type DirectoryShown = Arc<Mutex<Option<Directory>>>;
 
 /// A server's room directory as the user browses it.
 pub(crate) struct Directory {

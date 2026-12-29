@@ -26,28 +26,16 @@ use crate::tex::Written;
 impl Session {
     /// Answers `FindMembers` with the room's joined and invited members,
     /// other than the user, that best match `query`.
-    pub(crate) async fn find_members(
-        &self,
-        conversation: ConversationId,
-        query: String,
-    ) -> Result<()> {
+    pub(crate) fn find_members(&self, conversation: ConversationId, query: String) -> Result<()> {
         let room = self.room(&conversation)?;
-        let own = self.client.user_id();
-        let serving = room.service_members().unwrap_or_default();
-        let members = room
-            .members(RoomMemberships::JOIN | RoomMemberships::INVITE)
-            .await
-            .into_anyhow()
-            .context("listing the room's members")?
-            .into_iter()
-            .filter(|m| Some(m.user_id()) != own)
-            .map(|m| member(&m, &serving))
-            .chain(call_everyone(&room).await.then(Member::everyone))
-            .collect();
-        self.ctx.events.send(RoomEvent::MemberMatches {
-            conversation,
-            members: best_members(members, &query),
-            query,
+        self.beside(move |server| async move {
+            let members = members_like(&room, &query).await?;
+            server.events.send(RoomEvent::MemberMatches {
+                conversation,
+                members,
+                query,
+            });
+            Ok(())
         });
         Ok(())
     }
@@ -55,13 +43,34 @@ impl Session {
     /// Answers `ListMembers` with those asking to join, the room's joined
     /// and invited members, the user first, then by name, and then those
     /// banned.
-    pub(crate) async fn list_members(&self, conversation: ConversationId) -> Result<()> {
+    pub(crate) fn list_members(&self, conversation: ConversationId) -> Result<()> {
         let room = self.room(&conversation)?;
         if let Some(open) = self.timelines.get(&conversation) {
             open.members_listed.store(true, Ordering::Relaxed);
         }
-        send_members(&room, conversation, &self.ctx.events).await
+        self.beside(move |server| async move {
+            send_members(&room, conversation, &server.events).await
+        });
+        Ok(())
     }
+}
+
+/// The members a mention that starts with `query` may mean, the likeliest
+/// first.
+async fn members_like(room: &matrix_sdk::Room, query: &str) -> Result<Vec<Member>> {
+    let own = room.own_user_id();
+    let serving = room.service_members().unwrap_or_default();
+    let members = room
+        .members(RoomMemberships::JOIN | RoomMemberships::INVITE)
+        .await
+        .into_anyhow()
+        .context("listing the room's members")?
+        .into_iter()
+        .filter(|m| m.user_id() != own)
+        .map(|m| member(&m, &serving))
+        .chain(call_everyone(room).await.then(Member::everyone))
+        .collect();
+    Ok(best_members(members, query))
 }
 
 /// Whether the user may mention everyone in a room at once.

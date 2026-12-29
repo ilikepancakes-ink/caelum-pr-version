@@ -27,6 +27,7 @@ use web_time::Duration;
 
 use crate::Session;
 use crate::error::SdkResult as _;
+use crate::server::Server;
 
 /// How often expired messages are looked for.
 const CHECK: Duration = Duration::from_secs(15 * 60);
@@ -155,7 +156,7 @@ impl OutgoingRequest for Stable {
     }
 }
 
-impl Session {
+impl Server {
     /// Has servers delete a room's messages once they are `max_ms` old, or
     /// keep them for as long as they like.
     pub(crate) async fn set_message_lifetime(
@@ -181,7 +182,9 @@ impl Session {
             .context("changing how long messages stay")?;
         Ok(())
     }
+}
 
+impl Session {
     /// Looks for expired messages where an open room now keeps them for
     /// another time than before.
     pub(crate) fn note_lifetime(&self, room: &Room, lifetime: Option<MessageLifetime>) {

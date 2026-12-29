@@ -6,8 +6,6 @@
 //! and leaves the accounts to the [`Backend`] the app came with. That way
 //! neither app links the other's protocol.
 
-use std::future::Future;
-use std::pin::Pin;
 use std::sync::OnceLock;
 
 use crate::backend::BackendContext;
@@ -79,11 +77,8 @@ pub static VIREO: AppInfo = AppInfo {
     ],
 };
 
-/// A running account. In the browser it stays on the page's only thread.
-#[cfg(not(target_family = "wasm"))]
-pub type BackendFuture = Pin<Box<dyn Future<Output = ()> + Send>>;
-#[cfg(target_family = "wasm")]
-pub type BackendFuture = Pin<Box<dyn Future<Output = ()>>>;
+/// A running account.
+pub type BackendFuture = crate::rt::BoxedFuture<()>;
 
 /// What runs the app's accounts.
 pub struct Backend {

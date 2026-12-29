@@ -23,11 +23,11 @@ use matrix_sdk::ruma::api::client::admin::{
 use matrix_sdk::ruma::api::error::ErrorKind;
 use matrix_sdk::ruma::{OwnedUserId, UserId};
 
-use crate::Session;
 use crate::error::SdkResult as _;
 use crate::manage::user_id;
+use crate::server::Server;
 
-impl Session {
+impl Server {
     /// Answers `LookUpServerAccount`, where the user administers the server
     /// that the account is on.
     pub(crate) fn look_up_account(&self, user: String) -> Result<()> {
@@ -41,7 +41,7 @@ impl Session {
             return Ok(());
         }
         let client = self.client.clone();
-        let events = self.ctx.events.clone();
+        let events = self.events.clone();
         let no_admin = self.no_admin.clone();
         caelum_core::rt::spawn(async move {
             if let Some(account) = look_up(&client, id, &no_admin).await {

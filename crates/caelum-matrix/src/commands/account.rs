@@ -9,9 +9,13 @@ use caelum_core::{AccountCommand, Protocol};
 use crate::{Session, notify, strangers};
 
 impl Session {
-    pub(super) async fn account_command(&mut self, command: AccountCommand) -> Result<()> {
+    pub(super) fn account_command(&mut self, command: AccountCommand) -> Result<()> {
         match command {
-            AccountCommand::AddContact(address) => self.start_direct_chat(&address).await?,
+            AccountCommand::AddContact(address) => {
+                self.errand_for_conversation(move |server| async move {
+                    server.start_direct_chat(&address).await
+                })
+            }
             // Matrix has no contact list.
             command @ (AccountCommand::AnswerContactRequest { .. }
             | AccountCommand::RemoveContact(_)) => {
@@ -20,79 +24,111 @@ impl Session {
             AccountCommand::DeleteAccount { .. } | AccountCommand::SignOutEverywhere => {
                 unreachable!()
             }
-            AccountCommand::SetDisplayName(name) => self.set_display_name(&name).await?,
-            AccountCommand::SetOwnAvatar(path) => self.set_own_avatar(path).await?,
-            AccountCommand::ChangePassword { current, new } => {
-                self.change_password(&current, &new).await?
+            AccountCommand::SetDisplayName(name) => {
+                self.errand(move |server| async move { server.set_display_name(&name).await })
             }
-            AccountCommand::SetPresence(own) => self.set_presence(own).await?,
-            AccountCommand::ShareTimeZone(share) => self.share_time_zone(share).await?,
-            AccountCommand::ShareCalls(share) => self.share_calls(share).await?,
+            AccountCommand::SetOwnAvatar(path) => {
+                self.errand(move |server| async move { server.set_own_avatar(path).await })
+            }
+            AccountCommand::ChangePassword { current, new } => self
+                .errand(move |server| async move { server.change_password(&current, &new).await }),
+            AccountCommand::SetPresence(own) => {
+                self.errand(move |server| async move { server.set_presence(own).await })
+            }
+            AccountCommand::ShareTimeZone(share) => {
+                self.errand(move |server| async move { server.share_time_zone(share).await })
+            }
+            AccountCommand::ShareCalls(share) => self.share_calls(share)?,
             AccountCommand::UsedEmoji(emoji) => self.picked_emoji.add(&self.client, emoji),
-            AccountCommand::ListDevices => self.list_devices(),
+            AccountCommand::ListDevices => self.server.list_devices(),
             AccountCommand::RenameDevice { device, name } => {
-                self.rename_device(&device, &name).await?
+                self.errand(move |server| async move { server.rename_device(&device, &name).await })
             }
             AccountCommand::SignOutDevices { devices, password } => {
-                self.sign_out_devices(devices, password).await?
+                self.errand(move |server| async move {
+                    server.sign_out_devices(devices, password).await
+                })
             }
             AccountCommand::SetIgnored { user, ignored } => {
-                self.set_ignored(&user, ignored).await?
+                self.errand(move |server| async move { server.set_ignored(&user, ignored).await })
             }
-            AccountCommand::Report { target, reason } => self.report(target, reason).await?,
+            AccountCommand::Report { target, reason } => {
+                self.errand(move |server| async move { server.report(target, reason).await })
+            }
             AccountCommand::SetPrivateReceipts(private) => self.set_private_receipts(private)?,
             AccountCommand::SetLoadsHistory(on) => self.set_loads_history(on)?,
             AccountCommand::SetVerifiedOnly(on) => self.set_verified_only(on)?,
-            AccountCommand::RefuseAllInvites(refuse) => {
-                strangers::refuse_all_invites(&self.client, refuse).await?
-            }
+            AccountCommand::RefuseAllInvites(refuse) => self.errand(move |server| async move {
+                strangers::refuse_all_invites(&server.client, refuse).await
+            }),
             AccountCommand::FilterInvites { from, filter } => {
-                strangers::filter_invites(&self.client, &from, filter).await?
+                self.errand(move |server| async move {
+                    strangers::filter_invites(&server.client, &from, filter).await
+                })
             }
             AccountCommand::FollowPolicyList { list, follow } => {
                 self.follow_policy_list(list, follow)
             }
-            AccountCommand::SetMediaPreviews(chosen) => {
-                strangers::set_previews(&self.client, chosen).await?
-            }
+            AccountCommand::SetMediaPreviews(chosen) => self.errand(move |server| async move {
+                strangers::set_previews(&server.client, chosen).await
+            }),
             AccountCommand::SetNotifyDefault { direct, level } => {
-                notify::set_default(&self.notify_settings, direct, level).await?;
-                self.send_notify_defaults().await;
+                self.errand(move |server| async move {
+                    notify::set_default(&server.notify_settings, direct, level).await?;
+                    server.send_notify_defaults().await;
+                    Ok(())
+                })
             }
-            AccountCommand::SetKeyword { keyword, on } => {
-                notify::set_keyword(&self.notify_settings, &keyword, on).await?;
-                self.send_notify_defaults().await;
-            }
-            AccountCommand::SetAlert { about, alert } => {
+            AccountCommand::SetKeyword { keyword, on } => self.errand(move |server| async move {
+                notify::set_keyword(&server.notify_settings, &keyword, on).await?;
+                server.send_notify_defaults().await;
+                Ok(())
+            }),
+            AccountCommand::SetAlert { about, alert } => self.errand(move |server| async move {
                 // The sync brings what it became.
-                notify::set_alert(&self.client, &self.notify_settings, about, alert).await?;
-            }
+                notify::set_alert(&server.client, &server.notify_settings, about, alert).await
+            }),
             AccountCommand::SetPersonLevel { user, level } => {
-                let user = crate::manage::user_id(&user)?;
-                notify::set_person(&self.client, &self.notify_settings, user, level).await?;
+                self.errand(move |server| async move {
+                    let user = crate::manage::user_id(&user)?;
+                    notify::set_person(&server.client, &server.notify_settings, user, level).await
+                })
             }
-            AccountCommand::ChangeRule { id, on } => {
-                notify::change_rule(&self.client, &id, on).await?;
-            }
-            AccountCommand::SetAllNotificationsOff(off) => {
-                notify::set_all_off(&self.notify_settings, off).await?;
-                self.send_notify_defaults().await;
-            }
+            AccountCommand::ChangeRule { id, on } => self.errand(move |server| async move {
+                notify::change_rule(&server.client, &id, on).await
+            }),
+            AccountCommand::SetAllNotificationsOff(off) => self.errand(move |server| async move {
+                notify::set_all_off(&server.notify_settings, off).await?;
+                server.send_notify_defaults().await;
+                Ok(())
+            }),
             AccountCommand::FindSupport => self.find_support(),
-            AccountCommand::ListAddresses => self.list_addresses(),
-            AccountCommand::AddAddress(address) => self.add_address(address).await,
+            AccountCommand::ListAddresses => self.server.list_addresses(),
+            AccountCommand::AddAddress(address) => self.errand(move |server| async move {
+                server.add_address(address).await;
+                Ok(())
+            }),
             AccountCommand::ConfirmAddress { code, password } => {
-                self.confirm_address(code, &password).await
+                self.errand(move |server| async move {
+                    server.confirm_address(code, &password).await;
+                    Ok(())
+                })
             }
-            AccountCommand::CancelAddress => self.cancel_address(),
-            AccountCommand::RemoveAddress(address) => self.remove_address(address).await?,
-            AccountCommand::SearchUsers(query) => self.search_users(query),
+            AccountCommand::CancelAddress => self.errand(|server| async move {
+                server.cancel_address().await;
+                Ok(())
+            }),
+            AccountCommand::RemoveAddress(address) => {
+                self.errand(move |server| async move { server.remove_address(address).await })
+            }
+            AccountCommand::SearchUsers(query) => self.server.search_users(query),
             AccountCommand::ListMutualRooms(user) => self.list_mutual_rooms(user)?,
-            AccountCommand::LookUpServerAccount(user) => self.look_up_account(user)?,
-            AccountCommand::SetSuspended { user, suspended } => {
-                self.suspend_account(user, suspended).await?
+            AccountCommand::LookUpServerAccount(user) => self.server.look_up_account(user)?,
+            AccountCommand::SetSuspended { user, suspended } => self
+                .errand(move |server| async move { server.suspend_account(user, suspended).await }),
+            AccountCommand::SetLocked { user, locked } => {
+                self.errand(move |server| async move { server.lock_account(user, locked).await })
             }
-            AccountCommand::SetLocked { user, locked } => self.lock_account(user, locked).await?,
         }
         Ok(())
     }

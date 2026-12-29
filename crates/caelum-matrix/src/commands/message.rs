@@ -19,8 +19,8 @@ use matrix_sdk_ui::timeline::{AttachmentConfig, EventTimelineItem, Timeline};
 
 use crate::error::SdkResult as _;
 use crate::{
-    Session, find_event, gallery, held, mention, packs, poll, preview, send_attachment, send_event,
-    send_with_extra, spoiler, uploads,
+    Session, find_event, gallery, held, mention, packs, poll, preview, send_event, send_with_extra,
+    spoiler, uploads,
 };
 
 impl Session {
@@ -49,10 +49,11 @@ impl Session {
                 key,
             } => {
                 let (timeline, event) = self.find_message(&conversation, &message_id).await?;
-                timeline
-                    .toggle_reaction(&event.identifier(), &key)
-                    .await
-                    .into_anyhow()?;
+                // Taking one back waits for the server.
+                self.beside(move |_| async move {
+                    let reacted = timeline.toggle_reaction(&event.identifier(), &key).await;
+                    reacted.into_anyhow().map(drop)
+                });
             }
             MessageCommand::SendFile {
                 conversation,
@@ -85,7 +86,16 @@ impl Session {
                     None => None,
                 };
                 let text = self.caption(&timeline, caption, &mentions).await;
-                gallery::send(timeline, files, text, spoiler, in_reply_to, &self.ctx);
+                let joining = self.server.joining.clone();
+                gallery::send(
+                    timeline,
+                    joining,
+                    files,
+                    text,
+                    spoiler,
+                    in_reply_to,
+                    &self.ctx,
+                );
             }
             MessageCommand::SendVoice {
                 conversation,
@@ -117,7 +127,10 @@ impl Session {
                         edit(&timeline, &event, *content, None).await?;
                     }
                     poll::Change::Send(content) => {
-                        timeline.room().send(*content).await.into_anyhow()?;
+                        self.beside(move |_| async move {
+                            let sent = timeline.room().send(*content).await;
+                            sent.into_anyhow().map(drop)
+                        });
                     }
                 }
             }
@@ -189,8 +202,12 @@ impl Session {
                 body,
             } => {
                 let (timeline, event) = self.find_message(&conversation, &message_id).await?;
-                let emoticons =
-                    Box::pin(packs::emoticons_for(timeline.room(), &self.spaces, &body)).await;
+                let emoticons = Box::pin(packs::emoticons_for(
+                    timeline.room(),
+                    &self.server.spaces,
+                    &body,
+                ))
+                .await;
                 let previews = preview::kept(&event, &body);
                 let mut message = mention::message_type(body);
                 packs::add_emoticons(&mut message, &emoticons);
@@ -221,17 +238,21 @@ impl Session {
                 reason,
             } => {
                 let (timeline, event) = self.find_message(&conversation, &message_id).await?;
-                timeline
-                    .redact(&event.identifier(), reason.as_deref())
-                    .await
-                    .into_anyhow()?;
-                if let Some(file) = event
-                    .content()
-                    .as_message()
-                    .and_then(|message| uploads::file_of(message.msgtype()))
-                {
-                    self.uploads.cancel(file).await;
-                }
+                let uploads = self.uploads.clone();
+                self.beside(move |_| async move {
+                    timeline
+                        .redact(&event.identifier(), reason.as_deref())
+                        .await
+                        .into_anyhow()?;
+                    if let Some(file) = event
+                        .content()
+                        .as_message()
+                        .and_then(|message| uploads::file_of(message.msgtype()))
+                    {
+                        uploads.cancel(file).await;
+                    }
+                    Ok(())
+                });
             }
             MessageCommand::SendSticker {
                 conversation,
@@ -245,8 +266,14 @@ impl Session {
                     Some(id) => Some(replied_to(&timeline, &id).await?),
                     None => None,
                 };
-                packs::send_sticker(&timeline, &self.spaces, &pack, &shortcode, in_reply_to)
-                    .await?;
+                packs::send_sticker(
+                    &timeline,
+                    &self.server.spaces,
+                    &pack,
+                    &shortcode,
+                    in_reply_to,
+                )
+                .await?;
             }
         }
         Ok(())
@@ -268,7 +295,12 @@ impl Session {
             None => (None, None),
         };
         let extra = preview.map(|entry| preview::content(vec![entry]));
-        let emoticons = Box::pin(packs::emoticons_for(timeline.room(), &self.spaces, &body)).await;
+        let emoticons = Box::pin(packs::emoticons_for(
+            timeline.room(),
+            &self.server.spaces,
+            &body,
+        ))
+        .await;
         let mut content = mention::text_message(body, &mentions);
         packs::add_emoticons(&mut content.msgtype, &emoticons);
         let in_reply_to = match reply_to {
@@ -312,15 +344,7 @@ impl Session {
             extra_content,
             ..Default::default()
         };
-        send_attachment(
-            timeline,
-            self.uploads.clone(),
-            path,
-            mime,
-            config,
-            file.name,
-            &self.ctx,
-        );
+        self.send_attachment(timeline, path, mime, config, file.name);
         Ok(())
     }
 
@@ -335,7 +359,7 @@ impl Session {
             return (None, None);
         }
         let room = timeline.room();
-        let emoticons = Box::pin(packs::emoticons_for(room, &self.spaces, &text)).await;
+        let emoticons = Box::pin(packs::emoticons_for(room, &self.server.spaces, &text)).await;
         let (text, mentions) = mention::caption(text, mentions);
         let mut message = MessageType::Text(text);
         packs::add_emoticons(&mut message, &emoticons);
@@ -369,15 +393,7 @@ impl Session {
             })),
             ..Default::default()
         };
-        send_attachment(
-            timeline,
-            self.uploads.clone(),
-            path,
-            mime,
-            config,
-            file.name,
-            &self.ctx,
-        );
+        self.send_attachment(timeline, path, mime, config, file.name);
         Ok(())
     }
 }

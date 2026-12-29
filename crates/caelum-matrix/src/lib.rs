@@ -29,6 +29,7 @@ mod history;
 mod html;
 mod identity;
 mod in_call;
+mod joining;
 mod links;
 mod live_location;
 mod manage;
@@ -56,7 +57,9 @@ mod register;
 mod reset;
 mod retention;
 mod revisions;
+mod room_list;
 mod search;
+mod server;
 mod server_accounts;
 mod sieve;
 mod space_order;
@@ -79,6 +82,8 @@ mod while_away;
 pub use live_location::live_share_until;
 
 use crate::error::SdkResult as _;
+use crate::room_list::RoomList;
+use crate::server::{Errands, News, Server};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::pin::pin;
@@ -91,10 +96,9 @@ use caelum_core::{
     rt::{JoinHandle, time::Instant},
 };
 use caelum_core::{
-    BackendCommand, BackendContext, BackendEvent, Conversation, ConversationId, EncryptionStatus,
-    EventSink, IdentityTrust, LoginRequest, MessageLifetime, NotifyLevel, Protocol, Reader,
-    SessionEnd, Standing, StartMode, Storage, StoredAccount, VerificationPeer, VerificationStage,
-    secret_keys,
+    BackendCommand, BackendContext, BackendEvent, ConversationId, EncryptionStatus, EventSink,
+    LoginRequest, MessageLifetime, Protocol, Reader, SessionEnd, Standing, StartMode, Storage,
+    StoredAccount, VerificationPeer, VerificationStage, secret_keys,
 };
 use eyeball_im::Vector;
 use futures_util::{FutureExt as _, StreamExt as _};
@@ -132,7 +136,6 @@ use matrix_sdk::utils::local_server::{
     LocalServerBuilder, LocalServerIpAddress, LocalServerResponse,
 };
 use matrix_sdk::{Client, Room, RoomState, SessionMeta, ThreadingSupport};
-use matrix_sdk_base::RoomInfoNotableUpdateReasons;
 use matrix_sdk_ui::room_list_service::RoomListLoadingState;
 use matrix_sdk_ui::room_list_service::filters::{
     new_filter_all, new_filter_any, new_filter_invite, new_filter_non_left, new_filter_not,
@@ -676,11 +679,16 @@ impl SendAgain {
 
     /// Resolves when they are to try again, once for each failure.
     async fn due(&mut self) {
-        match self.at {
-            Some(at) => caelum_core::rt::time::sleep_until(at).await,
-            None => std::future::pending().await,
-        }
+        at(self.at).await;
         self.at = None;
+    }
+}
+
+/// Resolves at the time given, if any.
+async fn at(time: Option<Instant>) {
+    match time {
+        Some(time) => caelum_core::rt::time::sleep_until(time).await,
+        None => std::future::pending().await,
     }
 }
 
@@ -851,6 +859,15 @@ struct Flow {
 struct Session {
     client: Client,
     ctx: BackendContext,
+    /// What the errands ask the server with.
+    server: Server,
+    /// What the user asked of the server.
+    errands: Errands,
+    /// The pages of a room directory they asked for, which may be a slow
+    /// server's: nothing else waits for them.
+    browsing: Errands,
+    /// What came of these.
+    news: mpsc::UnboundedReceiver<News>,
     sync: Arc<SyncService>,
     timelines: HashMap<ConversationId, OpenTimeline>,
     threads: HashMap<ConversationId, OpenThread>,
@@ -866,12 +883,12 @@ struct Session {
     /// Sees to messages that come while the user is signed out everywhere.
     while_away: while_away::Keeper,
     encryption: EncryptionStatus,
+    /// What the server lets the account do, as far as it told.
+    standing: Standing,
     verification: Option<Flow>,
     /// A reset of the user's encryption identity waiting for the password
     /// or for approval in the browser.
     reset: Option<recovery::PendingReset>,
-    /// The address being linked to the account.
-    adding_address: Option<addresses::Adding>,
     /// Verification requests other devices sent to this one.
     incoming: mpsc::UnboundedReceiver<VerificationRequest>,
     incoming_handlers: [EventHandlerHandle; 3],
@@ -879,8 +896,6 @@ struct Session {
     /// timeline once joined.
     open_invites: HashSet<ConversationId>,
     known_invites: notify::KnownInvites,
-    /// The push rules, read for each room's notification level.
-    notify_settings: matrix_sdk::notification_settings::NotificationSettings,
     /// When the session started: older events notify no one.
     started_ms: i64,
     /// Events notified, from the sync or from pushes.
@@ -888,8 +903,6 @@ struct Session {
     notifier: notify::Notifier,
     /// How far earlier sessions got, to notify what came after them.
     missed: missed::Missed,
-    /// The spaces the user joined, and the rooms in them.
-    spaces: Arc<SpaceService>,
     /// The changes to image packs that are on their way.
     pack_edits: packs::Edits,
     /// The emoji the user picked, on their way to the account's list.
@@ -903,26 +916,19 @@ struct Session {
     /// What the user lets people they may not know do.
     allowed: tokio::sync::watch::Receiver<strangers::Allowed>,
     /// Whether rooms are in the server's directory, once asked.
-    published: std::sync::Mutex<HashMap<OwnedRoomId, bool>>,
+    published: HashMap<OwnedRoomId, bool>,
     /// What links show, by conversation and link, for messages being
     /// written to bring along.
     prepared_previews: PreparedPreviews,
     /// Rooms whose messages wait for one.
     holds: held::Holds,
-    /// The room version the server makes new rooms with, once asked
-    /// (`Some(None)` when the server did not say).
-    default_room_version: std::sync::Mutex<Option<Option<String>>>,
-    /// The room directory the user browses.
-    directory: Option<manage::Directory>,
-    /// The networks that the homeserver is bridged to, once asked.
-    networks: networks::Known,
+    /// The room version the server makes new rooms with, once asked.
+    default_room_version: Option<String>,
     /// What people say about themselves, as fetched.
     found_people: (
         mpsc::UnboundedSender<people::FoundPeople>,
         mpsc::UnboundedReceiver<people::FoundPeople>,
     ),
-    /// The same of the user.
-    own: people::Own,
     /// Rooms of which the account keeps something else now: their tags, or
     /// whether pictures show there.
     kept_changed: mpsc::UnboundedReceiver<OwnedRoomId>,
@@ -937,8 +943,6 @@ struct Session {
     live_locations: live_location::LiveLocations,
     calls: calls::Calls,
     in_call: in_call::InCall,
-    /// The server said that the user is none of its administrators.
-    no_admin: Arc<std::sync::atomic::AtomicBool>,
     /// Looks for expired messages again.
     retention_check: Arc<tokio::sync::Notify>,
     /// How long the opened rooms last kept messages, where they limit it.
@@ -960,17 +964,11 @@ struct Session {
 /// See [`Session::prepared_previews`].
 type PreparedPreviews = HashMap<(ConversationId, String), held::Preparing>;
 
+/// How long the sync waits to start again after it failed.
+const SYNC_AGAIN: Duration = Duration::from_secs(5);
+
 /// How often a locked account asks whether it still is.
 const LOCKED_CHECK: Duration = Duration::from_secs(60);
-
-/// Tells the UI if the server is `found` not to let the account do all it did
-/// before.
-fn found_standing(standing: &mut Standing, found: Standing, events: &EventSink) {
-    if found != Standing::Good && *standing != found {
-        *standing = found;
-        events.send(AccountEvent::Standing(found));
-    }
-}
 
 /// How often direct chat peers are asked again what they say about
 /// themselves, while the app is in front.
@@ -1156,9 +1154,15 @@ impl Session {
                 },
             ),
         ];
+        let (server, news) =
+            Server::new(client.clone(), ctx.events.clone(), notify_settings, spaces);
         Ok(Self {
             client,
+            errands: Errands::start(ctx.events.clone()),
+            browsing: Errands::start(ctx.events.clone()),
             ctx,
+            server,
+            news,
             sync: Arc::new(sync),
             timelines: HashMap::new(),
             threads: HashMap::new(),
@@ -1169,19 +1173,17 @@ impl Session {
             grant: None,
             while_away,
             encryption: EncryptionStatus::default(),
+            standing: Standing::Good,
             verification: None,
             reset: None,
-            adding_address: None,
             incoming,
             incoming_handlers,
             open_invites: HashSet::new(),
             known_invites,
-            notify_settings,
             started_ms,
             notified,
             notifier,
             missed,
-            spaces,
             pack_edits: Default::default(),
             picked_emoji: Default::default(),
             space_listing: None,
@@ -1192,10 +1194,7 @@ impl Session {
             prepared_previews: Default::default(),
             holds: Default::default(),
             default_room_version: Default::default(),
-            directory: None,
-            networks: Default::default(),
             found_people: mpsc::unbounded_channel(),
-            own: Default::default(),
             kept_changed,
             kept_handlers,
             server_notices: Default::default(),
@@ -1204,7 +1203,6 @@ impl Session {
             calls,
             in_call,
             retention: retention::follow(client_for_retention, retention_check.clone()),
-            no_admin: Arc::default(),
             retention_check,
             lifetimes: Default::default(),
             index_reach: tokio::sync::watch::channel(search::Reach::default()).1,
@@ -1270,7 +1268,11 @@ impl Session {
             .unwrap_or_default();
         events.send(BackendEvent::LoggedIn { user_id });
         qr_login::check_grant_support(&self.client, &events);
-        self.send_account_page().await;
+        // The page of a server that cannot be reached must hold up nothing.
+        self.beside(|server| async move {
+            server.send_account_page().await;
+            Ok(())
+        });
         events.send(BackendEvent::Status("Syncing…".into()));
         events.send(AccountEvent::PrivateReceipts(
             self.settings.private_receipts,
@@ -1288,7 +1290,7 @@ impl Session {
         // What was counted before may be from an Anemo that did not do this.
         policies::hide(&self.client, &hiding, !hiding.is_empty());
         let mut updates = self.client.subscribe_to_all_room_updates();
-        let mut unread = threads::Unread::restore(&self.client).await;
+        let mut list = RoomList::new(threads::Unread::restore(&self.client).await);
         self.sync.start().await;
         self.client.send_queue().enable_upload_progress(true);
         // What was still to be sent when the app closed.
@@ -1315,7 +1317,7 @@ impl Session {
                 Box::new(new_filter_invite()),
             ])),
         ])));
-        let (filters, mut filter_updates) = self.spaces.subscribe_to_space_filters().await;
+        let (filters, mut filter_updates) = self.server.spaces.subscribe_to_space_filters().await;
         let mut space_filters = filters;
         events.send(RoomEvent::Spaces(
             spaces::spaces(&self.client, space_filters.iter()).await,
@@ -1327,32 +1329,12 @@ impl Session {
         // running, so its state stream reports only later changes.
         let mut loading = all_rooms.loading_state();
         let mut loaded = false;
-        let mut rooms: Vector<matrix_sdk_ui::room_list_service::RoomListItem> = Vector::new();
-        // What each invitation says. Read again on each change, as an
-        // invitation's state may sync after the room is listed.
-        let mut invites: HashMap<OwnedRoomId, convert::InviteInfo> = HashMap::new();
-        // The trust of direct chat peers; `None` for those without an
-        // identity. Read once, then kept current by the identity stream.
-        let mut peers: HashMap<OwnedUserId, Option<IdentityTrust>> = HashMap::new();
         let mut identity_updates = pin!(encryption.user_identities_stream().await.into_anyhow()?);
 
-        // Each room's notification level, from the push rules; read again
-        // when they change, here or in another client.
-        let mut levels: HashMap<OwnedRoomId, NotifyLevel> = HashMap::new();
-        let mut rule_changes = self.notify_settings.subscribe_to_changes();
+        let mut rule_changes = self.server.notify_settings.subscribe_to_changes();
         let mut rules_open = true;
-        self.send_notify_defaults().await;
-        // Each room's latest message. The SDK works one out only for the
-        // rooms it is told to watch, and updates the room list when it does.
-        let mut previews = convert::Previews::default();
-        let mut watched: HashSet<OwnedRoomId> = HashSet::new();
-        // The user's own groups of each room and the like, read for rooms not
-        // seen yet and when they change.
-        let mut kept: HashMap<OwnedRoomId, convert::Kept> = HashMap::new();
-        // What direct chat peers say about themselves, asked now and then.
-        let mut people: HashMap<OwnedUserId, people::Person> = HashMap::new();
+        self.server.send_notify_defaults().await;
         let mut people_poll = caelum_core::rt::time::interval(PEOPLE_POLL);
-        let mut asked_people: HashSet<OwnedUserId> = HashSet::new();
         let mut profile_updates = self.client.subscribe_to_global_profile_updates();
         // In the background nobody looks at it: a poll waits until the app
         // is in front again.
@@ -1360,10 +1342,10 @@ impl Session {
         let mut poll_due = false;
         let mut send_errors = self.client.send_queue().subscribe_errors();
         let mut send_again = SendAgain::default();
-        // What the server lets the account do, as far as it told.
-        let mut standing = Standing::Good;
         let mut sending = self.client.send_queue().subscribe();
         let mut locked_check = caelum_core::rt::time::interval(LOCKED_CHECK);
+        // When the sync starts again after it failed.
+        let mut sync_again: Option<Instant> = None;
         loop {
             tokio::select! {
                 Ok(failed) = send_errors.recv() => {
@@ -1377,23 +1359,30 @@ impl Session {
                 Ok(update) = sending.recv() => {
                     match update.update {
                         RoomSendQueueUpdate::SendError { error, .. } => {
-                            found_standing(&mut standing, error::standing(&error), &events);
+                            self.found_standing(error::standing(&error));
                         }
                         // It is no longer suspended.
-                        RoomSendQueueUpdate::SentEvent { .. } if standing == Standing::Suspended => {
-                            standing = Standing::Good;
-                            events.send(AccountEvent::Standing(standing));
+                        RoomSendQueueUpdate::SentEvent { .. }
+                            if self.standing == Standing::Suspended =>
+                        {
+                            self.stands_well();
                         }
                         _ => {}
                     }
                 }
-                _ = locked_check.tick(), if standing == Standing::Locked => {
-                    if self.client.whoami().await.is_ok() {
-                        standing = Standing::Good;
-                        events.send(AccountEvent::Standing(standing));
-                        self.sync.start().await;
-                    }
+                _ = locked_check.tick(), if self.standing == Standing::Locked => {
+                    self.beside(|server| async move {
+                        if server.client.whoami().await.is_ok() {
+                            server.tell(News::Unlocked);
+                        }
+                        Ok(())
+                    });
                 }
+                () = at(sync_again) => {
+                    sync_again = None;
+                    self.sync.start().await;
+                }
+                Some(news) = self.news.recv() => self.learn_news(news).await,
                 update = updates.recv() => {
                     match update {
                         Ok(update) => {
@@ -1404,7 +1393,7 @@ impl Session {
                                 let mut replies = Vec::new();
                                 for event in changes.timeline.events {
                                     if let Some(root) = matrix_sdk_common::serde_helpers::extract_thread_root(event.raw()) {
-                                        unread.watch(&self.client, &room, root).await;
+                                        list.unread.watch(&self.client, &room, root).await;
                                         replies.push(event.raw().clone());
                                     }
                                 }
@@ -1418,77 +1407,34 @@ impl Session {
                         Err(e) => log::warn!("thread updates: {e}"),
                     }
                 }
-                Some(change) = unread.changes.next(), if !unread.changes.is_empty() => {
-                    if unread.apply(&self.client, change).await {
-                        events.send(RoomEvent::ConversationsReset(conversations(&rooms, &invites, &peers, &levels, &unread, &previews, &kept, &people, &self.allowed.borrow())));
+                Some(change) = list.unread.changes.next(), if !list.unread.changes.is_empty() => {
+                    if list.unread.apply(&self.client, change).await {
+                        self.send_rooms(&list);
                     }
                 }
                 diffs = room_stream.next() => {
                     let Some(diffs) = diffs else { break };
                     for diff in diffs {
-                        diff.apply(&mut rooms);
+                        diff.apply(&mut list.rooms);
                     }
                     self.known_invites.forget_left(&self.client);
-                    invites.clear();
-                    for room in rooms.iter() {
-                        if room.state() == RoomState::Invited {
-                            let info = convert::InviteInfo::of(room).await;
-                            invites.insert(room.room_id().to_owned(), info);
-                        }
-                        if let Some(user) = convert::direct_peer(room)
-                            && !peers.contains_key(&user)
-                        {
-                            let trust = self.peer_trust(&user).await;
-                            peers.insert(user, trust);
-                        }
-                    }
-                    let unknown: Vec<OwnedRoomId> = rooms
-                        .iter()
-                        .map(|r| r.room_id().to_owned())
-                        .filter(|id| !levels.contains_key(id))
-                        .collect();
-                    levels.extend(notify::levels(&self.notify_settings, &unknown).await);
-                    if let Some(latest) = self.client.latest_events().await {
-                        for room in rooms.iter() {
-                            if watched.insert(room.room_id().to_owned())
-                                && let Err(e) = latest.listen_to_room(room.room_id()).await
-                            {
-                                log::warn!("latest event of {}: {e}", room.room_id());
-                            }
-                        }
-                    }
+                    list.read(&self.server).await;
                     if let Err(e) = self.settle_visit().await {
                         log::warn!("the room the user was reading: {e:#}");
                     }
-                    let listed: Vec<Room> = rooms.iter().map(|room| (**room).clone()).collect();
-                    previews.refresh(&listed).await;
-                    for room in &listed {
-                        if !kept.contains_key(room.room_id()) {
-                            kept.insert(room.room_id().to_owned(), convert::kept(room).await);
-                        }
-                    }
-                    self.follow_server_notices(&rooms, &kept).await;
+                    self.follow_server_notices(list.server_notice_rooms()).await;
                     // New direct chat peers are asked at once; the others at
                     // the next poll.
-                    let new_peers: Vec<OwnedUserId> = rooms
-                        .iter()
-                        .filter_map(|room| convert::direct_peer(room))
-                        .filter(|user| asked_people.insert(user.clone()))
-                        .collect();
+                    let new_peers = list.new_peers();
                     if !new_peers.is_empty() {
                         people::ask(self.client.clone(), new_peers, false, self.found_people.0.clone());
                     }
-                    if !events.send(RoomEvent::ConversationsReset(conversations(&rooms, &invites, &peers, &levels, &unread, &previews, &kept, &people, &self.allowed.borrow()))) {
+                    if !self.send_rooms(&list) {
                         break;
                     }
                     // A name, topic or power level of an open room may have
                     // changed.
-                    let open: Vec<ConversationId> = self.timelines.keys().cloned().collect();
-                    for id in open {
-                        if let Ok(room) = self.room(&id) {
-                            self.send_details(&room).await;
-                        }
-                    }
+                    self.send_open_details().await;
                 }
                 Ok(()) = self.allowed.changed() => {
                     let lists = self.allowed.borrow_and_update().lists().clone();
@@ -1496,28 +1442,20 @@ impl Session {
                         policies::hide(&self.client, &lists, true);
                         hiding = lists;
                     }
-                    events.send(RoomEvent::ConversationsReset(conversations(&rooms, &invites, &peers, &levels, &unread, &previews, &kept, &people, &self.allowed.borrow())));
+                    self.send_rooms(&list);
                 }
                 changed = rule_changes.recv(), if rules_open => {
                     if let Err(tokio::sync::broadcast::error::RecvError::Closed) = changed {
                         rules_open = false;
                         continue;
                     }
-                    let listed: Vec<OwnedRoomId> = rooms.iter().map(|r| r.room_id().to_owned()).collect();
-                    levels = notify::levels(&self.notify_settings, &listed).await;
-                    self.send_notify_defaults().await;
-                    events.send(RoomEvent::ConversationsReset(conversations(&rooms, &invites, &peers, &levels, &unread, &previews, &kept, &people, &self.allowed.borrow())));
+                    list.read_levels(&self.server).await;
+                    self.server.send_notify_defaults().await;
+                    self.send_rooms(&list);
                 }
                 Some(updates) = identity_updates.next() => {
-                    let mut listed = false;
-                    for (user, identity) in updates.new.iter().chain(&updates.changed) {
-                        if let Some(trust) = peers.get_mut(user) {
-                            *trust = Some(convert::identity_trust(identity));
-                            listed = true;
-                        }
-                    }
-                    if listed {
-                        events.send(RoomEvent::ConversationsReset(conversations(&rooms, &invites, &peers, &levels, &unread, &previews, &kept, &people, &self.allowed.borrow())));
+                    if list.learn_trust(&updates) {
+                        self.send_rooms(&list);
                     }
                 }
                 state = loading.next(), if !loaded => {
@@ -1537,19 +1475,19 @@ impl Session {
                     match state {
                         Some(sync_service::State::Running) => {
                             events.send(BackendEvent::Status(String::new()));
+                            sync_again = None;
                             // A room stops sending once it cannot reach
                             // the server.
                             self.client.send_queue().set_enabled(true).await;
                         }
                         Some(sync_service::State::Error(e)) if error::standing(&e) == Standing::Locked => {
                             events.send(BackendEvent::Disconnected("the account is locked".into()));
-                            found_standing(&mut standing, Standing::Locked, &events);
+                            self.found_standing(Standing::Locked);
                             locked_check.reset();
                         }
                         Some(sync_service::State::Error(e)) => {
                             events.send(BackendEvent::Disconnected(error::cause(&e)));
-                            caelum_core::rt::time::sleep(std::time::Duration::from_secs(5)).await;
-                            self.sync.start().await;
+                            sync_again = Some(Instant::now() + SYNC_AGAIN);
                         }
                         Some(sync_service::State::Offline) => {
                             events.send(BackendEvent::Disconnected(
@@ -1583,16 +1521,16 @@ impl Session {
                 Ok(()) = self.calls.rooms.changed() => self.update_subscriptions().await,
                 Some(room_id) = self.kept_changed.recv() => {
                     if let Some(room) = self.client.get_room(&room_id) {
-                        kept.insert(room_id, convert::kept(&room).await);
-                        self.follow_server_notices(&rooms, &kept).await;
-                        events.send(RoomEvent::ConversationsReset(conversations(&rooms, &invites, &peers, &levels, &unread, &previews, &kept, &people, &self.allowed.borrow())));
+                        list.read_kept(&room).await;
+                        self.follow_server_notices(list.server_notice_rooms()).await;
+                        self.send_rooms(&list);
                     }
                 }
                 Ok(updated) = profile_updates.recv() => {
                     let own = self.client.user_id();
                     let wanted = updated
                         .into_iter()
-                        .filter(|user| asked_people.contains(user) || own == Some(user));
+                        .filter(|user| list.asked_people.contains(user) || own == Some(user));
                     let found = people::synced(&self.client, wanted).await;
                     if !found.is_empty() {
                         let _ = self.found_people.0.send(found);
@@ -1602,20 +1540,20 @@ impl Session {
                     let mut changed = false;
                     for (user, found) in found {
                         if self.client.user_id() == Some(&user) {
-                            Box::pin(self.learn_own(found)).await;
+                            self.learn_own(found);
                         } else {
-                            changed |= people.entry(user).or_default().learn(found);
+                            changed |= list.learn(user, found);
                         }
                     }
                     if changed {
-                        events.send(RoomEvent::ConversationsReset(conversations(&rooms, &invites, &peers, &levels, &unread, &previews, &kept, &people, &self.allowed.borrow())));
+                        self.send_rooms(&list);
                     }
                 }
                 _ = people_poll.tick() => {
                     if in_background {
                         poll_due = true;
                     } else {
-                        self.ask_again(&asked_people);
+                        self.ask_again(&list.asked_people);
                     }
                 }
                 Some(diffs) = filter_updates.next() => {
@@ -1633,7 +1571,7 @@ impl Session {
                         }
                         // A closed account can only be signed out of.
                         BackendCommand::Account(AccountCommand::DeleteAccount { password }) => {
-                            if self.deactivate(&password).await {
+                            if self.server.deactivate(&password).await {
                                 self.logout().await;
                                 return Ok(Ending::Stopped);
                             }
@@ -1654,18 +1592,13 @@ impl Session {
                             in_background = !foreground;
                             self.in_front.send_replace(foreground);
                             if foreground && std::mem::take(&mut poll_due) {
-                                self.ask_again(&asked_people);
+                                self.ask_again(&list.asked_people);
                             }
                         }
                         other => {
                             let asks = other.asks_for_conversation();
                             if let Err(e) = self.handle(other).await {
-                                found_standing(&mut standing, error::standing(&e), &events);
-                                let why = error::explain(&e);
-                                match asks {
-                                    true => events.send(RoomEvent::NotReady(why)),
-                                    false => events.error(why),
-                                };
+                                self.failed(&e, asks);
                             }
                         }
                     }
@@ -1744,23 +1677,132 @@ impl Session {
 
     /// Follows the notices pinned in the rooms that the server writes in,
     /// open or not.
-    async fn follow_server_notices(
-        &mut self,
-        rooms: &Vector<matrix_sdk_ui::room_list_service::RoomListItem>,
-        kept: &HashMap<OwnedRoomId, convert::Kept>,
-    ) {
-        let from_server = rooms
-            .iter()
-            .filter(|room| {
-                room.state() == RoomState::Joined
-                    && kept
-                        .get(room.room_id())
-                        .is_some_and(|kept| kept.server_notices)
-            })
-            .map(|room| (**room).clone())
-            .collect();
+    async fn follow_server_notices(&mut self, from_server: Vec<Room>) {
         if self.server_notices.follow(from_server, &self.ctx.events) {
             self.update_subscriptions().await;
+        }
+    }
+
+    /// Sends the UI the room list. Says whether it is still there.
+    fn send_rooms(&self, list: &RoomList) -> bool {
+        let conversations = list.conversations(&self.allowed.borrow());
+        self.ctx
+            .events
+            .send(RoomEvent::ConversationsReset(conversations))
+    }
+
+    /// Tells the UI if the server is `found` not to let the account do all
+    /// it did before.
+    fn found_standing(&mut self, found: Standing) {
+        if found != Standing::Good && self.standing != found {
+            self.standing = found;
+            self.ctx.events.send(AccountEvent::Standing(found));
+        }
+    }
+
+    /// The server lets the account do all again.
+    fn stands_well(&mut self) {
+        self.standing = Standing::Good;
+        self.ctx.events.send(AccountEvent::Standing(self.standing));
+    }
+
+    /// Tells the UI that something the user asked for failed.
+    fn failed(&mut self, error: &anyhow::Error, asked_for_conversation: bool) {
+        self.found_standing(error::standing(error));
+        let why = error::explain(error);
+        match asked_for_conversation {
+            true => {
+                self.ctx.events.send(RoomEvent::NotReady(why));
+            }
+            false => {
+                self.ctx.events.error(why);
+            }
+        }
+    }
+
+    /// Takes in what came of something the user asked of the server.
+    async fn learn_news(&mut self, news: News) {
+        match news {
+            News::Failed {
+                error,
+                asked_for_conversation,
+            } => self.failed(&error, asked_for_conversation),
+            News::Joined(id) => {
+                let opens = self.open_invites.remove(&id);
+                self.entered(id, opens).await;
+            }
+            News::Knocked(id) => self.entered(id, false).await,
+            News::Left(id) => {
+                self.open_invites.remove(&id);
+                if self
+                    .thread_list
+                    .as_ref()
+                    .is_some_and(|list| list.conversation == id)
+                {
+                    self.thread_list = None;
+                }
+                self.close(&id).await;
+            }
+            News::Published(room_id, published) => {
+                self.published.insert(room_id.clone(), published);
+                if let Some(room) = self.client.get_room(&room_id) {
+                    self.send_details(&room).await;
+                }
+            }
+            News::DefaultRoomVersion(version) => {
+                if self.default_room_version.replace(version).is_none() {
+                    self.send_open_details().await;
+                }
+            }
+            News::SpaceChanged(space) => {
+                if let Err(e) = self.list_again(space).await {
+                    self.failed(&e, false);
+                }
+            }
+            News::SharedTimeZone(zone) => {
+                if let Err(e) = self.shared_time_zone(zone) {
+                    self.failed(&e, false);
+                }
+            }
+            News::Unlocked => {
+                if self.standing == Standing::Locked {
+                    self.stands_well();
+                    self.sync.start().await;
+                }
+            }
+        }
+    }
+
+    /// Goes to a room the user joined, or asked to join. It `opens` if they
+    /// had it open before.
+    async fn entered(&mut self, id: ConversationId, opens: bool) {
+        // Neither changes that the user is there, and the UI opens it next,
+        // which then says what is wrong.
+        if let Err(e) = self.settle_visit().await {
+            log::warn!("the room the user was reading: {e:#}");
+        }
+        if opens && let Err(e) = self.open(id.clone()).await {
+            log::warn!("the room the user was invited to: {e:#}");
+        }
+        self.ctx.events.send(RoomEvent::ConversationReady(id));
+    }
+
+    /// Stops showing a conversation.
+    async fn close(&mut self, id: &ConversationId) {
+        self.close_thread(id);
+        self.close_pasts(id);
+        if let Some(open) = self.timelines.remove(id) {
+            open.abort();
+            self.update_subscriptions().await;
+        }
+    }
+
+    /// Tells the UI the details of the open rooms again.
+    async fn send_open_details(&self) {
+        for id in self.timelines.keys() {
+            if let Ok(room) = self.room(id) {
+                self.send_details(&room).await;
+            }
         }
     }
 
@@ -1772,17 +1814,6 @@ impl Session {
             return member.name().to_owned();
         }
         user.to_string()
-    }
-
-    /// How far a direct chat peer is trusted, or `None` without an identity.
-    async fn peer_trust(&self, user: &UserId) -> Option<IdentityTrust> {
-        match self.client.encryption().get_user_identity(user).await {
-            Ok(identity) => identity.as_ref().map(convert::identity_trust),
-            Err(e) => {
-                log::warn!("identity of {user}: {e}");
-                None
-            }
-        }
     }
 
     /// Ends the verification in progress, telling the UI `reason`.
@@ -1848,51 +1879,6 @@ impl Session {
             .events
             .send(TimelineEvent::HistoryExhausted(id.clone()));
         self.open_invites.insert(id);
-    }
-
-    /// Joins a room the user was invited to, or declines the invitation.
-    async fn answer_invite(&mut self, id: ConversationId, accept: bool) -> Result<()> {
-        let room = self.room(&id)?;
-        if !accept {
-            self.open_invites.remove(&id);
-            room.leave()
-                .await
-                .into_anyhow()
-                .context("declining the invitation")?;
-            return Ok(());
-        }
-        room.join().await.into_anyhow().context("joining")?;
-        forget_not_encrypted(&room).await;
-        if self.open_invites.remove(&id) {
-            self.open(id.clone()).await?;
-        }
-        self.ctx.events.send(RoomEvent::ConversationReady(id));
-        Ok(())
-    }
-
-    /// Opens the direct chat with a user, creating it (and inviting them)
-    /// if there is none.
-    async fn start_direct_chat(&mut self, address: &str) -> Result<()> {
-        let user = <&UserId>::try_from(address.trim())
-            .map_err(|_| anyhow!("enter a user ID like @friend:example.org"))?;
-        if Some(user) == self.client.user_id() {
-            anyhow::bail!("that is your own user ID");
-        }
-        let room = match self.client.get_dm_room(user) {
-            Some(room) => room,
-            None => self
-                .client
-                .create_dm(user)
-                .await
-                .into_anyhow()
-                .with_context(|| format!("starting a chat with {user}"))?,
-        };
-        self.ctx
-            .events
-            .send(RoomEvent::ConversationReady(ConversationId(
-                room.room_id().to_string(),
-            )));
-        Ok(())
     }
 
     /// Loads the picture `key` names, as `request` asks the server for it,
@@ -2088,8 +2074,8 @@ impl Session {
         );
         self.update_subscriptions().await;
         let room = self.room(&id)?;
-        self.learn_published(&room).await;
         self.send_details(&room).await;
+        self.ask_about(&room);
         // A direct chat shows what the other person says of themselves now.
         if let Some(user) = room
             .direct_targets()
@@ -2108,6 +2094,7 @@ impl Session {
     }
 
     async fn logout(mut self) {
+        self.finish_errands().await;
         self.live_locations.finish().await;
         self.calls.finish().await;
         self.in_call.finish().await;
@@ -2131,6 +2118,7 @@ impl Session {
 
     async fn shutdown(mut self) {
         self.missed.save(true);
+        self.finish_errands().await;
         self.live_locations.pause();
         self.calls.finish().await;
         self.in_call.finish().await;
@@ -2155,6 +2143,15 @@ impl Session {
         }
         self.close_timelines();
         self.stop_sync().await;
+    }
+
+    /// Has what the user asked for done before the session ends.
+    async fn finish_errands(&mut self) {
+        self.browsing.stop();
+        self.errands.finish().await;
+        while let Ok(news) = self.news.try_recv() {
+            self.learn_news(news).await;
+        }
     }
 
     /// Stops syncing. The SDK tells its room list only once, which is lost
@@ -2203,7 +2200,7 @@ impl Session {
                 _ => bail!("that thread is no longer open"),
             },
         };
-        until_joined(timeline.room()).await;
+        self.server.joining.until_joined(timeline.room()).await;
         Ok(timeline)
     }
 
@@ -2240,6 +2237,62 @@ impl Session {
         Ok(Arc::new(build(timeline).await?))
     }
 
+    /// Uploads the file at `path` and sends it through the send queue, whose
+    /// local echo shows meanwhile. A large one follows its message where the
+    /// server allows that (see [`uploads`]). A large picture and a video go with a
+    /// thumbnail, which clients show in the timeline instead of downloading the
+    /// whole.
+    fn send_attachment(
+        &self,
+        timeline: Arc<Timeline>,
+        path: PathBuf,
+        mime: mime::Mime,
+        mut config: AttachmentConfig,
+        name: String,
+    ) {
+        let (events, stills) = (self.ctx.events.clone(), self.ctx.read_still.clone());
+        let (joining, uploads) = (self.server.joining.clone(), self.uploads.clone());
+        // Uploading can take a while.
+        caelum_core::rt::spawn(async move {
+            // Read here rather than by the SDK, which knows only `std::fs`: in
+            // the browser the file is in Anemo's own store.
+            let read = path.clone();
+            let bytes =
+                match caelum_core::rt::spawn_blocking(move || caelum_core::fs::read(read)).await {
+                    Ok(bytes) => bytes,
+                    Err(e) => {
+                        events.error(format!("Could not send {name}: {}", error::plain(&e)));
+                        return;
+                    }
+                };
+            if let Some(info) = &mut config.info {
+                config.thumbnail = looks(info, &path, &bytes, stills.as_ref()).await;
+            }
+            let filename = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| name.clone());
+            // Again, as reading the file took a while.
+            joining.until_joined(timeline.room()).await;
+            let place = uploads
+                .place(timeline.room(), bytes.len(), &mime, &config)
+                .await;
+            if let Some(place) = place {
+                let send = uploads.send(&timeline, place, bytes, filename, &mime, config);
+                if let Err(e) = send.await {
+                    events.error(format!("Could not send {name}: {}", error::plain(&e)));
+                }
+                return;
+            }
+            let send = timeline
+                .send_attachment(AttachmentSource::Data { bytes, filename }, mime, config)
+                .use_send_queue();
+            if let Err(e) = send.await {
+                events.error(format!("Could not send {name}: {}", error::plain(&e)));
+            }
+        });
+    }
+
     /// Sends a copy of a message, sticker or poll to another room, as a new
     /// one of the user's.
     async fn forward(
@@ -2252,6 +2305,7 @@ impl Session {
         let copied = convert::forwardable(event.content())
             .ok_or_else(|| anyhow!("that message cannot be forwarded"))?;
         let timeline = self.notified_timeline(&to, None).await?;
+        self.server.joining.until_joined(timeline.room()).await;
         let mut message = match copied {
             convert::Copied::Message(message) => message,
             convert::Copied::Sticker(sticker) => {
@@ -2483,15 +2537,6 @@ impl Session {
         }
     }
 
-    /// Tells the UI what notifies the user where a room does not say.
-    async fn send_notify_defaults(&self) {
-        let Some(own) = self.client.user_id() else {
-            return;
-        };
-        let defaults = notify::defaults(&self.notify_settings, own).await;
-        self.ctx.events.send(AccountEvent::NotifyDefaults(defaults));
-    }
-
     /// Tells the UI the account's own picture.
     fn send_own_avatar(&self) {
         let client = self.client.clone();
@@ -2537,63 +2582,6 @@ async fn wake_encryption_sync(client: &Client) {
     if let Err(e) = client.send(request).await {
         log::warn!("waking the encryption sync: {e}");
     }
-}
-
-/// The room list as conversations.
-#[allow(clippy::too_many_arguments)]
-fn conversations(
-    rooms: &Vector<matrix_sdk_ui::room_list_service::RoomListItem>,
-    invites: &HashMap<OwnedRoomId, convert::InviteInfo>,
-    peers: &HashMap<OwnedUserId, Option<IdentityTrust>>,
-    levels: &HashMap<OwnedRoomId, NotifyLevel>,
-    unread: &threads::Unread,
-    previews: &convert::Previews,
-    kept: &HashMap<OwnedRoomId, convert::Kept>,
-    people: &HashMap<OwnedUserId, people::Person>,
-    allowed: &strangers::Allowed,
-) -> Vec<Conversation> {
-    rooms
-        .iter()
-        .filter(|room| {
-            let invite = invites.get(room.room_id());
-            room.state() != RoomState::Invited
-                || !allowed.refuses(
-                    room.room_id(),
-                    invite.and_then(|invite| invite.inviter_address.as_deref()),
-                )
-        })
-        .map(|room| {
-            let direct = convert::direct_peer(room);
-            let peer = direct
-                .as_ref()
-                .and_then(|user| Some((user.clone(), (*peers.get(user)?)?)));
-            let mut conversation = convert::conversation(
-                room,
-                invites.get(room.room_id()),
-                peer.as_ref().map(|(user, trust)| (user.as_ref(), *trust)),
-                previews.get(room.room_id()),
-            );
-            if conversation.invite.is_some() && !allowed.pictures_of_invites() {
-                conversation.avatar = None;
-            }
-            conversation.policy_list = policies::is_list(room.room_type().as_ref());
-            unread.include(room.room_id(), &mut conversation);
-            conversation.notify = levels.get(room.room_id()).copied().unwrap_or_default();
-            if let Some(kept) = kept.get(room.room_id()) {
-                conversation.tags = kept.groups.clone();
-                conversation.from_server = kept.server_notices;
-                conversation.pictures = kept.pictures;
-            }
-            conversation.hides_pictures =
-                allowed.hides_pictures(strangers::is_private(room), conversation.pictures);
-            if let Some(person) = direct.and_then(|user| people.get(&user)) {
-                conversation.presence = person.availability.as_ref().map(|a| a.presence);
-                conversation.status = person.status().map(ToOwned::to_owned);
-                conversation.time_zone = person.profile.time_zone.clone();
-            }
-            conversation
-        })
-        .collect()
 }
 
 /// A user-facing explanation of a failed recovery step.
@@ -2704,42 +2692,6 @@ impl Session {
     }
 }
 
-/// How long a message waits for its room to be joined again.
-const JOINED_AGAIN: Duration = Duration::from_secs(5);
-
-/// Waits a little while a room the user writes in counts as one they are
-/// invited to. A sync answered before they accepted the invitation may arrive
-/// after, and the SDK takes its word until the next one. Until then it sends
-/// nothing there.
-async fn until_joined(room: &Room) {
-    let mut info = room.subscribe_info();
-    let joined =
-        async { while room.state() == RoomState::Invited && info.next().await.is_some() {} };
-    if caelum_core::rt::time::timeout(JOINED_AGAIN, joined)
-        .await
-        .is_err()
-    {
-        log::warn!("writing in a room that the user is still invited to");
-    }
-}
-
-/// To call on a room just joined. That it is not encrypted is from the
-/// invitation, and may have changed since: until the next sync, the SDK would
-/// send messages in the clear. Now it asks the server first.
-async fn forget_not_encrypted(room: &Room) {
-    let forget = room.update_and_save_room_info(|mut info| {
-        // Asked here, where no sync can come in between: one that says that
-        // the room is encrypted does so only once.
-        if !info.encryption_state().is_encrypted() {
-            info.mark_encryption_state_missing();
-        }
-        (info, RoomInfoNotableUpdateReasons::empty())
-    });
-    if let Err(e) = forget.await {
-        log::warn!("whether a room is encrypted: {e}");
-    }
-}
-
 /// Sends a message as [`Timeline::send`] and [`Timeline::send_reply`] do,
 /// with fields in its content that ruma does not have.
 async fn send_with_extra(
@@ -2798,7 +2750,6 @@ async fn send_copy(
     content: AnyMessageLikeEventContent,
     extra: Option<serde_json::Map<String, serde_json::Value>>,
 ) -> Result<()> {
-    until_joined(timeline.room()).await;
     send_event(timeline, content, extra)
         .await
         .context("forwarding the message")
@@ -2811,62 +2762,6 @@ async fn build(timeline: TimelineBuilder) -> Result<Timeline> {
 
 /// The largest thumbnail sent with a picture, in pixels each way.
 const THUMBNAIL_SIZE: u32 = 800;
-
-/// Uploads the file at `path` and sends it through the send queue, whose
-/// local echo shows meanwhile. A large one follows its message where the
-/// server allows that (see [`uploads`]). A large picture and a video go with a
-/// thumbnail, which clients show in the timeline instead of downloading the
-/// whole.
-fn send_attachment(
-    timeline: Arc<Timeline>,
-    uploads: uploads::Uploads,
-    path: PathBuf,
-    mime: mime::Mime,
-    mut config: AttachmentConfig,
-    name: String,
-    ctx: &BackendContext,
-) {
-    let (events, stills) = (ctx.events.clone(), ctx.read_still.clone());
-    // Uploading can take a while.
-    caelum_core::rt::spawn(async move {
-        // Read here rather than by the SDK, which knows only `std::fs`: in
-        // the browser the file is in Anemo's own store.
-        let read = path.clone();
-        let bytes = match caelum_core::rt::spawn_blocking(move || caelum_core::fs::read(read)).await
-        {
-            Ok(bytes) => bytes,
-            Err(e) => {
-                events.error(format!("Could not send {name}: {}", error::plain(&e)));
-                return;
-            }
-        };
-        if let Some(info) = &mut config.info {
-            config.thumbnail = looks(info, &path, &bytes, stills.as_ref()).await;
-        }
-        let filename = path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_else(|| name.clone());
-        // Again, as reading the file took a while.
-        until_joined(timeline.room()).await;
-        let place = uploads
-            .place(timeline.room(), bytes.len(), &mime, &config)
-            .await;
-        if let Some(place) = place {
-            let send = uploads.send(&timeline, place, bytes, filename, &mime, config);
-            if let Err(e) = send.await {
-                events.error(format!("Could not send {name}: {}", error::plain(&e)));
-            }
-            return;
-        }
-        let send = timeline
-            .send_attachment(AttachmentSource::Data { bytes, filename }, mime, config)
-            .use_send_queue();
-        if let Err(e) = send.await {
-            events.error(format!("Could not send {name}: {}", error::plain(&e)));
-        }
-    });
-}
 
 /// Adds to what a message says of a file what others show before they have
 /// it, and gives its thumbnail: for a picture by its `bytes`, for a video by

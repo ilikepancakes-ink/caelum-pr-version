@@ -526,6 +526,7 @@ async fn a_full_user_id_is_passed_as_a_hint_and_cancelling_stops() {
         events,
         handle,
         task,
+        ..
     } = anemo;
     drop(handle);
     let failed = tokio::time::timeout(STEP, async {

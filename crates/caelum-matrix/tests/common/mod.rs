@@ -3,8 +3,9 @@
 
 //! A Matrix backend the live tests drive as the app would.
 
+use std::collections::VecDeque;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_channel::Receiver;
@@ -21,6 +22,8 @@ pub struct Anemo {
     pub events: Receiver<(AccountId, BackendEvent)>,
     pub handle: AccountHandle,
     pub task: tokio::task::JoinHandle<()>,
+    /// Events that the next [`Self::expect`] sees before any others.
+    pub again: Mutex<VecDeque<BackendEvent>>,
 }
 
 /// A sign-in with nothing filled in but the user and the server.
@@ -64,6 +67,7 @@ impl Anemo {
             events,
             handle,
             task,
+            again: Mutex::default(),
         }
     }
 
@@ -77,7 +81,11 @@ impl Anemo {
         let mut seen = Vec::new();
         let found = tokio::time::timeout(STEP, async {
             loop {
-                let (_, event) = self.events.recv().await.expect("backend ended");
+                let again = self.again.lock().unwrap().pop_front();
+                let event = match again {
+                    Some(event) => event,
+                    None => self.events.recv().await.expect("backend ended").1,
+                };
                 // An expected error is wanted before it counts as a failure.
                 if let Some(value) = want(&event) {
                     return value;

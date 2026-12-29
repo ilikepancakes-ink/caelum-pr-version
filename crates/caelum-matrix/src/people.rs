@@ -9,6 +9,7 @@
 //! the profile yet, and older apps know no other.
 
 use std::collections::HashSet;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use anyhow::{Context as _, Result, bail};
 use caelum_core::{AccountEvent, OwnPresence, Presence};
@@ -24,6 +25,7 @@ use web_time::{Duration, Instant};
 
 use crate::Session;
 use crate::error::SdkResult as _;
+use crate::server::{News, Server};
 
 /// The emoji of a status that has none: the profile's must have one. It does
 /// not show here.
@@ -309,12 +311,46 @@ pub(crate) async fn synced(
     found
 }
 
-/// What the user says about themselves.
+/// What the user says about themselves, which both the session and what it
+/// asks of the server take in.
+#[derive(Clone, Default)]
+pub(crate) struct Own(Arc<Mutex<OwnState>>);
+
 #[derive(Default)]
-pub(crate) struct Own {
+struct OwnState {
     person: Person,
     /// When they last changed their profile here.
     changed: Option<Instant>,
+}
+
+impl Own {
+    fn lock(&self) -> MutexGuard<'_, OwnState> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The user changed their profile.
+    fn change(&self, change: impl FnOnce(&mut Profile)) {
+        let mut own = self.lock();
+        own.changed = Some(Instant::now());
+        change(&mut own.person.profile);
+    }
+
+    /// Takes in what the server has for the user. Says whether that was news,
+    /// or `None` if it is out of date.
+    fn learn(&self, found: Found) -> Option<bool> {
+        let mut own = self.lock();
+        if let Found::Profile(_, asked) = &found
+            // Asked before the user changed it: that is not what it says now.
+            && own.changed.is_some_and(|changed| changed > *asked)
+        {
+            return None;
+        }
+        Some(own.person.learn(found))
+    }
+
+    fn time_zone(&self) -> Option<String> {
+        self.lock().person.profile.time_zone.clone()
+    }
 }
 
 impl Session {
@@ -330,68 +366,101 @@ impl Session {
         );
     }
 
+    /// Takes in what the server has for the user, and tells the UI.
+    pub(crate) fn learn_own(&mut self, found: Found) {
+        let profile = matches!(found, Found::Profile(..));
+        let Some(news) = self.server.own.learn(found) else {
+            return;
+        };
+        if news {
+            self.server.tell_own_presence();
+        }
+        if profile {
+            self.follow_time_zone();
+            let shares = !self.settings.hides_calls;
+            self.errand(|server| async move {
+                server.tell_time_zone().await;
+                server.tell_shares_calls(shares).await;
+                Ok(())
+            });
+        }
+    }
+
+    /// Lets the user's profile say when they are in a call, or no longer.
+    pub(crate) fn share_calls(&mut self, share: bool) -> Result<()> {
+        self.settings.hides_calls = !share;
+        self.save_settings()?;
+        self.in_call.share(share);
+        self.errand(move |server| async move {
+            server.tell_shares_calls(share).await;
+            Ok(())
+        });
+        Ok(())
+    }
+
+    /// Remembers which time zone this device put in the user's profile.
+    pub(crate) fn shared_time_zone(&mut self, zone: Option<String>) -> Result<()> {
+        self.settings.time_zone = zone;
+        self.save_settings()
+    }
+
+    /// Changes the time zone in the profile once the device that put it there
+    /// is in another. Another device's stays: they may be in two places.
+    fn follow_time_zone(&mut self) {
+        let Some(shared) = &self.settings.time_zone else {
+            return;
+        };
+        if self.server.own.time_zone().is_none() {
+            // The user took it out on another device.
+            if let Err(e) = self.shared_time_zone(None) {
+                log::warn!("time zone: {e:#}");
+            }
+            return;
+        }
+        if iana_time_zone::get_timezone().is_ok_and(|zone| zone != *shared) {
+            self.errand(|server| async move {
+                if let Err(e) = server.share_time_zone(true).await {
+                    log::info!("time zone: {e:#}");
+                }
+                Ok(())
+            });
+        }
+    }
+}
+
+impl Server {
     /// [`can_set`], as far as is known.
     async fn can_set(&self, field: ProfileFieldName) -> bool {
         can_set(&self.client, field).await.unwrap_or(false)
     }
 
-    /// Takes in what the server has for the user, and tells the UI.
-    pub(crate) async fn learn_own(&mut self, found: Found) {
-        let mut profile = false;
-        if let Found::Profile(_, asked) = &found {
-            // Asked before the user changed it: that is not what it says now.
-            if self.own.changed.is_some_and(|changed| changed > *asked) {
-                return;
-            }
-            profile = true;
-        }
-        if self.own.person.learn(found) {
-            self.tell_own_presence();
-        }
-        if profile {
-            self.follow_time_zone().await;
-            self.tell_time_zone().await;
-            self.tell_shares_calls().await;
-        }
-    }
-
     fn tell_own_presence(&self) {
-        let person = &self.own.person;
-        let presence = person.availability.as_ref().map(|a| a.presence);
-        self.ctx.events.send(AccountEvent::OwnPresence(OwnPresence {
+        let own = self.own.lock();
+        let presence = own.person.availability.as_ref().map(|a| a.presence);
+        self.events.send(AccountEvent::OwnPresence(OwnPresence {
             // Where the server does not say, the user is here.
             presence: presence.unwrap_or(Presence::Online),
-            status: person.said().map(ToOwned::to_owned),
+            status: own.person.said().map(ToOwned::to_owned),
         }));
     }
 
     async fn tell_time_zone(&self) {
         if self.can_set(ProfileFieldName::TimeZone).await {
-            let zone = self.own.person.profile.time_zone.clone();
-            self.ctx.events.send(AccountEvent::TimeZone(zone));
+            self.events
+                .send(AccountEvent::TimeZone(self.own.time_zone()));
         }
     }
 
-    async fn tell_shares_calls(&self) {
+    async fn tell_shares_calls(&self, shares: bool) {
         if self.can_set(ProfileFieldName::Call).await {
-            let shares = !self.settings.hides_calls;
-            self.ctx.events.send(AccountEvent::SharesCalls(shares));
+            self.events.send(AccountEvent::SharesCalls(shares));
         }
     }
 
-    /// Lets the user's profile say when they are in a call, or no longer.
-    pub(crate) async fn share_calls(&mut self, share: bool) -> Result<()> {
-        self.settings.hides_calls = !share;
-        self.save_settings()?;
-        self.in_call.share(share);
-        self.tell_shares_calls().await;
-        Ok(())
-    }
-
-    pub(crate) async fn set_presence(&mut self, wanted: OwnPresence) -> Result<()> {
+    pub(crate) async fn set_presence(&self, wanted: OwnPresence) -> Result<()> {
         let mut status = wanted.status.filter(|s| !s.trim().is_empty());
-        if status != self.own.person.profile.status && self.can_set(ProfileFieldName::Status).await
-        {
+        let changes = status != self.own.lock().person.profile.status;
+        if changes && self.can_set(ProfileFieldName::Status).await {
             let account = self.client.account();
             let field = status.as_deref().map(typed).transpose()?;
             status = field.as_ref().and_then(shown);
@@ -403,15 +472,14 @@ impl Session {
                 None => account.clear_status().await,
             };
             set.into_anyhow().context("setting your status")?;
-            self.own.changed = Some(Instant::now());
-            self.own.person.profile.status = status.clone();
+            self.own.change(|profile| profile.status = status.clone());
         }
         self.client
             .set_presence(presence_state(wanted.presence), status.clone(), true)
             .await
             .into_anyhow()
             .context("setting your availability")?;
-        self.own.person.availability = Some(Availability {
+        self.own.lock().person.availability = Some(Availability {
             presence: wanted.presence,
             message: status,
         });
@@ -421,7 +489,7 @@ impl Session {
 
     /// Puts the time zone of this device in the user's profile, or takes the
     /// one there out.
-    pub(crate) async fn share_time_zone(&mut self, share: bool) -> Result<()> {
+    pub(crate) async fn share_time_zone(&self, share: bool) -> Result<()> {
         let account = self.client.account();
         let zone = match share {
             true => Some(iana_time_zone::get_timezone().context("finding your time zone")?),
@@ -439,33 +507,10 @@ impl Session {
             }
         };
         set.into_anyhow().context("changing your time zone")?;
-        self.own.changed = Some(Instant::now());
-        self.own.person.profile.time_zone = zone.clone();
-        self.settings.time_zone = zone;
-        self.save_settings()?;
+        self.own.change(|profile| profile.time_zone = zone.clone());
+        self.tell(News::SharedTimeZone(zone));
         self.tell_time_zone().await;
         Ok(())
-    }
-
-    /// Changes the time zone in the profile once the device that put it there
-    /// is in another. Another device's stays: they may be in two places.
-    async fn follow_time_zone(&mut self) {
-        let Some(shared) = &self.settings.time_zone else {
-            return;
-        };
-        if self.own.person.profile.time_zone.is_none() {
-            // The user took it out on another device.
-            self.settings.time_zone = None;
-            if let Err(e) = self.save_settings() {
-                log::warn!("time zone: {e:#}");
-            }
-            return;
-        }
-        if iana_time_zone::get_timezone().is_ok_and(|zone| zone != *shared)
-            && let Err(e) = self.share_time_zone(true).await
-        {
-            log::info!("time zone: {e:#}");
-        }
     }
 }
 

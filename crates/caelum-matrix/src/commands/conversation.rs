@@ -10,6 +10,8 @@ use caelum_core::{ConversationCommand, ConversationId, TimelineEvent};
 use matrix_sdk::{Room, RoomState};
 
 use crate::error::SdkResult as _;
+use crate::joining::forget_not_encrypted;
+use crate::server::News;
 use crate::{
     Session, mark_notified_read, mention, notify, read_all, request_history, search, send_event,
     strangers,
@@ -55,22 +57,17 @@ impl Session {
                 self.stop_searching();
                 self.open_invites.remove(&id);
                 self.thread_list = None;
-                self.close_thread(&id);
-                self.close_pasts(&id);
                 self.end_visit(&id);
-                if let Some(open) = self.timelines.remove(&id) {
-                    open.abort();
-                    self.update_subscriptions().await;
-                }
+                self.close(&id).await;
             }
             ConversationCommand::AnswerInvite {
                 conversation,
                 accept,
-            } => self.answer_invite(conversation, accept).await?,
+            } => self.answer_invite(conversation, accept)?,
             ConversationCommand::LeaveConversation {
                 conversation,
                 reason,
-            } => self.leave_conversation(conversation, reason).await?,
+            } => self.leave_conversation(conversation, reason)?,
             ConversationCommand::Search {
                 conversation,
                 query,
@@ -144,62 +141,81 @@ impl Session {
                 level,
             } => {
                 let room = self.room(&conversation)?;
-                notify::set_level(&self.notify_settings, room.room_id(), level).await?;
+                self.errand(move |server| async move {
+                    notify::set_level(&server.notify_settings, room.room_id(), level).await
+                });
             }
             ConversationCommand::SetMarkedUnread {
                 conversation,
                 unread,
             } => {
-                self.room(&conversation)?
-                    .set_unread_flag(unread)
-                    .await
-                    .into_anyhow()
-                    .context("marking the room")?;
+                let room = self.room(&conversation)?;
+                self.errand(move |_| async move {
+                    let marked = room.set_unread_flag(unread).await;
+                    marked.into_anyhow().context("marking the room")
+                });
             }
             ConversationCommand::SetShowPictures { conversation, show } => {
-                strangers::set_room_previews(&self.room(&conversation)?, show).await?
+                let room = self.room(&conversation)?;
+                self.errand(
+                    move |_| async move { strangers::set_room_previews(&room, show).await },
+                );
             }
             ConversationCommand::SetTag {
                 conversation,
                 tag,
                 on,
-            } => self.set_tag(&conversation, tag, on).await?,
+            } => self
+                .errand(move |server| async move { server.set_tag(&conversation, tag, on).await }),
         }
         Ok(())
     }
 
-    async fn leave_conversation(
-        &mut self,
-        id: ConversationId,
-        reason: Option<String>,
-    ) -> Result<()> {
+    /// Joins a room the user was invited to, or declines the invitation.
+    fn answer_invite(&mut self, id: ConversationId, accept: bool) -> Result<()> {
+        let room = self.room(&id)?;
+        if !accept {
+            self.open_invites.remove(&id);
+        }
+        let entering = accept.then(|| self.server.joining.start(vec![room.room_id().to_owned()]));
+        self.errand(move |server| async move {
+            if !accept {
+                let left = room.leave().await.into_anyhow();
+                return left.context("declining the invitation");
+            }
+            room.join().await.into_anyhow().context("joining")?;
+            forget_not_encrypted(&room).await;
+            drop(entering);
+            server.tell(News::Joined(id));
+            Ok(())
+        });
+        Ok(())
+    }
+
+    fn leave_conversation(&self, id: ConversationId, reason: Option<String>) -> Result<()> {
         let room = self.room(&id)?;
         // The rooms it was upgraded from are left with it.
         let joined = with_predecessors(&room)
             .filter(|room| room.state() == RoomState::Joined)
             .collect::<Vec<_>>();
-        // A rejected leave must keep the current subscriptions alive.
-        room.leave_with_reason(reason)
-            .await
-            .into_anyhow()
-            .context("leaving the room")?;
-        self.open_invites.remove(&id);
-        self.thread_list = None;
-        self.close_thread(&id);
-        self.close_pasts(&id);
-        if let Some(open) = self.timelines.remove(&id) {
-            open.abort();
-            self.update_subscriptions().await;
-        }
-        // Nothing here shows rooms the user left, so neither the server nor
-        // this device needs to keep them. The user is out either way.
-        for room in joined {
-            if room.state() == RoomState::Left
-                && let Err(e) = room.forget().await
-            {
-                log::warn!("forgetting {}: {e}", room.room_id());
+        self.errand(move |server| async move {
+            // A rejected leave must keep the current subscriptions alive.
+            room.leave_with_reason(reason)
+                .await
+                .into_anyhow()
+                .context("leaving the room")?;
+            server.tell(News::Left(id));
+            // Nothing here shows rooms the user left, so neither the server nor
+            // this device needs to keep them. The user is out either way.
+            for room in joined {
+                if room.state() == RoomState::Left
+                    && let Err(e) = room.forget().await
+                {
+                    log::warn!("forgetting {}: {e}", room.room_id());
+                }
             }
-        }
+            Ok(())
+        });
         Ok(())
     }
 
@@ -311,19 +327,23 @@ impl Session {
             None => self.timeline(&id).await?,
         };
         let receipt = self.receipt_type();
-        let room = self.room(&id).ok();
         caelum_core::rt::spawn(async move {
             if let Err(e) = read_all(&timeline, receipt).await {
                 log::warn!("mark as read: {e:#}");
             }
-            // With nothing new to send a receipt for, the mark the
-            // user put on the room still goes.
-            if let Some(room) = room.filter(|r| r.is_marked_unread())
-                && let Err(e) = room.set_unread_flag(false).await
-            {
-                log::warn!("clearing the unread mark: {e}");
-            }
         });
+        // With nothing new to send a receipt for, the mark the user put on
+        // the room still goes. They may have put it there just now.
+        if let Ok(room) = self.room(&id) {
+            self.errand(move |_| async move {
+                if room.is_marked_unread()
+                    && let Err(e) = room.set_unread_flag(false).await
+                {
+                    log::warn!("clearing the unread mark: {e}");
+                }
+                Ok(())
+            });
+        }
         Ok(())
     }
 

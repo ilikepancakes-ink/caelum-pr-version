@@ -8692,12 +8692,25 @@ async fn messages_from_while_away_notify_without_their_push() {
 }
 
 impl Anemo {
+    /// Waits for the room that the user asked for. The lists may have it
+    /// before that, so the last ones are seen again after.
     async fn ready(&self, what: &str) -> ConversationId {
-        self.expect(what, |e| match e {
-            BackendEvent::Room(RoomEvent::ConversationReady(id)) => Some(id.clone()),
-            _ => None,
-        })
-        .await
+        let (mut rooms, mut spaces) = (None, None);
+        let id = self
+            .expect(what, |e| {
+                match e {
+                    BackendEvent::Room(RoomEvent::ConversationReady(id)) => {
+                        return Some(id.clone());
+                    }
+                    BackendEvent::Room(RoomEvent::ConversationsReset(_)) => rooms = Some(e.clone()),
+                    BackendEvent::Room(RoomEvent::Spaces(_)) => spaces = Some(e.clone()),
+                    _ => {}
+                }
+                None
+            })
+            .await;
+        *self.again.lock().unwrap() = rooms.into_iter().chain(spaces).collect();
+        id
     }
 
     async fn members(

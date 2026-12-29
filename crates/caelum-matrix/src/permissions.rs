@@ -16,9 +16,9 @@ use matrix_sdk::ruma::events::{StateEventType, TimelineEventType};
 use matrix_sdk::ruma::{Int, ServerName};
 use matrix_sdk::{HttpError, Room};
 
-use crate::Session;
 use crate::error::SdkResult as _;
 use crate::manage::power;
+use crate::server::Server;
 
 /// Something in a room that takes a level.
 #[derive(Clone, Debug, PartialEq)]
@@ -345,11 +345,11 @@ fn is_missing(error: &HttpError) -> bool {
         .is_some_and(|e| e.status_code.as_u16() == 404)
 }
 
-impl Session {
+impl Server {
     /// Tells the UI what each thing in the room takes.
     pub(crate) async fn fetch_permissions(&self, conversation: ConversationId) -> Result<()> {
         let result = self.permissions(&conversation).await;
-        self.ctx.events.send(RoomEvent::SettingsForm {
+        self.events.send(RoomEvent::SettingsForm {
             conversation,
             result: result.map_err(|e| crate::error::plain(&e)),
         });
@@ -376,7 +376,7 @@ impl Session {
         changes: Vec<(String, Vec<String>)>,
     ) -> Result<()> {
         let result = self.change_permissions(&conversation, &changes).await;
-        self.ctx.events.send(RoomEvent::SettingsSaved {
+        self.events.send(RoomEvent::SettingsSaved {
             conversation,
             result: result.map_err(|e| crate::error::plain(&e)),
         });

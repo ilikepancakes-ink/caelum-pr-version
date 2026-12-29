@@ -6,6 +6,7 @@
 //! server sends a message to a new one, which the user confirms by opening
 //! its link or typing its code, and then asks for the password.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, anyhow};
@@ -14,13 +15,16 @@ use matrix_sdk::ruma::api::error::ErrorKind;
 use matrix_sdk::ruma::thirdparty::Medium;
 use matrix_sdk::ruma::{ClientSecret, OwnedClientSecret, OwnedSessionId, UInt};
 
-use crate::Session;
 use crate::account::account_error;
 use crate::error::SdkResult as _;
+use crate::server::Server;
 
 /// The country a phone number is read as being in where it does not say. It
 /// always does, as Anemo sends it with the country's code.
 const COUNTRY: &str = "US";
+
+/// The address being linked, once the server sent a message to it.
+pub(crate) type AddingAddress = Arc<tokio::sync::Mutex<Option<Adding>>>;
 
 /// An address the server sent a message to.
 pub(crate) struct Adding {
@@ -38,15 +42,15 @@ fn medium(kind: AddressKind) -> Medium {
     }
 }
 
-impl Session {
+impl Server {
     fn address_step(&self, step: AddressStep) {
-        self.ctx.events.send(AccountEvent::AddressStep(step));
+        self.events.send(AccountEvent::AddressStep(step));
     }
 
     /// Answers `ListAddresses`.
     pub(crate) fn list_addresses(&self) {
         let client = self.client.clone();
-        let events = self.ctx.events.clone();
+        let events = self.events.clone();
         caelum_core::rt::spawn(async move {
             let found = client.account().get_3pids().await;
             let addresses = found
@@ -68,8 +72,9 @@ impl Session {
     }
 
     /// Has the server send a message to an address to link.
-    pub(crate) async fn add_address(&mut self, address: LinkedAddress) {
-        self.adding_address = None;
+    pub(crate) async fn add_address(&self, address: LinkedAddress) {
+        let mut adding = self.adding_address.lock().await;
+        *adding = None;
         let account = self.client.account();
         let secret = ClientSecret::new();
         let attempt = UInt::from(1u32);
@@ -90,7 +95,7 @@ impl Session {
                     address: address.clone(),
                     code: submit_url.is_some(),
                 });
-                self.adding_address = Some(Adding {
+                *adding = Some(Adding {
                     address,
                     secret,
                     session,
@@ -116,8 +121,9 @@ impl Session {
     }
 
     /// Links the address once the user confirmed the message sent to it.
-    pub(crate) async fn confirm_address(&mut self, code: Option<String>, password: &str) {
-        let Some(adding) = &mut self.adding_address else {
+    pub(crate) async fn confirm_address(&self, code: Option<String>, password: &str) {
+        let mut held = self.adding_address.lock().await;
+        let Some(adding) = held.as_mut() else {
             return;
         };
         if let (Some(url), Some(code)) = (&adding.submit_url, code) {
@@ -138,9 +144,6 @@ impl Session {
             }
         }
         let auth = self.password_auth(password);
-        let Some(adding) = &self.adding_address else {
-            return;
-        };
         let added = self
             .client
             .account()
@@ -148,7 +151,7 @@ impl Session {
             .await;
         match added {
             Ok(_) => {
-                self.adding_address = None;
+                *held = None;
                 self.address_step(AddressStep::Done);
                 self.list_addresses();
             }
@@ -169,8 +172,8 @@ impl Session {
         }
     }
 
-    pub(crate) fn cancel_address(&mut self) {
-        self.adding_address = None;
+    pub(crate) async fn cancel_address(&self) {
+        *self.adding_address.lock().await = None;
         self.address_step(AddressStep::Done);
     }
 

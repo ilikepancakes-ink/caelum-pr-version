@@ -22,6 +22,7 @@ use matrix_sdk::ruma::{OwnedDeviceId, OwnedUserId};
 use matrix_sdk_crypto::CollectStrategy;
 
 use crate::Session;
+use crate::server::Server;
 
 /// Settings kept on this device for the account.
 #[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -81,23 +82,6 @@ impl Settings {
 const MUTUAL_ROOM_BATCHES: usize = 20;
 
 impl Session {
-    pub(crate) async fn set_display_name(&self, name: &str) -> Result<()> {
-        let name = name.trim();
-        if name.is_empty() {
-            bail!("enter a name");
-        }
-        self.client
-            .account()
-            .set_display_name(Some(name))
-            .await
-            .into_anyhow()
-            .context("changing your name")?;
-        self.ctx
-            .events
-            .send(AccountEvent::OwnName(Some(name.to_owned())));
-        Ok(())
-    }
-
     pub(crate) fn save_settings(&self) -> Result<()> {
         let dir = self.ctx.storage.account_dir(&self.ctx.account)?;
         self.settings.save(&dir)
@@ -184,6 +168,24 @@ impl Session {
             ReceiptType::Read
         }
     }
+}
+
+impl Server {
+    pub(crate) async fn set_display_name(&self, name: &str) -> Result<()> {
+        let name = name.trim();
+        if name.is_empty() {
+            bail!("enter a name");
+        }
+        self.client
+            .account()
+            .set_display_name(Some(name))
+            .await
+            .into_anyhow()
+            .context("changing your name")?;
+        self.events
+            .send(AccountEvent::OwnName(Some(name.to_owned())));
+        Ok(())
+    }
 
     pub(crate) async fn set_ignored(&self, user: &str, ignored: bool) -> Result<()> {
         let user = crate::manage::user_id(user)?;
@@ -206,7 +208,7 @@ impl Session {
     /// Answers `ListDevices`.
     pub(crate) fn list_devices(&self) {
         let client = self.client.clone();
-        let events = self.ctx.events.clone();
+        let events = self.events.clone();
         caelum_core::rt::spawn(async move {
             let devices = devices(&client).await.map_err(|e| crate::error::plain(&e));
             events.send(AccountEvent::Devices(devices));
@@ -248,8 +250,7 @@ impl Session {
         }
         if self.client.oauth().full_session().is_some() {
             let url = account_page(&self.client, &devices[0]).await?;
-            self.ctx
-                .events
+            self.events
                 .send(AccountEvent::SignOutNeeds(ResetAuth::Approve(url)));
             return Ok(());
         }
@@ -277,8 +278,7 @@ impl Session {
                         .iter()
                         .any(|flow| flow.stages.iter().any(|s| s.as_str() == "m.login.password"));
                     if password {
-                        self.ctx
-                            .events
+                        self.events
                             .send(AccountEvent::SignOutNeeds(ResetAuth::Password { retry }));
                         return Ok(());
                     }
@@ -291,9 +291,7 @@ impl Session {
             }
         }
     }
-}
 
-impl Session {
     /// The password the server asks for to confirm who the user is, as
     /// user-interactive authentication (UIA) wants it.
     pub(crate) fn password_auth(&self, password: &str) -> AuthData {
@@ -332,7 +330,7 @@ impl Session {
                 log::debug!("account page: {e:#}");
                 None
             });
-        self.ctx.events.send(AccountEvent::AccountPage(page));
+        self.events.send(AccountEvent::AccountPage(page));
     }
 
     /// Sets the account's picture from an image file, or removes it.
@@ -357,7 +355,7 @@ impl Session {
                 None
             }
         };
-        self.ctx.events.send(AccountEvent::OwnAvatar(url));
+        self.events.send(AccountEvent::OwnAvatar(url));
         Ok(())
     }
 
@@ -393,7 +391,7 @@ impl Session {
             .managed_page(AccountManagementActionData::Profile)
             .await?
         {
-            self.ctx.events.send(AccountEvent::OpenPage(url));
+            self.events.send(AccountEvent::OpenPage(url));
             return Ok(());
         }
         let result = match self
@@ -405,7 +403,7 @@ impl Session {
             Ok(_) => Ok(()),
             Err(e) => Err(account_error(&e, "change the password")),
         };
-        self.ctx.events.send(AccountEvent::PasswordChanged(result));
+        self.events.send(AccountEvent::PasswordChanged(result));
         Ok(())
     }
 
@@ -418,13 +416,12 @@ impl Session {
             .await
         {
             Ok(Some(url)) => {
-                self.ctx.events.send(AccountEvent::OpenPage(url));
+                self.events.send(AccountEvent::OpenPage(url));
                 return false;
             }
             Ok(None) => {}
             Err(e) => {
-                self.ctx
-                    .events
+                self.events
                     .send(AccountEvent::DeleteFailed(crate::error::plain(&e)));
                 return false;
             }
@@ -438,7 +435,7 @@ impl Session {
             Ok(_) => true,
             Err(e) => {
                 let reason = account_error(&e, "close the account");
-                self.ctx.events.send(AccountEvent::DeleteFailed(reason));
+                self.events.send(AccountEvent::DeleteFailed(reason));
                 false
             }
         }

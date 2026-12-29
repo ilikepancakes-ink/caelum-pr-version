@@ -27,14 +27,16 @@ use matrix_sdk::ruma::serde::Raw;
 use matrix_sdk::ruma::{
     OwnedRoomId, OwnedServerName, RoomOrAliasId, SpaceChildOrder, UserId, uint,
 };
-use matrix_sdk::{Client, RoomState};
+use matrix_sdk::{Client, Room, RoomState};
 use matrix_sdk_ui::spaces::room_list::SpaceRoomListPaginationState;
 use matrix_sdk_ui::spaces::{SpaceFilter, SpaceRoom, SpaceService};
 use tokio::sync::mpsc;
 
 use crate::Session;
 use crate::error::SdkResult as _;
+use crate::joining::{Entering, forget_not_encrypted};
 use crate::policies;
+use crate::server::{News, Server};
 use crate::space_order::{self, Entry};
 use crate::topic;
 
@@ -95,12 +97,12 @@ pub async fn spaces(client: &Client, filters: impl Iterator<Item = &SpaceFilter>
     spaces
 }
 
-impl Session {
+impl Server {
     /// Creates a space, inside another or not, and invites people to it. Members only see what it
     /// lists: posting to the space itself is for its owner, as other
     /// clients set it up.
     pub(crate) async fn create_space(
-        &mut self,
+        &self,
         name: &str,
         private: bool,
         invite: &[String],
@@ -133,7 +135,7 @@ impl Session {
     /// Lists a room in a space or takes it out, and lists the space's rooms
     /// again if the user browses them.
     pub(crate) async fn set_in_space(
-        &mut self,
+        &self,
         space: ConversationId,
         room: ConversationId,
         listed: bool,
@@ -154,19 +156,20 @@ impl Session {
                 .into_anyhow()
                 .context("removing the room from the space")?,
         }
-        self.list_again(space).await
+        self.tell(News::SpaceChanged(space));
+        Ok(())
     }
 
     /// Puts a room of a space right after another, or first, and lists the
     /// space's rooms again if the user browses them, also when that fails.
     pub(crate) async fn move_in_space(
-        &mut self,
+        &self,
         space: ConversationId,
         room: ConversationId,
         after: Option<ConversationId>,
     ) -> Result<()> {
         let result = self.place_in_space(&space, &room, after.as_ref()).await;
-        self.list_again(space).await?;
+        self.tell(News::SpaceChanged(space));
         result.context("moving the room in the space")
     }
 
@@ -202,7 +205,7 @@ impl Session {
         if !matches!(result, Ok(true)) {
             let filters = self.spaces.space_filters().await;
             let spaces = spaces(&self.client, filters.iter()).await;
-            self.ctx.events.send(RoomEvent::Spaces(spaces));
+            self.events.send(RoomEvent::Spaces(spaces));
         }
         result.map(drop).context("moving the space")
     }
@@ -257,7 +260,7 @@ impl Session {
     /// Suggests a room of a space to its members or no longer does, and
     /// lists the space's rooms again as [`Self::move_in_space`] does.
     pub(crate) async fn set_suggested(
-        &mut self,
+        &self,
         space: ConversationId,
         room: ConversationId,
         suggested: bool,
@@ -273,7 +276,7 @@ impl Session {
             self.set_child(&space, &room.0, child.content).await
         }
         .await;
-        self.list_again(space).await?;
+        self.tell(News::SpaceChanged(space));
         result.context("suggesting the room")
     }
 
@@ -310,6 +313,56 @@ impl Session {
         Ok(())
     }
 
+    /// Joins a room through the servers `via`, or asks to be let in.
+    pub(crate) async fn join(
+        &self,
+        target: String,
+        via: Vec<OwnedServerName>,
+        reason: Option<String>,
+        entering: Entering,
+    ) -> Result<()> {
+        let target = <&RoomOrAliasId>::try_from(target.trim())
+            .map_err(|_| anyhow!("not a room ID or alias: {target}"))?;
+        let room = match self.client.join_room_by_id_or_alias(target, &via).await {
+            Ok(room) => {
+                forget_not_encrypted(&room).await;
+                drop(entering);
+                self.tell(News::Joined(conversation_of(&room)));
+                return Ok(());
+            }
+            // A room that takes requests to join refuses the join
+            // itself: ask to join instead. A room that takes no
+            // requests refuses that too, and the join's error says
+            // why.
+            Err(e) if e.client_api_error_kind() == Some(&ErrorKind::Forbidden) => {
+                match self.client.knock(target.to_owned(), reason, via).await {
+                    Ok(room) => {
+                        self.events.send(BackendEvent::Done(
+                            "Asked to join. You can read and write there once a \
+                             member lets you in."
+                                .to_owned(),
+                        ));
+                        room
+                    }
+                    Err(knock) => {
+                        log::debug!("knocking on {target}: {knock}");
+                        return Err(e).into_anyhow();
+                    }
+                }
+            }
+            Err(e) => return Err(e).into_anyhow(),
+        };
+        forget_not_encrypted(&room).await;
+        self.tell(News::Knocked(conversation_of(&room)));
+        Ok(())
+    }
+}
+
+fn conversation_of(room: &Room) -> ConversationId {
+    ConversationId(room.room_id().to_string())
+}
+
+impl Session {
     /// Lists the rooms of a space from the start.
     pub(crate) async fn list_space(&mut self, space: ConversationId) -> Result<()> {
         self.start_listing(space, 1).await
@@ -317,7 +370,7 @@ impl Session {
 
     /// Lists the rooms of the space again, as far as the user got, if it
     /// is the one they browse.
-    async fn list_again(&mut self, space: ConversationId) -> Result<()> {
+    pub(crate) async fn list_again(&mut self, space: ConversationId) -> Result<()> {
         let pages = match &self.space_listing {
             Some(listing) if listing.space == space => listing.loaded.load(Relaxed),
             _ => return Ok(()),
@@ -328,13 +381,13 @@ impl Session {
     async fn start_listing(&mut self, space: ConversationId, pages: usize) -> Result<()> {
         self.space_listing = None;
         self.space_listing =
-            Some(Listing::start(&self.spaces, space, pages, self.ctx.events.clone()).await?);
+            Some(Listing::start(&self.server.spaces, space, pages, self.ctx.events.clone()).await?);
         Ok(())
     }
 
     /// The servers to reach a room through: those `given` with it, and those
     /// of the space or directory the user found it in.
-    fn via(&self, room: &str, given: &[String]) -> Vec<OwnedServerName> {
+    pub(crate) fn via(&self, room: &str, given: &[String]) -> Vec<OwnedServerName> {
         let mut via: Vec<OwnedServerName> = given
             .iter()
             .filter_map(|server| server.as_str().try_into().ok())
@@ -344,7 +397,7 @@ impl Session {
                 .iter()
                 .flat_map(|listing| listing.via(room)),
         );
-        via.extend(self.directory_via(room));
+        via.extend(self.server.directory_via(room));
         via
     }
 
@@ -386,48 +439,6 @@ impl Session {
                 events.error(crate::error::plain(&e));
             }
         });
-    }
-
-    pub(crate) async fn join(
-        &mut self,
-        target: String,
-        via: &[String],
-        reason: Option<String>,
-    ) -> Result<()> {
-        let target = <&RoomOrAliasId>::try_from(target.trim())
-            .map_err(|_| anyhow!("not a room ID or alias: {target}"))?;
-        // A room listed in a space joins through the servers the
-        // space named for it.
-        let via = self.via(target.as_str(), via);
-        let room = match self.client.join_room_by_id_or_alias(target, &via).await {
-            Ok(room) => room,
-            // A room that takes requests to join refuses the join
-            // itself: ask to join instead. A room that takes no
-            // requests refuses that too, and the join's error says
-            // why.
-            Err(e) if e.client_api_error_kind() == Some(&ErrorKind::Forbidden) => {
-                match self.client.knock(target.to_owned(), reason, via).await {
-                    Ok(room) => {
-                        self.ctx.events.send(BackendEvent::Done(
-                            "Asked to join. You can read and write there once a \
-                             member lets you in."
-                                .to_owned(),
-                        ));
-                        room
-                    }
-                    Err(knock) => {
-                        log::debug!("knocking on {target}: {knock}");
-                        return Err(e).into_anyhow();
-                    }
-                }
-            }
-            Err(e) => return Err(e).into_anyhow(),
-        };
-        crate::forget_not_encrypted(&room).await;
-        let id = ConversationId(room.room_id().to_string());
-        self.settle_visit().await?;
-        self.ctx.events.send(RoomEvent::ConversationReady(id));
-        Ok(())
     }
 }
 

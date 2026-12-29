@@ -14,6 +14,7 @@ use matrix_sdk::ruma::events::room::message::{
 use matrix_sdk::ruma::{OwnedEventId, UInt};
 use matrix_sdk_ui::timeline::{AttachmentSource, GalleryConfig, GalleryItemInfo, Timeline};
 
+use crate::joining::Joining;
 use crate::{looks, spoiler};
 
 /// How many files one message holds at most. An event is 64 KiB at most, and
@@ -65,6 +66,7 @@ pub fn info(file: &LocalFile) -> AttachmentInfo {
 /// reply.
 pub fn send(
     timeline: Arc<Timeline>,
+    joining: Joining,
     files: Vec<LocalFile>,
     (caption, mentions): (Option<TextMessageEventContent>, Option<Mentions>),
     spoiler: Option<String>,
@@ -99,7 +101,7 @@ pub fn send(
                 continue;
             }
             // Again, as reading the files took a while.
-            crate::until_joined(timeline.room()).await;
+            joining.until_joined(timeline.room()).await;
             if let Err(e) = timeline.send_gallery(gallery).await {
                 events.error(format!(
                     "Could not send the files: {}",

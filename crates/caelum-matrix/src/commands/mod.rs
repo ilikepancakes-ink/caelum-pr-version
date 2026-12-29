@@ -17,6 +17,11 @@ use caelum_core::BackendCommand;
 use crate::{Session, push};
 
 impl Session {
+    /// Does what the UI asks, or has it done. This is awaited in the session's
+    /// loop, so what waits for the server goes through [`Self::errand`], or
+    /// [`Self::beside`] if its order does not matter. The exceptions are what
+    /// the messages sent next depend on, such as turning on encryption.
+    ///
     /// Each group's future is boxed, so that this one stays small enough for a
     /// worker thread's stack.
     pub(super) async fn handle(&mut self, command: BackendCommand) -> Result<()> {
@@ -31,11 +36,13 @@ impl Session {
             BackendCommand::Encryption(command) => {
                 Box::pin(self.encryption_command(command)).await?
             }
-            BackendCommand::Account(command) => Box::pin(self.account_command(command)).await?,
+            BackendCommand::Account(command) => self.account_command(command)?,
             BackendCommand::Call(command) => self.calls.command(command),
             BackendCommand::SetPush(endpoint) => {
                 let dir = self.ctx.storage.account_dir(&self.ctx.account)?;
-                push::set_pusher(&self.client, &dir, endpoint).await?;
+                self.errand(move |server| async move {
+                    push::set_pusher(&server.client, &dir, endpoint).await
+                });
             }
             BackendCommand::Pushed(content) => {
                 // This session is to notify, so also what no push told.

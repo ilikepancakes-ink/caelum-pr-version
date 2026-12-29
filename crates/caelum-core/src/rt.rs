@@ -23,6 +23,13 @@ pub trait MaybeSend {}
 #[cfg(target_family = "wasm")]
 impl<T: ?Sized> MaybeSend for T {}
 
+/// A future of any kind. In the browser it stays on the page's only thread.
+#[cfg(not(target_family = "wasm"))]
+pub type BoxedFuture<T> = std::pin::Pin<Box<dyn Future<Output = T> + Send>>;
+/// A future of any kind. In the browser it stays on the page's only thread.
+#[cfg(target_family = "wasm")]
+pub type BoxedFuture<T> = std::pin::Pin<Box<dyn Future<Output = T>>>;
+
 #[cfg(not(target_family = "wasm"))]
 pub use tokio::task::{JoinError, JoinHandle, JoinSet, spawn};
 

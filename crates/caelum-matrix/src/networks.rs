@@ -21,7 +21,7 @@ use matrix_sdk::{Client, RoomState};
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::Session;
+use crate::server::Server;
 
 /// How long a bridge may take to answer.
 const ANSWER: Duration = Duration::from_secs(15);
@@ -231,12 +231,12 @@ pub(crate) fn without_doubles(rooms: &mut Vec<SpaceChild>) {
     });
 }
 
-impl Session {
+impl Server {
     /// Asks the homeserver which networks it is bridged to, for the page
     /// that lists its rooms.
     pub(crate) fn ask_networks(&self) {
         let client = self.client.clone();
-        let events = self.ctx.events.clone();
+        let events = self.events.clone();
         let known = self.networks.clone();
         caelum_core::rt::spawn(async move {
             let quick = RequestConfig::new().disable_retry().timeout(ANSWER);

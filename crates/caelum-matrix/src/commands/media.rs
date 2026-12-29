@@ -48,11 +48,14 @@ impl Session {
             }
             MediaCommand::ListImagePacks(conversation) => {
                 let room = self.room(&conversation)?;
-                let packs = packs::list(&room, &self.spaces).await?;
-                self.ctx.events.send(MediaEvent::ImagePacks {
-                    conversation,
-                    packs,
-                    can_create: packs::can_edit(&room).await,
+                self.beside(move |server| async move {
+                    let packs = packs::list(&room, &server.spaces).await?;
+                    server.events.send(MediaEvent::ImagePacks {
+                        conversation,
+                        packs,
+                        can_create: packs::can_edit(&room).await,
+                    });
+                    Ok(())
                 });
             }
             MediaCommand::CreatePack {
@@ -76,7 +79,7 @@ impl Session {
     /// but beside whatever else the user does, and lists them again.
     fn edit_packs(&self, conversation: ConversationId, edit: packs::Edit) -> Result<()> {
         let room = self.room(&conversation)?;
-        let (spaces, edits) = (self.spaces.clone(), self.pack_edits.clone());
+        let (spaces, edits) = (self.server.spaces.clone(), self.pack_edits.clone());
         let events = self.ctx.events.clone();
         edits.add((room, conversation, edit));
         caelum_core::rt::spawn(async move {

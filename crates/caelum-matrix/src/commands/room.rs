@@ -16,48 +16,61 @@ impl Session {
                 private,
                 invite,
                 space,
-            } => self.create_room(&name, private, &invite, space).await?,
+            } => self.errand_for_conversation(move |server| async move {
+                server.create_room(&name, private, &invite, space).await
+            }),
             RoomCommand::CreateSpace {
                 name,
                 private,
                 invite,
                 space,
-            } => self.create_space(&name, private, &invite, space).await?,
+            } => self.errand_for_conversation(move |server| async move {
+                server.create_space(&name, private, &invite, space).await
+            }),
             RoomCommand::SetInSpace {
                 space,
                 room,
                 listed,
-            } => self.set_in_space(space, room, listed).await?,
-            RoomCommand::MoveInSpace { space, room, after } => {
-                self.move_in_space(space, room, after).await?
+            } => {
+                self.errand(
+                    move |server| async move { server.set_in_space(space, room, listed).await },
+                )
             }
-            RoomCommand::MoveSpace { space, after } => self.move_space(&space, after).await?,
+            RoomCommand::MoveInSpace { space, room, after } => self.errand(
+                move |server| async move { server.move_in_space(space, room, after).await },
+            ),
+            RoomCommand::MoveSpace { space, after } => {
+                self.errand(move |server| async move { server.move_space(&space, after).await })
+            }
             RoomCommand::SetSuggested {
                 space,
                 room,
                 suggested,
-            } => self.set_suggested(space, room, suggested).await?,
+            } => self.errand(move |server| async move {
+                server.set_suggested(space, room, suggested).await
+            }),
             RoomCommand::PreviewRoom { target, via } => self.preview_room(target, &via),
             RoomCommand::Visit(preview) => self.visit(*preview)?,
             RoomCommand::Invite {
                 conversation,
                 address,
                 reason,
-            } => self.invite(&conversation, &address, reason).await?,
-            RoomCommand::Rename { conversation, name } => self.rename(&conversation, &name).await?,
+            } => self.errand(move |server| async move {
+                server.invite(&conversation, &address, reason).await
+            }),
+            RoomCommand::Rename { conversation, name } => {
+                self.errand(move |server| async move { server.rename(&conversation, &name).await })
+            }
             RoomCommand::SetTopic {
                 conversation,
                 topic,
-            } => self.set_topic(&conversation, &topic).await?,
+            } => self
+                .errand(move |server| async move { server.set_topic(&conversation, &topic).await }),
             RoomCommand::FindMembers {
                 conversation,
                 query,
-            } => {
-                self.find_members(conversation, query).await?;
-            }
-            RoomCommand::ListMembers(conversation) => {
-                self.list_members(conversation).await?;
-            }
+            } => self.find_members(conversation, query)?,
+            RoomCommand::ListMembers(conversation) => self.list_members(conversation)?,
             RoomCommand::ListSpaceRooms { space, more } => match &self.space_listing {
                 Some(listing) if more && listing.space == space => listing.more(),
                 _ => self.list_space(space).await?,
@@ -66,14 +79,22 @@ impl Session {
                 target,
                 via,
                 reason,
-            } => self.join(target, &via, reason).await?,
-            RoomCommand::FetchSettingsForm(conversation) => {
-                self.fetch_permissions(conversation).await?
+            } => {
+                // Now, as the user goes on to look at other rooms.
+                let via = self.via(target.trim(), &via);
+                let entering = self.server.joining.start_at(&self.client, target.trim());
+                self.errand_for_conversation(move |server| async move {
+                    server.join(target, via, reason, entering).await
+                })
             }
+            RoomCommand::FetchSettingsForm(conversation) => self
+                .errand(move |server| async move { server.fetch_permissions(conversation).await }),
             RoomCommand::SaveSettingsForm {
                 conversation,
                 changes,
-            } => self.save_permissions(conversation, changes).await?,
+            } => self.errand(move |server| async move {
+                server.save_permissions(conversation, changes).await
+            }),
             // Room nicknames are not offered.
             // Nor closing rooms, and who may write goes by their level.
             command @ (RoomCommand::SetNickname { .. }
@@ -82,82 +103,107 @@ impl Session {
             | RoomCommand::AnswerAskToWrite { .. }
             | RoomCommand::SetVoice { .. }) => caelum_core::unsupported(Protocol::Matrix, &command),
             RoomCommand::SetRoomAvatar { conversation, path } => {
-                self.set_room_avatar(&conversation, path).await?
+                self.errand(move |server| async move {
+                    server.set_room_avatar(&conversation, path).await
+                })
             }
             RoomCommand::SetPinned {
                 conversation,
                 event_id,
                 pinned,
-            } => self.set_pinned(&conversation, &event_id, pinned).await?,
+            } => self.errand(move |server| async move {
+                server.set_pinned(&conversation, &event_id, pinned).await
+            }),
             RoomCommand::ListPublicRooms {
                 server,
                 query,
                 network,
                 more,
-            } => self.list_public_rooms(server, query, network, more).await?,
+            } => self.browse(move |here| async move {
+                here.list_public_rooms(server, query, network, more).await
+            }),
             RoomCommand::Kick {
                 conversation,
                 user,
                 reason,
-            } => {
-                self.moderate(&conversation, &user, manage::Moderation::Kick(reason))
-                    .await?
-            }
+            } => self.errand(move |server| async move {
+                server
+                    .moderate(&conversation, &user, manage::Moderation::Kick(reason))
+                    .await
+            }),
             RoomCommand::Ban {
                 conversation,
                 user,
                 reason,
-            } => {
-                self.moderate(&conversation, &user, manage::Moderation::Ban(reason))
-                    .await?
-            }
-            RoomCommand::Unban { conversation, user } => {
-                self.moderate(&conversation, &user, manage::Moderation::Unban)
-                    .await?
-            }
+            } => self.errand(move |server| async move {
+                server
+                    .moderate(&conversation, &user, manage::Moderation::Ban(reason))
+                    .await
+            }),
+            RoomCommand::Unban { conversation, user } => self.errand(move |server| async move {
+                server
+                    .moderate(&conversation, &user, manage::Moderation::Unban)
+                    .await
+            }),
             RoomCommand::SetPowerLevel {
                 conversation,
                 user,
                 level,
-            } => self.set_power_level(&conversation, &user, level).await?,
+            } => self.errand(move |server| async move {
+                server.set_power_level(&conversation, &user, level).await
+            }),
             RoomCommand::SetJoinRule {
                 conversation,
                 rule,
                 spaces,
-            } => self.set_join_rule(&conversation, rule, spaces).await?,
+            } => self.errand(move |server| async move {
+                server.set_join_rule(&conversation, rule, spaces).await
+            }),
             RoomCommand::SetHistoryVisibility {
                 conversation,
                 visibility,
-            } => {
-                self.set_history_visibility(&conversation, visibility)
-                    .await?
-            }
+            } => self.errand(move |server| async move {
+                server
+                    .set_history_visibility(&conversation, visibility)
+                    .await
+            }),
             RoomCommand::SetPublished {
                 conversation,
                 published,
-            } => self.set_published(&conversation, published).await?,
+            } => self.errand(move |server| async move {
+                server.set_published(&conversation, published).await
+            }),
             RoomCommand::AddAlias {
                 conversation,
                 alias,
-            } => self.add_alias(&conversation, &alias).await?,
+            } => self
+                .errand(move |server| async move { server.add_alias(&conversation, &alias).await }),
             RoomCommand::RemoveAlias {
                 conversation,
                 alias,
-            } => self.remove_alias(&conversation, &alias).await?,
+            } => self.errand(move |server| async move {
+                server.remove_alias(&conversation, &alias).await
+            }),
             RoomCommand::SetMainAlias {
                 conversation,
                 alias,
-            } => self.set_main_alias(&conversation, &alias).await?,
+            } => self.errand(move |server| async move {
+                server.set_main_alias(&conversation, &alias).await
+            }),
             RoomCommand::SetMessageLifetime {
                 conversation,
                 max_ms,
-            } => self.set_message_lifetime(&conversation, max_ms).await?,
+            } => self.errand(move |server| async move {
+                server.set_message_lifetime(&conversation, max_ms).await
+            }),
             RoomCommand::SetPolicyServer {
                 conversation,
                 server,
             } => self.set_policy_server(&conversation, server)?,
-            RoomCommand::UpgradeRoom(conversation) => self.upgrade_room(&conversation).await?,
-            RoomCommand::OpenSuccessor(conversation) => self.open_successor(&conversation).await?,
+            RoomCommand::UpgradeRoom(conversation) => {
+                self.errand(move |server| async move { server.upgrade_room(&conversation).await })
+            }
+            RoomCommand::OpenSuccessor(conversation) => self.open_successor(&conversation)?,
         }
         Ok(())
     }

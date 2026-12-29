@@ -134,7 +134,9 @@ impl Session {
                 enabled,
             } => {
                 if enabled {
-                    self.enable_encryption(&conversation).await?;
+                    // Awaited here: a message sent right after must not go out
+                    // in the clear.
+                    self.server.enable_encryption(&conversation).await?;
                 }
             }
         }
