@@ -4,14 +4,14 @@
 //! The HTML of a formatted Matrix message as [`Rich`] text.
 //!
 //! Only what the Matrix spec suggests clients send is kept: paragraphs,
-//! headings, quotes, lists, code, bold, italic, strike-through, colours, links,
-//! custom emoji, pictures, formulas and foldable details. Anything else shows
-//! as its text. The reply fallback (`<mx-reply>`) is dropped, as replies show
+//! headings, quotes, lists, tables, code, bold, italic, underlined, struck,
+//! raised and lowered text, colours, links, custom emoji, pictures, formulas
+//! and foldable details. Anything else shows as its text. The reply fallback (`<mx-reply>`) is dropped, as replies show
 //! their original separately.
 
 use std::sync::Arc;
 
-use caelum_core::markup::{Block, BlockKind, Rich, Span, Style, TextPicture};
+use caelum_core::markup::{Block, BlockKind, Cell, Rich, Span, Style, TextPicture};
 use ruma_html::{Html, NodeData, NodeRef, SanitizerConfig};
 
 /// Escapes text for HTML, as the Markdown renderer does.
@@ -102,7 +102,19 @@ fn hide(html: &str, out: &mut String) {
         // A paragraph or list inside a span is not valid HTML.
         inline &= matches!(
             name,
-            "a" | "b" | "strong" | "i" | "em" | "del" | "s" | "code" | "br" | "img" | "span"
+            "a" | "b"
+                | "strong"
+                | "i"
+                | "em"
+                | "u"
+                | "del"
+                | "s"
+                | "sup"
+                | "sub"
+                | "code"
+                | "br"
+                | "img"
+                | "span"
         );
         if !matches!(name, "br" | "img" | "hr") {
             depth += if closes { -1 } else { 1 };
@@ -177,6 +189,11 @@ struct Builder {
     summary: bool,
     /// The `<details>` open now.
     depth: usize,
+    /// The cell being written, of the outermost table: one inside of it
+    /// shows as lines of text.
+    cell: Option<Cell>,
+    /// The tables so far, that one included.
+    tables: usize,
 }
 
 impl Builder {
@@ -217,11 +234,13 @@ impl Builder {
                 text: std::mem::take(&mut self.text),
                 spans,
                 depth: self.depth,
+                cell: self.cell,
             };
             match self.blocks.last_mut() {
                 Some(last)
                     if last.kind == kind
                         && last.depth == self.depth
+                        && last.cell == self.cell
                         && last.figure().is_none()
                         && block.figure().is_none()
                         && !matches!(kind, BlockKind::Code | BlockKind::Summary { .. }) =>
@@ -382,6 +401,61 @@ impl Builder {
         self.depth -= 1;
     }
 
+    /// `<table>`: its caption, and then its cells.
+    fn table(&mut self, node: &NodeRef) {
+        let parts = |node: &NodeRef, names: &[&str]| -> Vec<NodeRef> {
+            let named = |child: &NodeRef| {
+                let element = child.as_element();
+                element.is_some_and(|element| names.contains(&&*element.name.local))
+            };
+            node.children().filter(named).collect()
+        };
+        let mut rows = Vec::new();
+        for part in parts(node, &["thead", "tbody", "tfoot", "tr"]) {
+            let own_row = part
+                .as_element()
+                .is_some_and(|part| &*part.name.local == "tr");
+            match own_row {
+                true => rows.push(part),
+                false => rows.extend(parts(&part, &["tr"])),
+            }
+        }
+        let rows: Vec<_> = rows.iter().map(|row| parts(row, &["td", "th"])).collect();
+        self.flush();
+        for caption in parts(node, &["caption"]) {
+            self.block(None, |b| b.children(&caption));
+        }
+        // More than anyone would read, and slow to lay out.
+        let as_text = rows.iter().map(Vec::len).sum::<usize>() > MOST_CELLS
+            || rows.iter().any(|row| row.len() > MOST_COLUMNS);
+        let table = self.tables;
+        self.tables += 1;
+        for (row, cells) in rows.iter().enumerate() {
+            for (column, node) in cells.iter().enumerate() {
+                let header = node
+                    .as_element()
+                    .is_some_and(|cell| &*cell.name.local == "th");
+                if as_text {
+                    // Its cells beside each other.
+                    self.push_text(" ");
+                } else {
+                    self.cell = Some(Cell {
+                        table,
+                        row,
+                        column,
+                        header,
+                    });
+                }
+                self.children(node);
+                if !as_text {
+                    self.flush();
+                }
+            }
+            self.flush();
+        }
+        self.cell = None;
+    }
+
     /// Text in the colors an element gives, if any.
     fn colored(&mut self, color: Option<u32>, on: Option<u32>, children: impl FnOnce(&mut Self)) {
         match (color, on) {
@@ -428,7 +502,14 @@ impl Builder {
             "span" | "div" if let Some(tex) = attr("data-mx-maths") => {
                 self.formula(&tex, name == "div", node)
             }
-            "p" | "div" | "table" | "tr" | "hr" => self.block(None, |b| b.children(node)),
+            "table" if !self.summary && self.cell.is_none() => self.table(node),
+            "p" | "div" | "table" | "caption" | "tr" | "hr" => {
+                self.block(None, |b| b.children(node))
+            }
+            "td" | "th" => {
+                self.push_text(" ");
+                self.children(node);
+            }
             "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
                 self.block(Some(BlockKind::Heading), |b| b.children(node))
             }
@@ -467,7 +548,10 @@ impl Builder {
             }
             "b" | "strong" => self.inline(Style::Bold, |b| b.children(node)),
             "i" | "em" => self.inline(Style::Italic, |b| b.children(node)),
+            "u" | "ins" => self.inline(Style::Underline, |b| b.children(node)),
             "del" | "s" | "strike" => self.inline(Style::Strike, |b| b.children(node)),
+            "sup" => self.inline(Style::Superscript, |b| b.children(node)),
+            "sub" => self.inline(Style::Subscript, |b| b.children(node)),
             "span" | "font" => {
                 let text = attr("data-mx-color").or_else(|| {
                     // What most clients send, for `<font>` alone (MSC2422).
@@ -511,6 +595,10 @@ impl Builder {
         }
     }
 }
+
+/// Tables with more cells or columns than this show as lines of text.
+const MOST_CELLS: usize = 600;
+const MOST_COLUMNS: usize = 30;
 
 /// Pictures up to this tall, in pixels, are among the words. Custom emoji
 /// have this height where they are marked up as such.
@@ -892,6 +980,92 @@ mod tests {
         assert_eq!(shown(&[1]), [0, 1, 2, 3, 4, 5, 6]);
         assert_eq!(shown(&[1, 4]), [0, 1, 2, 3, 4, 6]);
         assert_eq!(shown(&[4]), [0, 1, 6]);
+    }
+
+    #[test]
+    fn underlined_raised_and_lowered_text() {
+        let rich = rich("<u>H<sub>2</sub>O</u> is E=mc<sup>2</sup>").unwrap();
+        assert_eq!(
+            summary(&rich),
+            vec![(
+                BlockKind::Paragraph,
+                "H2O is E=mc2".to_owned(),
+                vec![
+                    ("H2O".to_owned(), Style::Underline),
+                    ("2".to_owned(), Style::Subscript),
+                    ("2".to_owned(), Style::Superscript),
+                ]
+            )]
+        );
+    }
+
+    /// Each block's text, and its table, row and column if it is in one.
+    fn cells(html: &str) -> Vec<(String, Option<[usize; 3]>)> {
+        let blocks = rich(html).unwrap().blocks.into_iter();
+        let cell = |block: &Block| block.cell.map(|cell| [cell.table, cell.row, cell.column]);
+        blocks
+            .map(|block| (block.text.clone(), cell(&block)))
+            .collect()
+    }
+
+    #[test]
+    fn tables_keep_their_rows_and_columns() {
+        let html = "Results:<table><caption>May</caption>\n\
+             <thead>\n<tr><th>Who</th><th></th>\n<th>Won</th></tr></thead>\n\
+             <tbody><tr><td><b>Ana</b></td><td></td><td><p>one</p><p>two</p></td></tr></tbody>\
+             </table><table><tr><td>next</td></tr></table>Bye";
+        let at = |table, row, column| Some([table, row, column]);
+        assert_eq!(
+            cells(html),
+            [
+                ("Results:\n\nMay".to_owned(), None),
+                ("Who".to_owned(), at(0, 0, 0)),
+                ("Won".to_owned(), at(0, 0, 2)),
+                ("Ana".to_owned(), at(0, 1, 0)),
+                ("one\n\ntwo".to_owned(), at(0, 1, 2)),
+                ("next".to_owned(), at(1, 0, 0)),
+                ("Bye".to_owned(), None),
+            ]
+        );
+        let rich = rich(html).unwrap();
+        let headers = rich.blocks.iter().filter(|block| {
+            let cell = block.cell;
+            cell.is_some_and(|cell| cell.header)
+        });
+        assert_eq!(headers.count(), 2);
+        assert_eq!(rich.blocks[3].spans[0].style, Style::Bold);
+    }
+
+    #[test]
+    fn cells_hold_blocks_of_any_kind_but_no_tables() {
+        let html = "<blockquote><table><tr><td>a<pre>b</pre><ul><li>c</li><li>d</li></ul>\
+             <table><tr><td>e</td><td>f</td></tr></table></td></tr></table></blockquote>";
+        let blocks = rich(html).unwrap().blocks;
+        assert!(blocks.iter().all(|block| block.cell.is_some()));
+        let found: Vec<_> = blocks.iter().map(|b| (b.kind, b.text.as_str())).collect();
+        assert_eq!(
+            found,
+            [
+                (BlockKind::Quote, "a"),
+                (BlockKind::Code, "b"),
+                (BlockKind::Quote, "• c\n• d\n\ne f"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_table_beyond_reason_shows_as_lines_of_text() {
+        let row = |cells: usize| format!("<tr>{}</tr>", "<td>x</td>".repeat(cells));
+        let table = |rows: usize, columns| format!("<table>{}</table>", row(columns).repeat(rows));
+        assert_eq!(cells(&table(200, 3)).len(), 600);
+        for html in [table(201, 3), table(1, 31)] {
+            let found = cells(&html);
+            assert!(found.iter().all(|(_, cell)| cell.is_none()));
+            assert!(found[0].0.starts_with("x x x"), "{}", found[0].0);
+        }
+        // In what a part that unfolds is about.
+        let summary = format!("<details><summary>{}</summary>y</details>", table(1, 2));
+        assert_eq!(cells(&summary)[0], ("x x".to_owned(), None));
     }
 
     #[test]

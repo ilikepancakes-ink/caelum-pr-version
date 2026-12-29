@@ -239,6 +239,44 @@ fn rust_timeline() -> Vec<Message> {
         }
         Rich { blocks }
     });
+    let mut table = message("r10", "@kofi:example.org", "Kofi", "", 57, false);
+    table.body = "How long layouts take:".into();
+    table.formatted = Some({
+        use caelum_core::markup::{Block, BlockKind, Cell, Rich, Span, Style};
+        let rows = [
+            ["Screen", "Before", "After", "Notes"],
+            ["Conversation", "9.1 ms", "4.2 ms", "Text is measured once"],
+            [
+                "Room list",
+                "3.0 ms",
+                "2.8 ms",
+                "O(n2) in the unread rooms1",
+            ],
+        ];
+        let mut blocks = vec![Block::new(BlockKind::Paragraph, "How long layouts take:")];
+        for (row, texts) in rows.into_iter().enumerate() {
+            for (column, text) in texts.into_iter().enumerate() {
+                let mut cell = Block::new(BlockKind::Paragraph, text);
+                cell.cell = Some(Cell {
+                    table: 0,
+                    row,
+                    column,
+                    header: row == 0,
+                });
+                if (row, column) == (2, 3) {
+                    let end = text.len();
+                    let spans = [
+                        (3..4, Style::Superscript),
+                        (13..19, Style::Underline),
+                        (end - 1..end, Style::Subscript),
+                    ];
+                    cell.spans = spans.map(|(range, style)| Span { range, style }).into();
+                }
+                blocks.push(cell);
+            }
+        }
+        Rich { blocks }
+    });
     let mut place = message("r6", "@lee:example.org", "Lee", "", 57, false);
     place.location = caelum_core::Location::new(52.5163, 13.3777).map(|mut place| {
         place.description = Some("The meetup, by the east gate".into());
@@ -246,7 +284,7 @@ fn rust_timeline() -> Vec<Message> {
         place
     });
     vec![
-        link, poll, sticker, reply, tip, photos, hidden, build, place,
+        link, poll, sticker, reply, tip, photos, hidden, build, table, place,
     ]
 }
 

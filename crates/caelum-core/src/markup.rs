@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Additional permission under AGPLv3 section 7: see LICENSE-EXCEPTION.md.
 
-//! Formatted message text: paragraphs, quotes and code blocks, with bold,
-//! italic, struck-through, code and link ranges inside them.
+//! Formatted message text: paragraphs, quotes, code blocks and tables, with
+//! bold, italic, struck-through, code and link ranges inside them.
 //!
 //! Matrix sends formatting as HTML, which its backend turns into [`Rich`];
 //! XMPP marks it up in the text itself ([XEP-0393] message styling), which
@@ -29,6 +29,22 @@ pub struct Block {
     /// How many foldable parts it is inside of (see [`BlockKind::Summary`]).
     #[serde(default)]
     pub depth: usize,
+    /// Where it is in a table, if it is in one. The blocks of a table follow
+    /// each other, row by row, and there can be several in a cell. An empty
+    /// cell has none.
+    #[serde(default)]
+    pub cell: Option<Cell>,
+}
+
+/// A cell of a table, counted from 0.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Cell {
+    /// Which of the message's tables.
+    pub table: usize,
+    pub row: usize,
+    pub column: usize,
+    /// It names its column or row.
+    pub header: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -55,7 +71,12 @@ pub struct Span {
 pub enum Style {
     Bold,
     Italic,
+    Underline,
     Strike,
+    /// Small and raised, as the 2 in x².
+    Superscript,
+    /// Small and lowered, as the 2 in H₂O.
+    Subscript,
     Code,
     /// A link to this address.
     Link(String),
@@ -121,6 +142,7 @@ impl Block {
             text: text.into(),
             spans: Vec::new(),
             depth: 0,
+            cell: None,
         }
     }
 
@@ -134,6 +156,12 @@ impl Block {
             Style::Picture(picture) if picture.own_line => Some(&span.style),
             _ => None,
         })
+    }
+
+    /// Whether this is text that others can stand beside: not in a table, and
+    /// not all formula or picture.
+    pub fn is_paragraph(&self) -> bool {
+        self.kind == BlockKind::Paragraph && self.cell.is_none() && self.figure().is_none()
     }
 
     /// Marks the links written in the text that no span links yet.
@@ -242,6 +270,7 @@ impl Block {
             text,
             spans,
             depth: self.depth,
+            cell: self.cell,
         }
     }
 }
@@ -319,7 +348,7 @@ impl Rich {
         let [block] = self.blocks.as_slice() else {
             return None;
         };
-        if block.kind != BlockKind::Paragraph {
+        if !block.is_paragraph() {
             return None;
         }
         let mut emoticons: Vec<_> = block
@@ -454,22 +483,25 @@ impl Rich {
 
     /// The text with each hidden part written as `replace` says.
     fn replace_spoilers(&self, replace: impl Fn(&str) -> String) -> String {
-        let blocks: Vec<String> = self
-            .blocks
-            .iter()
-            .map(|block| {
-                let mut out = String::new();
-                let mut at = 0;
-                for range in block.spoilers() {
-                    out.push_str(&block.text[at..range.start]);
-                    out.push_str(&replace(&block.text[range.clone()]));
-                    at = range.end;
-                }
-                out.push_str(&block.text[at..]);
-                out
-            })
-            .collect();
-        blocks.join("\n")
+        let mut out = String::new();
+        let mut before: Option<&Block> = None;
+        for block in &self.blocks {
+            if let Some(before) = before {
+                // The cells of a row stay on one line.
+                let row = |block: &Block| block.cell.map(|cell| (cell.table, cell.row));
+                let beside = row(block).is_some() && row(block) == row(before);
+                out.push_str(if beside { " | " } else { "\n" });
+            }
+            before = Some(block);
+            let mut at = 0;
+            for range in block.spoilers() {
+                out.push_str(&block.text[at..range.start]);
+                out.push_str(&replace(&block.text[range.clone()]));
+                at = range.end;
+            }
+            out.push_str(&block.text[at..]);
+        }
+        out
     }
 
     /// The text for places that cannot reveal its hidden parts.
@@ -528,7 +560,7 @@ impl Rich {
 
     /// Whether this is one paragraph with nothing styled in it.
     pub fn is_plain(&self) -> bool {
-        matches!(self.blocks.as_slice(), [b] if b.kind == BlockKind::Paragraph && b.spans.is_empty())
+        matches!(self.blocks.as_slice(), [b] if b.is_paragraph() && b.spans.is_empty())
     }
 }
 
@@ -753,6 +785,30 @@ mod tests {
         assert_eq!(rich.masked_text(), "the end\n[spoiler]\n[spoiler]");
         assert!(!Rich::spoiler("", "x").blocks[0].spoilers().is_empty());
         assert!(!Rich::styled("||x||").has_spoilers());
+    }
+
+    #[test]
+    fn the_cells_of_a_row_stay_on_one_line() {
+        let cells = [(0, 0, "Who"), (0, 1, "Won"), (1, 0, "Ana"), (1, 1, "yes")];
+        let mut rich = Rich::plain("Results");
+        rich.blocks.extend(cells.map(|(row, column, text)| Block {
+            cell: Some(Cell {
+                table: 0,
+                row,
+                column,
+                header: row == 0,
+            }),
+            ..Block::new(BlockKind::Paragraph, text)
+        }));
+        rich.blocks[4].spans.push(Span {
+            range: 0..3,
+            style: Style::Spoiler,
+        });
+        assert_eq!(rich.masked_text(), "Results\nWho | Won\nAna | [spoiler]");
+        // What is hidden stays in its place.
+        let hidden = rich.with_hidden_spoilers();
+        assert_eq!(hidden.blocks[4].text, "•••");
+        assert_eq!(hidden.blocks[4].cell, rich.blocks[4].cell);
     }
 
     #[test]

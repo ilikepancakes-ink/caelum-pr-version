@@ -449,7 +449,7 @@ impl CaelumApp {
         let inline_tail = show_body
             && message.attachment.is_none()
             && link.is_none()
-            && matches!(rich.blocks.as_slice(), [b] if b.kind == caelum_core::markup::BlockKind::Paragraph && b.figure().is_none());
+            && matches!(rich.blocks.as_slice(), [b] if b.is_paragraph());
         let text = self.render_message_text(message, &rich, order, palette, cx);
         div()
             .flex()
@@ -950,7 +950,7 @@ impl CaelumApp {
         if message.kind == MessageKind::Emote {
             let prefix = format!("* {} ", message.sender_name);
             match rich.blocks.first_mut() {
-                Some(first) if first.kind == BlockKind::Paragraph && first.figure().is_none() => {
+                Some(first) if first.is_paragraph() => {
                     first.text.insert_str(0, &prefix);
                     for span in &mut first.spans {
                         span.range = span.range.start + prefix.len()..span.range.end + prefix.len();

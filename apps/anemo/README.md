@@ -74,6 +74,8 @@ spec features and MSCs one by one.
   members; their clients notify them (`m.mentions`). `@room` mentions
   everyone, where your power level allows.
 - Coloured text and parts that unfold, in messages from others.
+- Tables, which Markdown can write, and underlined, raised and lowered text
+  (`<u>`, `<sup>` and `<sub>`).
 - Images in the timeline, and sending files and images (encrypted in encrypted
   rooms), large pictures with a thumbnail, and videos with their first picture,
   size and length. A picture's blurred colours show while it loads (BlurHash).

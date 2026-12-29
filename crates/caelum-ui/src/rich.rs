@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Additional permission under AGPLv3 section 7: see LICENSE-EXCEPTION.md.
 
-//! Message text with its formatting: paragraphs, quotes and code blocks,
-//! bold, italic, struck-through, colored and code ranges, links that open
-//! when clicked, custom emoji, pictures and formulas, and parts that unfold.
+//! Message text with its formatting: paragraphs, quotes, code blocks and
+//! tables, bold, italic, underlined, struck-through, raised, lowered, colored
+//! and code ranges, links that open when clicked, custom emoji, pictures and
+//! formulas, and parts that unfold.
 
-use std::cell::Cell;
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::zoom::px;
-use caelum_core::markup::{Block, BlockKind, Formula, Rich, Style, TextPicture};
+use caelum_core::markup::{Block, BlockKind, Cell, Formula, Rich, Style, TextPicture};
 use gpui::accesskit::{Action, Node, NodeId, Role};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -22,8 +22,8 @@ use gpui::{
     Element, ElementId, FontStyle, FontWeight, GlobalElementId, HighlightStyle, Hitbox,
     HitboxBehavior, Hsla, InspectorElementId, InteractiveElement as _, IntoElement, LayoutId,
     MouseButton, MouseDownEvent, MouseUpEvent, ParentElement as _, Pixels, Point, RenderOnce,
-    SharedString, StatefulInteractiveElement as _, StrikethroughStyle, Styled as _, StyledText,
-    Task, TransformationMatrix, UnderlineStyle, Window, div, point, size,
+    ShapedLine, SharedString, StatefulInteractiveElement as _, StrikethroughStyle, Styled as _,
+    StyledText, Task, TextAlign, TransformationMatrix, UnderlineStyle, Window, div, point, size,
 };
 
 use crate::icons::{Icon, icon};
@@ -105,71 +105,322 @@ pub fn render(
         .flatten();
     clicks.reveal = clicks.reveal.filter(|_| hidden.is_some());
     let rich = hidden.as_ref().unwrap_or(rich);
-    div().flex().flex_col().gap_1().min_w_0().children(
-        rich.unfolded(|ix| clicks.folded.contains(&ix))
-            .map(|(ix, block, open)| {
-                let order = order + ix as u64;
-                let cell = div().min_w_0().cursor_text();
-                let cell = match figure(ix, block, colors, &clicks, pictures, order) {
-                    Some(figure) => cell.child(figure),
-                    None => {
-                        let text = LinkText::new(
-                            ("block", ix),
-                            block,
-                            colors,
-                            italic,
-                            clicks.clone(),
-                            pictures,
-                        )
-                        .in_order(order);
-                        let line = text.line();
-                        // Around the text alone, to win over the block's own.
-                        cell.child(
-                            div()
-                                .min_w_0()
-                                .when_some(line, |d, line| d.line_height(gpui::relative(line)))
-                                .child(text),
-                        )
-                    }
+    let look = Look {
+        colors,
+        mono,
+        italic,
+        clicks,
+        pictures,
+        order,
+    };
+    let mut shown = rich
+        .unfolded(|ix| look.clicks.folded.contains(&ix))
+        .peekable();
+    let mut out = Vec::new();
+    while let Some((ix, block, open)) = shown.next() {
+        let Some(cell) = block.cell else {
+            out.push(look.block(ix, block, open));
+            continue;
+        };
+        let mut cells = vec![(cell, ix, block, open)];
+        while let Some((ix, block, open)) =
+            shown.next_if(|(_, block, _)| block.cell.is_some_and(|next| next.table == cell.table))
+        {
+            cells.extend(block.cell.map(|cell| (cell, ix, block, open)));
+        }
+        out.push(look.table(cells));
+    }
+    div().flex().flex_col().gap_1().min_w_0().children(out)
+}
+
+/// What the blocks of a message have in common.
+struct Look<'a> {
+    colors: RichColors,
+    mono: SharedString,
+    italic: bool,
+    clicks: Clicks,
+    pictures: &'a Pictures,
+    order: u64,
+}
+
+impl Look<'_> {
+    /// The block at `ix`, unfolded if it is a summary that is `open`.
+    fn block(&self, ix: usize, block: &Block, open: bool) -> AnyElement {
+        let Self {
+            colors,
+            clicks,
+            pictures,
+            ..
+        } = self;
+        let colors = *colors;
+        let order = self.order + ix as u64;
+        let cell = div().min_w_0().cursor_text();
+        let cell = match figure(ix, block, colors, clicks, pictures, order) {
+            Some(figure) => cell.child(figure),
+            None => {
+                let text = LinkText::new(
+                    ("block", ix),
+                    block,
+                    colors,
+                    self.italic,
+                    clicks.clone(),
+                    pictures,
+                )
+                .in_order(order);
+                let line = text.line();
+                // Around the text alone, to win over the block's own.
+                cell.child(
+                    div()
+                        .min_w_0()
+                        .when_some(line, |d, line| d.line_height(gpui::relative(line)))
+                        .child(text),
+                )
+            }
+        };
+        let cell = match block.kind {
+            BlockKind::Paragraph => cell,
+            BlockKind::Summary { .. } => {
+                return summary(ix, block, open, cell, colors, clicks);
+            }
+            BlockKind::Heading => cell.t_name().font_weight(FontWeight::BOLD),
+            BlockKind::Quote => cell
+                .pl_2()
+                .border_l_2()
+                .border_color(colors.text.opacity(0.45))
+                .opacity(0.9),
+            BlockKind::Code => {
+                let copy = CopyCode {
+                    ix,
+                    code: block.text.clone().into(),
+                    color: colors.text,
                 };
-                let cell = match block.kind {
-                    BlockKind::Paragraph => cell,
-                    BlockKind::Summary { .. } => {
-                        return summary(ix, block, open, cell, colors, &clicks);
-                    }
-                    BlockKind::Heading => cell.t_name().font_weight(FontWeight::BOLD),
-                    BlockKind::Quote => cell
-                        .pl_2()
-                        .border_l_2()
-                        .border_color(colors.text.opacity(0.45))
-                        .opacity(0.9),
-                    BlockKind::Code => {
-                        let copy = CopyCode {
-                            ix,
-                            code: block.text.clone().into(),
-                            color: colors.text,
-                        };
-                        let code = cell
-                            .flex_1()
-                            .px_2()
-                            .py_1()
-                            .font_family(mono.clone())
-                            // layout: the code font is wider than the text's
-                            .text_size(px(13.))
-                            .line_height(px(19.));
-                        div()
-                            .flex()
-                            .items_start()
-                            .min_w_0()
-                            .rounded(px(6.))
-                            .bg(colors.code)
-                            .child(code)
-                            .child(copy)
-                    }
+                let code = cell
+                    .flex_1()
+                    .px_2()
+                    .py_1()
+                    .font_family(self.mono.clone())
+                    // layout: the code font is wider than the text's
+                    .text_size(px(13.))
+                    .line_height(px(19.));
+                div()
+                    .flex()
+                    .items_start()
+                    .min_w_0()
+                    .rounded(px(6.))
+                    .bg(colors.code)
+                    .child(code)
+                    .child(copy)
+            }
+        };
+        cell.ml(indent(block)).into_any_element()
+    }
+
+    /// A table of these blocks, each with its place among all and whether it
+    /// is an open summary.
+    fn table(&self, blocks: Vec<(Cell, usize, &Block, bool)>) -> AnyElement {
+        let first = blocks[0].1;
+        // The parts that unfold around the table are not inside its cells.
+        let depth = blocks.iter().map(|(_, _, block, _)| block.depth).min();
+        let depth = depth.unwrap_or_default();
+        let columns = blocks.iter().map(|(cell, ..)| cell.column).max();
+        let mut rows: Vec<TableRow> = Vec::new();
+        for (cell, ix, block, open) in blocks {
+            if rows.last().is_none_or(|row| row.row != cell.row) {
+                rows.push(TableRow {
+                    row: cell.row,
+                    header: true,
+                    cells: Vec::new(),
+                });
+            }
+            let row = rows.last_mut().expect("there is one now");
+            row.header &= cell.header;
+            if row
+                .cells
+                .last()
+                .is_none_or(|last| last.column != cell.column)
+            {
+                row.cells.push(TableCell {
+                    column: cell.column,
+                    header: cell.header,
+                    blocks: Vec::new(),
+                    measured: Vec::new(),
+                    text: String::new(),
+                });
+            }
+            let mut inside = block.clone();
+            inside.depth -= depth;
+            let into = row.cells.last_mut().expect("there is one now");
+            into.blocks.push(self.block(ix, &inside, open));
+            into.measured.push(self.block(ix, &inside, open));
+            into.text.push_str(&inside.text);
+            into.text.push('\n');
+        }
+        let table = Table {
+            ix: first,
+            columns: columns.unwrap_or_default() + 1,
+            rows,
+            colors: self.colors,
+        };
+        div()
+            .ml(px(depth.min(INDENTS) as f32 * INDENT))
+            .min_w_0()
+            .child(table)
+            .into_any_element()
+    }
+}
+
+/// The room around what is in a table's cell, in pixels.
+const CELL: (f32, f32) = (8., 4.);
+
+/// A column gets narrower than its longest word only if that is wider than
+/// this, in pixels. Where this is still too much, the table scrolls.
+const COLUMN: f32 = 120.;
+
+/// Lines of text in columns. GPUI's own grid cannot tell how narrow a text
+/// can get, and gives every column the same width where there is not enough
+/// for all.
+#[derive(IntoElement)]
+struct Table {
+    /// The place of its first block.
+    ix: usize,
+    columns: usize,
+    rows: Vec<TableRow>,
+    colors: RichColors,
+}
+
+struct TableRow {
+    row: usize,
+    /// All of it names the columns.
+    header: bool,
+    cells: Vec<TableCell>,
+}
+
+struct TableCell {
+    column: usize,
+    header: bool,
+    blocks: Vec<AnyElement>,
+    /// The same ones, to find how wide they are.
+    measured: Vec<AnyElement>,
+    text: String,
+}
+
+impl RenderOnce for Table {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let line = self.colors.text.opacity(0.25);
+        let padding = f32::from(px(CELL.0)) * 2.;
+        // How wide each column would be, and how narrow it can get.
+        let mut widths = vec![(padding, padding); self.columns];
+        let mut rows = self.rows;
+        for cell in rows.iter_mut().flat_map(|row| &mut row.cells) {
+            let weight = cell.header.then_some(FontWeight::BOLD);
+            let (mut wide, narrow) = with_weight(weight, window, |window| {
+                let mut wide = 0f32;
+                for block in &mut cell.measured {
+                    let space = size(AvailableSpace::MaxContent, AvailableSpace::MaxContent);
+                    wide = wide.max(block.layout_as_root(space, window, cx).width.into());
+                }
+                (wide, longest_word(&cell.text, window))
+            });
+            // Rounding must not break a line that has the room it takes.
+            wide = wide.ceil() + 2. + padding;
+            let narrow = (narrow.ceil() + 2.).min(px(COLUMN).into()) + padding;
+            let column = &mut widths[cell.column];
+            column.0 = column.0.max(wide);
+            column.1 = column.1.max(narrow.min(wide));
+        }
+        let sum = |part: fn(&(f32, f32)) -> f32| widths.iter().map(part).sum::<f32>();
+        let (wide, narrow) = (sum(|(wide, _)| *wide), sum(|(_, narrow)| *narrow));
+        let last_row = rows.len() - 1;
+        let rows = rows.into_iter().enumerate().map(|(ix, row)| {
+            let mut cells = row.cells.into_iter().peekable();
+            let cells = widths.iter().enumerate().map(|(column, (wide, narrow))| {
+                let cell = cells.next_if(|cell| cell.column == column);
+                let header = cell.as_ref().is_some_and(|cell| cell.header);
+                let role = match header {
+                    true => Role::ColumnHeader,
+                    false => Role::Cell,
                 };
-                cell.ml(indent(block)).into_any_element()
-            }),
-    )
+                // All rows shrink the same columns by the same. Wide ones
+                // give way long before those that hardly need to.
+                let spare = wide - narrow;
+                div()
+                    .id(("cell", column))
+                    .role(role)
+                    .flex_basis(gpui::px(*wide))
+                    .flex_grow_0()
+                    .flex_shrink(1000. * spare.powi(3) / wide)
+                    .min_w(gpui::px(*narrow))
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .px(px(CELL.0))
+                    .py(px(CELL.1))
+                    .when(column > 0, |d| d.border_l_1().border_color(line))
+                    .when(header, |d| d.font_weight(FontWeight::BOLD))
+                    .children(cell.into_iter().flat_map(|cell| cell.blocks))
+            });
+            div()
+                .id(("row", ix))
+                .role(Role::Row)
+                .flex()
+                .debug_selector(move || format!("table-row-{ix}"))
+                .when(ix < last_row, |d| d.border_b_1().border_color(line))
+                .when(row.header, |d| d.bg(self.colors.code))
+                .children(cells.collect::<Vec<_>>())
+        });
+        let ix = self.ix;
+        div()
+            .id(("table", ix))
+            .role(Role::Table)
+            .debug_selector(move || format!("table-{ix}"))
+            .flex()
+            .max_w_full()
+            .rounded(px(6.))
+            .border_1()
+            .border_color(line)
+            .overflow_x_scroll()
+            // Scrolling over it up and down goes to the conversation.
+            .restrict_scroll_to_axis()
+            .child(
+                div()
+                    .flex_basis(gpui::px(wide))
+                    .flex_shrink_1()
+                    .min_w(gpui::px(narrow))
+                    .children(rows),
+            )
+    }
+}
+
+/// Runs `inside` with text of `weight`.
+fn with_weight<R>(
+    weight: Option<FontWeight>,
+    window: &mut Window,
+    inside: impl FnOnce(&mut Window) -> R,
+) -> R {
+    let style = weight.map(|weight| gpui::TextStyleRefinement {
+        font_weight: Some(weight),
+        ..Default::default()
+    });
+    window.with_text_style(style, inside)
+}
+
+/// How wide the longest word of `text` is, in the text style of now.
+fn longest_word(text: &str, window: &Window) -> f32 {
+    let style = window.text_style();
+    let font_size = style.font_size.to_pixels(window.rem_size());
+    // The one with the most letters is wide enough a guess.
+    let word = text
+        .split_whitespace()
+        .max_by_key(|word| word.chars().count());
+    let Some(word) = word else {
+        return 0.;
+    };
+    let run = style.to_run(word.len());
+    let text = SharedString::from(word.to_owned());
+    let line = window
+        .text_system()
+        .shape_line(text, font_size, &[run], None);
+    line.width().into()
 }
 
 /// How large the button that copies a code block shows: the block with one
@@ -330,6 +581,9 @@ enum Shows {
     Picture(Picture, (f32, f32)),
     /// A formula in this color.
     Formula(Arc<Formula>, Hsla),
+    /// Smaller text, raised by so many ems, or lowered where that is less
+    /// than none.
+    Script(Box<ShapedLine>, f32),
 }
 
 impl Shows {
@@ -344,6 +598,8 @@ impl Shows {
                 let (above, below) = (ems(formula.height), ems(formula.depth));
                 (2. * above - RISE).max(2. * below + RISE)
             }
+            // It fits.
+            Shows::Script(..) => LINE,
         }
     }
 }
@@ -361,6 +617,39 @@ fn shown_size(wanted: &TextPicture, picture: &Picture, most: (f32, f32)) -> Opti
     };
     let scale = (most.0 / width).min(most.1 / height).min(1.);
     Some((width * scale, height * scale))
+}
+
+/// How large raised and lowered text is, how far it is raised and how far
+/// lowered, in ems.
+const SCRIPT: f32 = 0.75;
+const RAISED: f32 = 0.38;
+const LOWERED: f32 = 0.18;
+
+/// The words of `block` that are raised or lowered, and by how much, in ems.
+/// Each goes on one line, so that a line can break between them.
+fn scripts(block: &Block) -> Vec<(Range<usize>, f32)> {
+    let mut found: Vec<(Range<usize>, f32)> = Vec::new();
+    if block.kind == BlockKind::Code {
+        return found;
+    }
+    for span in &block.spans {
+        let rise = match span.style {
+            Style::Superscript => RAISED,
+            Style::Subscript => -LOWERED,
+            _ => continue,
+        };
+        let Some(text) = block.text.get(span.range.clone()) else {
+            continue;
+        };
+        for word in text.split_whitespace() {
+            let start = span.range.start + (word.as_ptr() as usize - text.as_ptr() as usize);
+            found.push((start..start + word.len(), rise));
+        }
+    }
+    // Of those inside each other, the outer one.
+    found.sort_by_key(|(range, _)| (range.start, Reverse(range.end)));
+    found.dedup_by(|later, kept| later.0.start < kept.0.end);
+    found
 }
 
 /// What shows among the words of `block`, and the text to lay out, which
@@ -597,14 +886,23 @@ impl Element for Figure {
 /// One block's text, styled, selectable on desktops, with clickable links,
 /// and custom emoji, pictures and formulas among its words.
 ///
-/// GPUI lays out text without pictures in it, so a custom emoji keeps its
+/// GPUI lays out text of one size without pictures in it, so a custom emoji keeps its
 /// `:shortcode:` as text, drawn in a font of nothing that makes room for the
 /// picture, and the picture is painted there. So it is with the others, with
-/// [`room`] made to measure. Selecting and copying one gives the shortcode, as
+/// [`room`] made to measure, and with raised and lowered words. Selecting and copying one gives the shortcode, as
 /// in other clients, the picture's description or the formula's TeX.
 pub struct LinkText {
     id: ElementId,
     text: SharedString,
+    /// The text to lay out, how it looks, and which parts of it are in
+    /// another font.
+    laid_out: String,
+    highlights: Vec<(Range<usize>, HighlightStyle)>,
+    fonts: Vec<(Range<usize>, SharedString)>,
+    /// The words to show raised or lowered. How wide they are is only known
+    /// once the text is laid out: then they are among the insets.
+    scripts: Vec<(Range<usize>, f32)>,
+    /// All of that, from then on.
     styled: StyledText,
     links: Vec<(Range<usize>, Target)>,
     insets: Vec<Inset>,
@@ -647,12 +945,18 @@ impl LinkText {
         }
         let family = |inset: &Inset| match inset.shows {
             Shows::Emoticon(_) => EMOTICON_FAMILY,
-            Shows::Picture(..) | Shows::Formula(..) => ROOM_FAMILY,
+            Shows::Picture(..) | Shows::Formula(..) | Shows::Script(..) => ROOM_FAMILY,
         };
         let fonts: Vec<_> = insets
             .iter()
             .map(|inset| (inset.range.clone(), family(inset).into()))
             .collect();
+        let mut scripts = scripts(block);
+        let taken = |range: &Range<usize>| {
+            let mut insets = insets.iter().map(|inset| &inset.range);
+            insets.any(|other| other.start < range.end && range.start < other.end)
+        };
+        scripts.retain(|(range, _)| !taken(range));
         let links = block
             .spans
             .iter()
@@ -666,9 +970,11 @@ impl LinkText {
             .collect();
         Self {
             id: id.into(),
-            styled: StyledText::new(laid_out)
-                .with_highlights(highlights)
-                .with_font_family_overrides(fonts),
+            styled: StyledText::new(text.clone()),
+            laid_out,
+            highlights,
+            fonts,
+            scripts,
             text,
             links,
             insets,
@@ -681,6 +987,84 @@ impl LinkText {
     fn line(&self) -> Option<f32> {
         let lines = self.insets.iter().map(|inset| inset.shows.line());
         lines.reduce(f32::max).filter(|line| *line > LINE)
+    }
+
+    /// Makes room for the raised and lowered words, which show smaller than
+    /// the others. One without ASCII, which takes some to make room, stays as
+    /// it is.
+    fn shrink_scripts(&mut self, window: &Window) {
+        let style = window.text_style();
+        let font_size = style.font_size.to_pixels(window.rem_size());
+        for (range, rise) in std::mem::take(&mut self.scripts) {
+            let mut runs = Vec::new();
+            let mut at = range.start;
+            // The edges of its span and of those inside it are among these.
+            let over = self.highlights.iter_mut();
+            for (piece, look) in over.filter(|(piece, _)| piece.start < range.end) {
+                let (start, end) = (piece.start.max(range.start), piece.end.min(range.end));
+                if start >= end {
+                    continue;
+                }
+                if at < start {
+                    runs.push(style.to_run(start - at));
+                }
+                let mut look = *look;
+                // The line it is on has that already.
+                look.background_color = None;
+                runs.push(style.clone().highlight(look).to_run(end - start));
+                at = end;
+            }
+            if at < range.end {
+                runs.push(style.to_run(range.end - at));
+            }
+            let text = SharedString::from(self.text[range.clone()].to_owned());
+            let system = window.text_system();
+            let line = system.shape_line(text, font_size * SCRIPT, &runs, None);
+            let wide = line.width() / font_size;
+            let Some((filler, wide)) = room(&self.text[range.clone()], wide) else {
+                continue;
+            };
+            self.laid_out.replace_range(range.clone(), &filler);
+            self.fonts.push((range.clone(), ROOM_FAMILY.into()));
+            self.insets.push(Inset {
+                range,
+                shows: Shows::Script(Box::new(line), rise),
+                room: wide,
+            });
+        }
+        // Only what is raised or lowered shows its lines and colors.
+        let rooms = self.insets.iter().filter_map(|inset| match inset.shows {
+            Shows::Script(..) => Some(inset.range.clone()),
+            _ => None,
+        });
+        let clear = HighlightStyle {
+            color: Some(gpui::transparent_black()),
+            ..HighlightStyle::default()
+        };
+        let rooms: Vec<_> = rooms.collect();
+        for room in rooms {
+            self.highlights = std::mem::take(&mut self.highlights)
+                .into_iter()
+                .flat_map(|(piece, look)| {
+                    let inside = piece.start.max(room.start)..piece.end.min(room.end);
+                    if inside.is_empty() {
+                        return vec![(piece, look)];
+                    }
+                    let hidden = HighlightStyle {
+                        background_color: look.background_color,
+                        ..clear
+                    };
+                    let around = [
+                        (piece.start..inside.start, look),
+                        (inside.clone(), hidden),
+                        (inside.end..piece.end, look),
+                    ];
+                    let kept = around.into_iter().filter(|(range, _)| !range.is_empty());
+                    kept.collect()
+                })
+                .collect();
+        }
+        self.fonts.sort_by_key(|(range, _)| range.start);
     }
 
     /// Sets where the text is among the texts a selection takes in.
@@ -735,7 +1119,7 @@ fn highlight<'a>(
     hidden: bool,
 ) -> HighlightStyle {
     let mut style = HighlightStyle::default();
-    let (mut strike, mut link, mut secret) = (false, false, false);
+    let (mut strike, mut under, mut link, mut secret) = (false, false, false, false);
     // What the sender chose. It must not make text that cannot be read.
     let (mut color, mut on) = (None, None);
     for one in styles {
@@ -746,8 +1130,13 @@ fn highlight<'a>(
             Style::Code => (style.background_color, on) = (Some(colors.code), None),
             Style::Spoiler if hidden => secret = true,
             Style::Spoiler => (style.background_color, on) = (Some(colors.code), None),
+            Style::Underline => under = true,
             // See `LinkText`.
-            Style::Emoticon(_) | Style::Math(_) | Style::Picture(_) => {}
+            Style::Emoticon(_)
+            | Style::Math(_)
+            | Style::Picture(_)
+            | Style::Superscript
+            | Style::Subscript => {}
             // It looks like a link whatever its sender would rather have.
             Style::Link(_) => link = true,
             Style::Color(value) => color = Some(Hsla::from(gpui::rgb(*value))),
@@ -773,7 +1162,7 @@ fn highlight<'a>(
         thickness: px(1.),
         color: Some(line),
     });
-    style.underline = link.then_some(UnderlineStyle {
+    style.underline = (under || link).then_some(UnderlineStyle {
         thickness: px(1.),
         color: Some(line),
         wavy: false,
@@ -786,7 +1175,7 @@ fn highlight<'a>(
 pub struct TextState {
     selection: Option<gpui_base::TextSelectionHandle>,
     /// The link a press began on, to open when it ends on it too.
-    pressed: Rc<Cell<Option<usize>>>,
+    pressed: Rc<std::cell::Cell<Option<usize>>>,
 }
 
 struct Retained {
@@ -850,6 +1239,8 @@ pub struct LinkPrepaint {
     pictures: Vec<AnyElement>,
     /// Which of the insets are formulas, and where they are.
     formulas: Vec<(usize, Bounds<Pixels>)>,
+    /// Which of them are raised or lowered words, and where their lines are.
+    scripts: Vec<(usize, Point<Pixels>)>,
     /// The links as a screen reader has them.
     aloud: Vec<(NodeId, usize)>,
 }
@@ -925,6 +1316,10 @@ impl Element for LinkText {
             window,
             cx,
         );
+        self.shrink_scripts(window);
+        self.styled = StyledText::new(std::mem::take(&mut self.laid_out))
+            .with_highlights(std::mem::take(&mut self.highlights))
+            .with_font_family_overrides(std::mem::take(&mut self.fonts));
         let (layout_id, ()) = self
             .styled
             .request_layout(global_id, inspector_id, window, cx);
@@ -962,6 +1357,7 @@ impl Element for LinkText {
         let line_height = layout.line_height();
         let mut pictures = Vec::new();
         let mut formulas = Vec::new();
+        let mut scripts = Vec::new();
         for (ix, inset) in self.insets.iter().enumerate() {
             // Where a line begins with it, its start is taken to be at the
             // end of the line before.
@@ -975,6 +1371,8 @@ impl Element for LinkText {
             let em = line.font_size;
             let room = em * inset.room;
             let left = end.x - room;
+            // As GPUI places the text itself.
+            let stands = (line_height - line.ascent - line.descent) / 2. + line.ascent;
             let (width, height) = match &inset.shows {
                 Shows::Emoticon(_) => {
                     let side = room.min(line_height);
@@ -984,13 +1382,17 @@ impl Element for LinkText {
                 Shows::Formula(formula, _) => {
                     let ems = |thousandths: f32| em * (thousandths / 1000.);
                     let (above, below) = (ems(formula.height as f32), ems(formula.depth as f32));
-                    // As GPUI places the text itself.
-                    let stands = (line_height - line.ascent - line.descent) / 2. + line.ascent;
                     let bounds = Bounds::new(
                         point(left, end.y + stands - above),
                         size(ems(formula.width as f32), above + below),
                     );
                     formulas.push((ix, bounds));
+                    continue;
+                }
+                Shows::Script(small, rise) => {
+                    let own = (line_height - small.ascent - small.descent) / 2. + small.ascent;
+                    let top = end.y + stands - em * *rise - own;
+                    scripts.push((ix, point(left, top)));
                     continue;
                 }
             };
@@ -1021,6 +1423,7 @@ impl Element for LinkText {
             links,
             pictures,
             formulas,
+            scripts,
             aloud: Vec::new(),
         }
     }
@@ -1072,6 +1475,15 @@ impl Element for LinkText {
         for (ix, bounds) in &prepaint.formulas {
             if let Shows::Formula(formula, color) = &self.insets[*ix].shows {
                 paint_formula(formula, *bounds, *color, window, cx);
+            }
+        }
+        for (ix, origin) in &prepaint.scripts {
+            let line_height = layout.line_height();
+            if let Shows::Script(line, _) = &self.insets[*ix].shows
+                && let Err(error) =
+                    line.paint(*origin, line_height, TextAlign::Left, None, window, cx)
+            {
+                log::warn!("cannot draw raised or lowered text: {error:#}");
             }
         }
 
@@ -1157,7 +1569,7 @@ fn line_rects(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
 
     use caelum_core::markup::Span;
     use gpui::{
@@ -1530,6 +1942,119 @@ mod tests {
         cx.simulate_click(point(px(20.), px(45.)), Modifiers::default());
         assert!(clicked.get());
         assert_eq!(cx.update(gpui_base::TextSelection::selected_text), "");
+    }
+
+    fn cell(row: usize, column: usize, text: &str) -> Block {
+        let mut block = Rich::plain(text).blocks.remove(0);
+        block.cell = Some(caelum_core::markup::Cell {
+            table: 0,
+            row,
+            column,
+            header: row == 0,
+        });
+        block
+    }
+
+    #[gpui::test]
+    fn the_columns_of_a_table_stand_under_each_other(cx: &mut TestAppContext) {
+        let words = "many words that take more than the line has room for";
+        let mut rich = Rich::plain("Results");
+        rich.blocks.extend([
+            cell(0, 0, "Who"),
+            cell(0, 1, "What"),
+            // Nothing in the middle.
+            cell(1, 0, "Kofi"),
+            cell(1, 2, words),
+            cell(2, 1, "https://e.org"),
+        ]);
+        rich.blocks.push(Block::new(BlockKind::Paragraph, "Bye"));
+        let Opened { mut cx, opened, .. } = open(rich, Pictures::default(), cx);
+        let table = cx.debug_bounds("table-1").unwrap();
+        assert!(table.size.width <= px(400.), "{table:?}");
+        let mut row = |ix| cx.debug_bounds(["table-row-0", "table-row-1", "table-row-2"][ix]);
+        let rows = [0, 1, 2].map(|ix| row(ix).unwrap());
+        assert!(rows.iter().all(|row| row.size.width == rows[0].size.width));
+        // The long text wraps, and nothing else does.
+        assert!(rows[1].size.height > rows[0].size.height * 2.);
+        assert!(rows[2].size.height < rows[0].size.height * 1.5);
+        let copied = drag(&mut cx, (1., 8.), (399., 590.));
+        let expected = format!("Results\nWho\nWhat\nKofi\n{words}\nhttps://e.org\nBye");
+        assert_eq!(copied, expected);
+        cx.simulate_click(point(px(390.), px(595.)), Modifiers::default());
+        // The link is in the second column, past the widest name.
+        let at = point(rows[2].left() + px(90.), rows[2].center().y);
+        cx.simulate_click(at, Modifiers::default());
+        assert_eq!(opened.borrow().as_deref(), Some("https://e.org"));
+    }
+
+    #[gpui::test]
+    fn a_table_too_wide_for_its_place_scrolls(cx: &mut TestAppContext) {
+        let mut rich = Rich::default();
+        for column in 0..12 {
+            rich.blocks.push(cell(0, column, "Wednesday"));
+            rich.blocks[column].cell.as_mut().unwrap().column = column;
+        }
+        let Opened { mut cx, .. } = open(rich, Pictures::default(), cx);
+        let table = cx.debug_bounds("table-0").unwrap();
+        let row = cx.debug_bounds("table-row-0").unwrap();
+        assert!(table.size.width <= px(400.), "{table:?}");
+        assert!(row.size.width > px(700.), "{row:?}");
+        // On one line all the same.
+        assert!(row.size.height < px(40.), "{row:?}");
+        let scroll = |cx: &mut VisualTestContext, x: f32, y: f32| {
+            cx.simulate_event(gpui::ScrollEvent {
+                position: table.center(),
+                delta: gpui::ScrollDelta::Pixels(point(px(x), px(y))),
+                ..Default::default()
+            });
+            cx.update(|window, cx| {
+                window.refresh();
+                let _ = window.draw(cx);
+            });
+            cx.debug_bounds("table-row-0").unwrap().left()
+        };
+        // Up and down is for the conversation.
+        assert_eq!(scroll(&mut cx, 0., -30.), row.left());
+        assert_eq!(scroll(&mut cx, -30., 0.), row.left() - px(30.));
+    }
+
+    #[gpui::test]
+    fn raised_and_lowered_words_are_smaller_and_copied_as_they_are(cx: &mut TestAppContext) {
+        let text = "x2 and H2O, as one two said";
+        let rich = Rich {
+            blocks: vec![{
+                let mut block = Block::new(BlockKind::Paragraph, text);
+                block.spans = vec![
+                    Span {
+                        range: 1..2,
+                        style: Style::Superscript,
+                    },
+                    Span {
+                        range: 7..10,
+                        style: Style::Underline,
+                    },
+                    Span {
+                        range: 8..9,
+                        style: Style::Subscript,
+                    },
+                    Span {
+                        range: 15..22,
+                        style: Style::Superscript,
+                    },
+                ];
+                block
+            }],
+        };
+        let found: Vec<_> = scripts(&rich.blocks[0])
+            .into_iter()
+            .map(|(range, rise)| (&text[range], rise > 0.))
+            .collect();
+        assert_eq!(
+            found,
+            [("2", true), ("2", false), ("one", true), ("two", true)]
+        );
+        let Opened { mut cx, .. } = open(rich, Pictures::default(), cx);
+        assert_eq!(drag(&mut cx, (1., 8.), (399., 300.)), text);
     }
 
     /// The place where a line wraps counts as the end of the line before.

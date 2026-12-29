@@ -62,13 +62,14 @@ fn read(content: &Value) -> Option<Rich> {
     rich(text.get("body")?.as_str()?)
 }
 
-/// The topic's HTML as plain paragraphs: a topic has no room for headings,
-/// and nothing to unfold.
+/// The topic's HTML as plain paragraphs: a topic has no room for headings or
+/// tables, and nothing to unfold.
 fn rich(topic: &str) -> Option<Rich> {
     let blocks = html::rich(topic)?.blocks.into_iter();
     let blocks = blocks.map(|block| Block {
         kind: BlockKind::Paragraph,
         depth: 0,
+        cell: None,
         ..block
     });
     Some(Rich {
