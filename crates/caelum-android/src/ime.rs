@@ -148,14 +148,7 @@ pub fn draw_caret(color: u32, height: u32) -> Option<CaretPicture> {
                 env.exception_clear();
                 e.to_string()
             })?;
-        // The room left of the line and above it, then the picture.
-        Ok(match drawn.as_slice() {
-            [left, top, picture @ ..] => picture_of(picture).map(|picture| CaretPicture {
-                picture,
-                inset: (*left as u32, *top as u32),
-            }),
-            _ => None,
-        })
+        Ok(crate::java::drawn_caret(&drawn))
     })
     .inspect_err(|e| log::warn!("drawing the caret: {e}"))
     .ok()
@@ -197,7 +190,7 @@ fn draw_select_handle(
             ],
         )?
         .l()?;
-    Ok(picture_of(&read_drawn(env, drawn)?))
+    Ok(crate::java::drawn(&read_drawn(env, drawn)?))
 }
 
 /// What Java drew, or nothing for null.
@@ -211,29 +204,13 @@ fn read_drawn(env: &mut ::jni::Env, drawn: JObject) -> ::jni::errors::Result<Vec
     Ok(values)
 }
 
-/// The width, then the pixels as 0xAARRGGBB.
-fn picture_of(values: &[i32]) -> Option<HandlePicture> {
-    let (&width, pixels) = values.split_first().filter(|(width, _)| **width > 0)?;
-    Some(HandlePicture {
-        width: width as u32,
-        height: (pixels.len() / width as usize) as u32,
-        bgra: pixels.iter().flat_map(|p| p.to_le_bytes()).collect(),
-    })
-}
-
 #[unsafe(no_mangle)]
 extern "system" fn Java_dev_gpui_mobile_GpuiInputActivity_nativeEditMenu(
     _env: *mut c_void,
     _class: *mut c_void,
     action: i32,
 ) {
-    let action = match action {
-        0 => EditMenuAction::Cut,
-        1 => EditMenuAction::Copy,
-        2 => EditMenuAction::Paste,
-        3 => EditMenuAction::SelectAll,
-        _ => EditMenuAction::Closed,
-    };
+    let action = crate::java::edit_menu_action(action);
     if let Some(picked) = &*MENU.lock().unwrap_or_else(|e| e.into_inner()) {
         picked.try_send(action).ok();
     }
@@ -264,15 +241,7 @@ extern "system" fn Java_dev_gpui_mobile_GpuiInputActivity_nativeEditorChanged(
         Ok(jni::get_string(env, &text))
     });
     if let Ok(text) = text {
-        tx.try_send(Edit {
-            buffer: Buffer {
-                text,
-                anchor: anchor.max(0) as usize,
-                caret: caret.max(0) as usize,
-            },
-            composing: (start >= 0 && end > start).then_some(start as usize..end as usize),
-            enter,
-        })
-        .ok();
+        let edit = crate::java::edit(text, (anchor, caret), (start, end), enter);
+        tx.try_send(edit).ok();
     }
 }

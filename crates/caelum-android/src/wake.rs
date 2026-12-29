@@ -24,33 +24,15 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use caelum_core::{
-    AccountEvent, AccountHandle, AccountId, BackendCommand, BackendEvent, BackendTask, CallCommand,
-    CallEnd, CallEvent, CallId, Conversation, ConversationCommand, ConversationId, IncomingCall,
-    Protocol, PushEndpoint, RoomEvent, Runtime, StartMode, Storage, TimelineEvent,
-    account_channels, now_ms,
+    AccountHandle, AccountId, BackendCommand, BackendEvent, BackendTask, CallCommand, Protocol,
+    PushEndpoint, Runtime, StartMode, Storage, account_channels, now_ms,
 };
 use caelum_ui::NotificationAction;
 
-/// How long accounts run after the latest push: time to restore the session,
-/// catch up and fetch what the push named, waiting for its key if need be.
-const LINGER: Duration = Duration::from_secs(30);
-/// How long they run at least once a call rings, to hear that it is over.
-const RINGS: Duration = Duration::from_secs(100);
+use crate::watch::{self, Act, Deadline, LINGER, Next, Ringing, Watch};
+
 /// How long stopping waits for the accounts to finish.
 const STOPPING: Duration = Duration::from_secs(10);
-/// When staying connected, how long after a Matrix account failed to start,
-/// as without a network, it starts again: the first time, and at most.
-const RETRY: (Duration, Duration) = (Duration::from_secs(15), Duration::from_secs(5 * 60));
-
-/// Why the loop in [`run`] has to act.
-enum Next {
-    /// The UI took the accounts over.
-    TakenOver,
-    /// No push came for a while.
-    Idle,
-    /// An account that failed to start is due again.
-    Restart(AccountId),
-}
 
 /// The app's folder, for what is asked before anything runs.
 static FILES: OnceLock<PathBuf> = OnceLock::new();
@@ -105,51 +87,28 @@ fn state() -> std::sync::MutexGuard<'static, State> {
 }
 
 /// The calls that ring in the background run.
-static RINGING: Mutex<Vec<(AccountId, IncomingCall)>> = Mutex::new(Vec::new());
+static RINGING: Mutex<Ringing> = Mutex::new(Ringing::new());
 
-fn ringing() -> std::sync::MutexGuard<'static, Vec<(AccountId, IncomingCall)>> {
-    RINGING.lock().unwrap_or_else(|e| e.into_inner())
+/// Changes which calls ring, and does what that asks for before anything
+/// changes them again.
+fn ringing(change: impl FnOnce(&mut Ringing) -> Vec<Act>) {
+    let mut ringing = RINGING.lock().unwrap_or_else(|e| e.into_inner());
+    act(change(&mut ringing));
 }
 
-/// Tells of someone who calls, or that they no longer do.
-fn call_event(account: AccountId, event: CallEvent) {
-    match event {
-        CallEvent::Incoming(call) => {
-            let told = call.notification(None);
-            let tag =
-                caelum_core::notification_tag(&account, &told.conversation, told.thread.as_deref());
-            ringing().push((account, call));
-            crate::calls::ring(true);
-            crate::android::show_notification(&tag, &told);
-        }
-        CallEvent::Ended { call, reason } => {
-            if let Some((account, call)) = rings_no_more(&call)
-                && reason == CallEnd::Missed
-            {
-                let told = call.missed(None);
-                let tag = caelum_core::notification_tag(
-                    &account,
-                    &told.conversation,
-                    told.thread.as_deref(),
-                );
-                crate::android::show_notification(&tag, &told);
+fn act(acts: Vec<Act>) {
+    for act in acts {
+        match act {
+            Act::Show(tag, notification) => {
+                crate::android::show_notification(&tag, &notification);
+            }
+            Act::Dismiss(tag) => crate::android::dismiss_notification(&tag),
+            Act::Ring(on) => crate::calls::ring(on),
+            Act::PushKey(account, key) => {
+                crate::android::set_push_key(&account.0, key.as_deref());
             }
         }
-        // The rest is for those in a call.
-        _ => {}
     }
-}
-
-/// Stops ringing for a call, if it does, and gives it back.
-fn rings_no_more(id: &CallId) -> Option<(AccountId, IncomingCall)> {
-    let mut ringing = ringing();
-    let at = ringing.iter().position(|(_, call)| call.call == *id)?;
-    let (account, call) = ringing.remove(at);
-    let thread = caelum_core::call_thread(id);
-    let tag = caelum_core::notification_tag(&account, &call.conversation, Some(&thread));
-    crate::android::dismiss_notification(&tag);
-    crate::calls::ring(!ringing.is_empty());
-    Some((account, call))
 }
 
 struct Background {
@@ -157,8 +116,8 @@ struct Background {
     runtime: Runtime,
     events: async_channel::Sender<(AccountId, BackendEvent)>,
     accounts: HashMap<AccountId, (AccountHandle, BackendTask)>,
-    /// When to stop, unless a push comes before; `None` to stay connected.
-    until: Option<Arc<Mutex<Instant>>>,
+    /// When to stop, unless a push comes before.
+    deadline: Deadline,
     /// The user lets Caelum see where the device is while it is closed.
     follows: bool,
     /// The accounts that run for long though nothing woke them.
@@ -258,33 +217,12 @@ pub fn endpoint(files_dir: PathBuf, instance: String, endpoint: Option<PushEndpo
 /// the account starts in the background for it. Runs on a thread of its
 /// own, as [`push`] does.
 pub fn answer(files_dir: PathBuf, tag: String, action: NotificationAction) {
-    let Some((account, conversation, thread)) = caelum_core::parse_notification_tag(&tag) else {
-        log::warn!("answered a notification with an unknown tag");
+    let Some((account, command)) = watch::command(&tag, &action) else {
         return;
     };
-    let command = match action.clone() {
-        NotificationAction::MarkRead => {
-            BackendCommand::Conversation(ConversationCommand::MarkNotificationRead {
-                conversation,
-                thread,
-            })
-        }
-        NotificationAction::Reply(body) if !body.trim().is_empty() => {
-            BackendCommand::Conversation(ConversationCommand::ReplyToNotification {
-                conversation,
-                thread,
-                body: body.trim().to_owned(),
-            })
-        }
-        NotificationAction::Decline => {
-            let Some(call) = thread.as_deref().and_then(caelum_core::called) else {
-                return;
-            };
-            rings_no_more(&call);
-            BackendCommand::Call(CallCommand::Decline(call))
-        }
-        _ => return,
-    };
+    if let BackendCommand::Call(CallCommand::Decline(call)) = &command {
+        ringing(|ringing| ringing.answered(call));
+    }
     if !run_for(files_dir, &account.0, command) {
         crate::android::notification_answered(tag, action);
     }
@@ -340,10 +278,7 @@ fn in_background(files_dir: PathBuf, f: impl FnOnce(&mut Background)) -> bool {
     let Some(background) = state.background.as_mut() else {
         return true;
     };
-    if let Some(until) = &background.until {
-        let mut until = until.lock().unwrap_or_else(|e| e.into_inner());
-        *until = (*until).max(Instant::now() + LINGER);
-    }
+    background.deadline.at_least(Instant::now() + LINGER);
     f(background);
     true
 }
@@ -368,24 +303,27 @@ fn start(files_dir: PathBuf) -> anyhow::Result<(Background, JoinHandle<()>)> {
     };
     let left = |(_, until): &(_, i64)| u64::try_from(until - now_ms()).unwrap_or_default();
     let left = Duration::from_millis(shared.iter().map(left).max().unwrap_or_default());
-    let until = (!stay).then(|| Arc::new(Mutex::new(Instant::now() + left + LINGER)));
+    let deadline = match stay {
+        true => Deadline::never(),
+        false => Deadline::at(Instant::now() + left + LINGER),
+    };
     let handle = runtime.handle();
-    let thread_until = until.clone();
     let accounts = storage.load_accounts().into_iter().map(|a| a.id);
     let lasting: HashSet<AccountId> = match stay {
         true => accounts.collect(),
         false => shared.into_iter().map(|(account, _)| account).collect(),
     };
-    let thread_lasting = lasting.clone();
+    let watch = Watch::new(deadline.clone(), lasting.clone());
+    let thread_deadline = deadline.clone();
     let thread = std::thread::Builder::new()
         .name("caelum-wake".into())
-        .spawn(move || run(handle, received, stopped, thread_until, thread_lasting))?;
+        .spawn(move || run(handle, received, stopped, thread_deadline, watch))?;
     let mut background = Background {
         storage,
         runtime,
         events,
         accounts: HashMap::new(),
-        until,
+        deadline,
         follows: chosen.follows,
         lasting: lasting.clone(),
         stop,
@@ -396,162 +334,61 @@ fn start(files_dir: PathBuf) -> anyhow::Result<(Background, JoinHandle<()>)> {
     Ok((background, thread))
 }
 
-/// Shows what the accounts notify until no push came for [`LINGER`], then
-/// stops them, unless the UI took them over first. Without `until`, only the
-/// UI ends it. The `lasting` accounts start again if that fails.
+/// Does what `watch` makes of what the accounts say until the `deadline`, then
+/// stops them, unless the UI took them over first.
 fn run(
     runtime: tokio::runtime::Handle,
     events: async_channel::Receiver<(AccountId, BackendEvent)>,
     stop: async_channel::Receiver<()>,
-    until: Option<Arc<Mutex<Instant>>>,
-    lasting: HashSet<AccountId>,
+    deadline: Deadline,
+    mut watch: Watch,
 ) {
-    let mut rooms: HashMap<AccountId, HashMap<ConversationId, Conversation>> = HashMap::new();
-    let left = || match &until {
-        Some(until) => until
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .saturating_duration_since(Instant::now()),
-        None => Duration::from_secs(24 * 60 * 60),
-    };
-    // Accounts to start again, and how long they waited.
-    let mut due: HashMap<AccountId, Instant> = HashMap::new();
-    let mut waits: HashMap<AccountId, Duration> = HashMap::new();
-    // Those that share where the user is, unless all stay connected.
-    let mut sharing = match until {
-        Some(_) => lasting.clone(),
-        None => HashSet::new(),
-    };
     let background = loop {
-        let next = runtime.block_on(async {
-            loop {
-                let left = left();
-                if left.is_zero() {
-                    return Next::Idle;
-                }
-                let first = due.iter().min_by_key(|(_, at)| **at);
-                let restart = first.map(|(id, at)| (id.clone(), *at));
-                let sleep = restart.as_ref().map_or(left, |(_, at)| {
-                    at.saturating_duration_since(Instant::now()).min(left)
-                });
-                tokio::select! {
-                    _ = stop.recv() => return Next::TakenOver,
-                    _ = tokio::time::sleep(sleep) => {
-                        if let Some((id, at)) = restart && at <= Instant::now() {
-                            return Next::Restart(id);
-                        }
-                    }
-                    event = events.recv() => match event {
-                        Ok((account, BackendEvent::Notify(notification))) => {
-                            let tag =
-                                caelum_core::notification_tag(&account, &notification.conversation, notification.thread.as_deref());
-                            crate::android::show_notification(&tag, &notification);
-                        }
-                        Ok((account, BackendEvent::Call(event))) => {
-                            if let (Some(until), CallEvent::Incoming(_)) = (&until, &event) {
-                                let mut until = until.lock().unwrap_or_else(|e| e.into_inner());
-                                *until = (*until).max(Instant::now() + RINGS);
-                            }
-                            call_event(account, event);
-                        }
-                        Ok((account, BackendEvent::LoginFailed(e))) => {
-                            log::warn!("in the background: {e}");
-                            if lasting.contains(&account) {
-                                let wait = waits
-                                    .get(&account)
-                                    .map_or(RETRY.0, |last| (*last * 2).min(RETRY.1));
-                                waits.insert(account.clone(), wait);
-                                due.insert(account, Instant::now() + wait);
-                            }
-                        }
-                        // Until the user signs in again, in the app.
-                        Ok((_, BackendEvent::SessionEnded(_))) => {
-                            log::warn!("in the background: the server ended the session");
-                        }
-                        Ok((account, BackendEvent::LoggedIn { .. })) => {
-                            waits.remove(&account);
-                        }
-                        Ok((_, BackendEvent::Error(e))) => {
-                            log::warn!("in the background: {e}");
-                        }
-                        Ok((account, BackendEvent::Timeline(TimelineEvent::LiveShares(shares)))) => {
-                            let on = !shares.is_empty();
-                            let ended = !on && sharing.remove(&account) && sharing.is_empty();
-                            if on {
-                                sharing.insert(account);
-                            }
-                            // Sooner than they were to, perhaps on another
-                            // device. A call may still ring.
-                            if let Some(until) = until.as_ref().filter(|_| ended) {
-                                let mut until = until.lock().unwrap_or_else(|e| e.into_inner());
-                                *until = (*until).min(Instant::now() + RINGS);
-                            }
-                        }
-                        // Kept for the account's next registration.
-                        Ok((account, BackendEvent::Account(AccountEvent::PushKey(key)))) => {
-                            crate::android::set_push_key(&account.0, key.as_deref());
-                        }
-                        // Chats read elsewhere since: the sync brings the
-                        // new unread count, which Matrix servers push, too.
-                        Ok((account, BackendEvent::Room(RoomEvent::ConversationsReset(list)))) => {
-                            let known = rooms.entry(account.clone()).or_default();
-                            for room in list {
-                                dismiss_read(&account, known, room);
-                            }
-                        }
-                        Ok((account, BackendEvent::Room(RoomEvent::ConversationUpserted(room)))) => {
-                            dismiss_read(&account, rooms.entry(account.clone()).or_default(), room);
-                        }
-                        Ok(_) => {}
-                        Err(_) => return Next::TakenOver,
-                    },
-                }
-            }
-        });
-        match next {
-            Next::TakenOver => return,
+        let wait = match watch.next(Instant::now()) {
+            Next::Hear(wait) => wait,
             Next::Restart(id) => {
-                due.remove(&id);
                 if let Some(background) = &mut state().background {
                     background.restart(&id);
                 }
+                continue;
             }
             Next::Idle => {
                 // Pushes extend the time under this lock: one may just have
                 // come.
                 let mut state = state();
-                if left().is_zero() {
+                if deadline.is_over(Instant::now()) {
                     break state.background.take();
                 }
+                continue;
             }
+        };
+        let heard = runtime.block_on(async {
+            tokio::select! {
+                _ = stop.recv() => None,
+                _ = tokio::time::sleep(wait) => Some(None),
+                event = events.recv() => event.ok().map(Some),
+            }
+        });
+        match heard {
+            // The UI took the accounts over.
+            None => return,
+            Some(None) => {}
+            Some(Some((account, BackendEvent::Call(event)))) => {
+                watch.hear_call(&event, Instant::now());
+                ringing(|ringing| ringing.hear(account, event));
+            }
+            Some(Some((account, event))) => act(watch.hear(account, event, Instant::now())),
         }
     };
     if let Some(background) = background {
         background.shut_down();
-        stop_ringing();
+        ringing(Ringing::stop_all);
         // Nothing runs now, unless the UI or another push started meanwhile.
         let state = state();
         if !state.ui && state.background.is_none() {
             crate::android::keep_alive(false);
         }
     }
-}
-
-/// Takes away the notifications of what was read in `room` since the
-/// background run last heard of it. Only changes count: the first state of a
-/// room may be the one stored when Caelum last ran.
-fn dismiss_read(
-    account: &AccountId,
-    known: &mut HashMap<ConversationId, Conversation>,
-    room: Conversation,
-) {
-    if let Some(old) = known.get(&room.id) {
-        for thread in caelum_core::read_between(old, &room) {
-            let tag = caelum_core::notification_tag(account, &room.id, thread.as_deref());
-            crate::android::dismiss_notification(&tag);
-        }
-    }
-    known.insert(room.id.clone(), room);
 }
 
 /// The UI is starting: stops a background run, and keeps pushes from
@@ -572,12 +409,5 @@ pub fn ui_started() {
         background.shut_down();
     }
     // The accounts tell the UI of the calls that still ring.
-    stop_ringing();
-}
-
-fn stop_ringing() {
-    let ids: Vec<CallId> = ringing().iter().map(|(_, c)| c.call.clone()).collect();
-    for id in ids {
-        rings_no_more(&id);
-    }
+    ringing(Ringing::stop_all);
 }

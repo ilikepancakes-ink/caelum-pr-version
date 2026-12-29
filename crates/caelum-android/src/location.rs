@@ -117,12 +117,7 @@ extern "system" fn Java_im_caelum_app_Whereabouts_located<'local>(
         .resolve::<::jni::errors::LogErrorAndDefault>();
     let found = match problem {
         Some(problem) => Err(problem),
-        None => Location::new(latitude, longitude)
-            .map(|mut here| {
-                here.accuracy = (accuracy >= 0.).then_some(accuracy);
-                here
-            })
-            .ok_or_else(|| LOST.to_owned()),
+        None => crate::java::location(latitude, longitude, accuracy).ok_or_else(|| LOST.to_owned()),
     };
     match following {
         true => followed(found),

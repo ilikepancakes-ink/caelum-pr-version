@@ -125,12 +125,7 @@ impl AudioDevice for AndroidAudio {
             Ok(Some(values))
         });
         match status {
-            Ok(Some([position, duration, playing, finished])) => Some(PlaybackStatus {
-                position_ms: u64::try_from(position).unwrap_or(0),
-                duration_ms: u64::try_from(duration).ok().filter(|d| *d > 0),
-                playing: playing != 0,
-                finished: finished != 0,
-            }),
+            Ok(Some(values)) => Some(crate::java::playback(values)),
             Ok(None) => None,
             Err(e) => {
                 log::warn!("asking how playback stands: {e}");

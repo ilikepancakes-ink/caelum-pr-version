@@ -13,12 +13,12 @@ use std::time::Duration;
 use ::jni::objects::{JByteBuffer, JClass, JObject, JValue};
 use ::jni::sys::{jboolean, jint, jlong};
 use caelum_call::Devices;
-use caelum_call::peer::Turned;
 use caelum_call::picture::{Camera, I420, Listen};
 use caelum_call::sound::{self, Io, Open, Opened};
 use caelum_ui::{CallDevice, InCall};
 
 use crate::audio::{optional_string, with_class};
+use crate::java::Planes;
 
 const CALLS: &str = "im.caelum.app.Calls";
 const SOUND: &str = "im.caelum.app.CallSound";
@@ -367,25 +367,6 @@ impl Camera for Film {
     }
 }
 
-/// Copies one plane of a picture, whose lines and samples may be apart.
-fn plane(
-    to: &mut Vec<u8>,
-    from: &[u8],
-    (width, height): (usize, usize),
-    stride: usize,
-    step: usize,
-) -> Option<()> {
-    for line in 0..height {
-        let line = from.get(line * stride..)?;
-        let line = line.get(..(width - 1) * step + 1)?;
-        match step {
-            1 => to.extend_from_slice(line),
-            _ => to.extend(line.iter().step_by(step)),
-        }
-    }
-    Some(())
-}
-
 /// Called by `im.caelum.app.CallCamera` with a picture of three planes.
 #[unsafe(no_mangle)]
 extern "system" fn Java_im_caelum_app_CallCamera_picture<'local>(
@@ -410,52 +391,23 @@ extern "system" fn Java_im_caelum_app_CallCamera_picture<'local>(
     let Some(to) = to else { return };
     FRONT.store(front, Ordering::Relaxed);
     env.with_env(|env| -> ::jni::errors::Result<_> {
-        let side = |side: jint| u32::try_from(side).ok().filter(|side| *side > 0);
-        let sizes = [width, height, y_stride, color_stride, color_step].map(side);
-        let [
-            Some(w),
-            Some(h),
-            Some(y_stride),
-            Some(color_stride),
-            Some(step),
-        ] = sizes
-        else {
-            return Ok(());
+        let planes = Planes {
+            y: bytes(env, &y)?,
+            u: bytes(env, &u)?,
+            v: bytes(env, &v)?,
+            width,
+            height,
+            y_stride,
+            color_stride,
+            color_step,
+            turn,
         };
-        let whole = (w as usize, h as usize);
-        let half = (whole.0.div_ceil(2), whole.1.div_ceil(2));
-        let mut data = Vec::with_capacity(I420::length(w, h));
-        let copied = plane(&mut data, bytes(env, &y)?, whole, y_stride as usize, 1)
-            .and(plane(
-                &mut data,
-                bytes(env, &u)?,
-                half,
-                color_stride as usize,
-                step as usize,
-            ))
-            .and(plane(
-                &mut data,
-                bytes(env, &v)?,
-                half,
-                color_stride as usize,
-                step as usize,
-            ));
-        if copied.is_none() {
-            log::debug!("a picture of the camera is smaller than it says");
-            return Ok(());
+        match planes.picture() {
+            Some(picture) => {
+                let _ = to.try_send(picture);
+            }
+            None => log::debug!("a picture of the camera is smaller than it says"),
         }
-        let turned = match turn {
-            90 => Turned::Quarter,
-            180 => Turned::Half,
-            270 => Turned::ThreeQuarters,
-            _ => Turned::Upright,
-        };
-        let picture = I420 {
-            width: w,
-            height: h,
-            data,
-        };
-        let _ = to.try_send(picture.upright(turned));
         Ok(())
     })
     .resolve::<::jni::errors::LogErrorAndDefault>();
@@ -553,13 +505,7 @@ extern "system" fn Java_im_caelum_app_CallScreen_sound<'local>(
         .map(|(_, to)| to.clone());
     let Some(to) = to else { return };
     env.with_env(|env| -> ::jni::errors::Result<_> {
-        let bytes = bytes(env, &samples)?;
-        let length = usize::try_from(length).unwrap_or(0).min(bytes.len());
-        let samples = bytes[..length].as_chunks::<2>().0.iter();
-        let samples: Vec<f32> = samples
-            .map(|sample| f32::from(i16::from_ne_bytes(*sample)) / 32768.)
-            .collect();
-        to(&samples);
+        to(&crate::java::samples(bytes(env, &samples)?, length));
         Ok(())
     })
     .resolve::<::jni::errors::LogErrorAndDefault>();

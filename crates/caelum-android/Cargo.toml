@@ -6,7 +6,7 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
-# Everything is Android-only; on other hosts this crate is empty.
+# On other hosts this crate is empty, but for its tests.
 [target.'cfg(target_os = "android")'.dependencies]
 caelum-ui.workspace = true
 caelum-core.workspace = true
@@ -28,6 +28,10 @@ jni = "0.22"
 ndk-context = "0.1.1"
 caelum-image.workspace = true
 
+# What the tests of the parts without Android need, on any host.
 [dev-dependencies]
-rqrr = "0.11"
-qrcode = { version = "0.15", default-features = false }
+caelum-ui.workspace = true
+caelum-core.workspace = true
+caelum-call.workspace = true
+async-channel.workspace = true
+log.workspace = true

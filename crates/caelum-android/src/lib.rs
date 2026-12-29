@@ -24,6 +24,11 @@ mod qr;
 mod video;
 #[cfg(target_os = "android")]
 mod wake;
+// Without Android in them, for tests anywhere.
+#[cfg(any(target_os = "android", test))]
+mod java;
+#[cfg(any(target_os = "android", test))]
+mod watch;
 
 /// What an app's `JNI_OnLoad` returns: the version of JNI it needs.
 #[cfg(target_os = "android")]
@@ -35,13 +40,15 @@ mod android {
     use std::sync::{Arc, Mutex};
 
     use ::jni::objects::{JObject, JValue};
-    use caelum_core::{Notification, PushEndpoint, PushKeys, Storage};
+    use caelum_core::{Notification, PushEndpoint, Storage};
     use caelum_ui::{
         BackHooks, BackgroundHooks, BackgroundState, Insets, NotificationAction,
         NotificationResponse, Notifier, PlatformHooks, PushHooks, Shared,
     };
     use gpui::{App, Application, TaskExt as _};
     use gpui_mobile::android::jni;
+
+    use crate::java::{Opened, notification_action, push_endpoint};
 
     fn init_logging() {
         android_logger::init_once(
@@ -277,38 +284,6 @@ mod android {
                     log::warn!("updating Back navigation: {e}");
                 }
             }),
-        }
-    }
-
-    /// Where what the activity was opened with goes: a channel to the window,
-    /// or, until it exists, a queue.
-    enum Opened<T> {
-        Waiting(Vec<T>),
-        Open(async_channel::Sender<T>),
-    }
-
-    impl<T> Opened<T> {
-        /// Hands `item` to the window.
-        fn push(opened: &Mutex<Self>, item: T) {
-            match &mut *opened.lock().unwrap_or_else(|e| e.into_inner()) {
-                Self::Waiting(queue) => queue.push(item),
-                Self::Open(sender) => {
-                    sender.try_send(item).ok();
-                }
-            }
-        }
-
-        /// What came so far and what comes, for the window.
-        fn receive(opened: &Mutex<Self>) -> async_channel::Receiver<T> {
-            let (sender, receiver) = async_channel::unbounded();
-            let mut opened = opened.lock().unwrap_or_else(|e| e.into_inner());
-            if let Self::Waiting(queue) = &mut *opened {
-                for item in queue.drain(..) {
-                    sender.try_send(item).ok();
-                }
-            }
-            *opened = Self::Open(sender);
-            receiver
         }
     }
 
@@ -590,15 +565,11 @@ mod android {
             log::warn!("asking whether to stay connected: {e}");
             0
         });
-        let push = state & 4 != 0;
+        let state = crate::java::background_state(state);
         BackgroundState {
-            stay_connected: state & 1 != 0,
-            decided: state & 2 != 0,
-            push,
-            push_app: push.then(push_app).flatten(),
-            unrestricted: state & 8 != 0,
-            follows: state & 16 != 0,
-            shares: state & 16 != 0 && crate::wake::shares(),
+            push_app: state.push.then(push_app).flatten(),
+            shares: state.follows && crate::wake::shares(),
+            ..state
         }
     }
 
@@ -818,20 +789,7 @@ mod android {
             true => Ok(None),
             false => s.try_to_string(env).map(Some),
         };
-        let endpoint = match string(endpoint)? {
-            None => None,
-            Some(url) => {
-                let keys = match (string(p256dh)?, string(auth)?) {
-                    (Some(p256dh), Some(auth)) => Some(PushKeys { p256dh, auth }),
-                    _ => None,
-                };
-                Some(PushEndpoint {
-                    url,
-                    keys,
-                    gateway: None,
-                })
-            }
-        };
+        let endpoint = push_endpoint(string(endpoint)?, string(p256dh)?, string(auth)?);
         Ok((account.try_to_string(env)?, endpoint))
     }
 
@@ -1010,14 +968,9 @@ mod android {
         let Some((files_dir, tag, kind, reply)) = got else {
             return;
         };
-        let action = match (kind.as_str(), reply) {
-            ("read", _) => NotificationAction::MarkRead,
-            ("reply", Some(text)) => NotificationAction::Reply(text),
-            ("decline", _) => NotificationAction::Decline,
-            _ => {
-                log::warn!("unknown notification answer {kind}");
-                return;
-            }
+        let Some(action) = notification_action(&kind, reply) else {
+            log::warn!("unknown notification answer {kind}");
+            return;
         };
         load_trust_store(files_dir.as_ref());
         background(move || crate::wake::answer(files_dir.into(), tag, action));
