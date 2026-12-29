@@ -216,6 +216,20 @@ menu-save-file = 保存 { $name }
 menu-pin = 置顶
 menu-unpin = 取消置顶
 menu-report = 举报
+menu-translate = 翻译
+
+## Translating a message
+
+translating = 正在翻译…
+translation-downloading = 正在下载此语言所需的数据，{ $megabytes } MB…
+translation-from = 已翻译，原文语言：{ $language }
+translation-hide = 隐藏
+translation-hide-label = 隐藏译文
+translation-unknown = 无法识别此消息的语言。
+translation-same = 此消息已经是你的语言。
+translation-none = 暂时还不能翻译成你的语言。
+translation-download-failed = 无法下载此语言所需的数据。请检查网络连接后重试。
+translation-failed = 无法翻译此消息。
 
 ## Writing a message
 

@@ -216,6 +216,20 @@ menu-save-file = { $name }を保存
 menu-pin = ピン留め
 menu-unpin = ピン留めを外す
 menu-report = 報告
+menu-translate = 翻訳
+
+## Translating a message
+
+translating = 翻訳中…
+translation-downloading = この言語に必要なデータをダウンロード中、{ $megabytes } MB…
+translation-from = 翻訳済み、元の言語：{ $language }
+translation-hide = 隠す
+translation-hide-label = 翻訳を隠す
+translation-unknown = このメッセージの言語を判別できませんでした。
+translation-same = このメッセージはすでにあなたの言語です。
+translation-none = あなたの言語への翻訳はまだありません。
+translation-download-failed = この言語に必要なデータをダウンロードできませんでした。接続を確認してもう一度お試しください。
+translation-failed = このメッセージを翻訳できませんでした。
 
 ## Writing a message
 

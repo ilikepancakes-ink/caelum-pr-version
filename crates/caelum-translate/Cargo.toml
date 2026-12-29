@@ -1,0 +1,27 @@
+[package]
+name = "caelum-translate"
+description = "Translates messages on the device, with Firefox's models"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+caelum-core.workspace = true
+anyhow.workspace = true
+log.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+flate2 = "1"
+sha2 = "0.11"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "http2"] }
+# Firefox's translation engine in Rust. Its faster kernels ask the processor
+# for AVX2 or i8mm without looking whether it has them, which many phones do
+# not, so this takes the portable one.
+fxtranslate = { version = "0.5.1", default-features = false, features = ["portable"] }
+# Tells what language a text is in, with the model in lid.176.ftz.
+fasttext = { version = "0.8.1", default-features = false }
+
+[dev-dependencies]
+tempfile = "3"

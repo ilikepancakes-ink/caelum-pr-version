@@ -219,6 +219,20 @@ menu-save-file = Tallenna { $name }
 menu-pin = Kiinnitä
 menu-unpin = Irrota
 menu-report = Ilmianna
+menu-translate = Käännä
+
+## Translating a message
+
+translating = Käännetään…
+translation-downloading = Ladataan kielen tarvitsemia tietoja, { $megabytes } Mt…
+translation-from = Käännetty, alkukieli: { $language }
+translation-hide = Piilota
+translation-hide-label = Piilota käännös
+translation-unknown = Viestin kieltä ei tunnistettu.
+translation-same = Viesti on jo omalla kielelläsi.
+translation-none = Omalle kielellesi ei vielä voi kääntää.
+translation-download-failed = Kielen tarvitsemia tietoja ei voitu ladata. Tarkista yhteytesi ja yritä uudelleen.
+translation-failed = Viestiä ei voitu kääntää.
 
 ## Writing a message
 

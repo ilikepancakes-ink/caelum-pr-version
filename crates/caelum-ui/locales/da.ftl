@@ -219,6 +219,20 @@ menu-save-file = Gem { $name }
 menu-pin = Fastgør
 menu-unpin = Frigør
 menu-report = Anmeld
+menu-translate = Oversæt
+
+## Translating a message
+
+translating = Oversætter…
+translation-downloading = Downloader det, sproget kræver, { $megabytes } MB…
+translation-from = Oversat fra { $language }
+translation-hide = Skjul
+translation-hide-label = Skjul oversættelsen
+translation-unknown = Beskedens sprog kunne ikke genkendes.
+translation-same = Beskeden er allerede på dit sprog.
+translation-none = Der er endnu ingen oversættelse til dit sprog.
+translation-download-failed = Det, sproget kræver, kunne ikke downloades. Tjek din forbindelse, og prøv igen.
+translation-failed = Beskeden kunne ikke oversættes.
 
 ## Writing a message
 

@@ -20,6 +20,7 @@ caelum-ui = { path = "crates/caelum-ui" }
 caelum-audio = { path = "crates/caelum-audio" }
 caelum-call = { path = "crates/caelum-call" }
 caelum-camera = { path = "crates/caelum-camera" }
+caelum-translate = { path = "crates/caelum-translate" }
 caelum-image = { path = "crates/caelum-image" }
 caelum-video = { path = "crates/caelum-video" }
 caelum-desktop = { path = "crates/caelum-desktop" }
@@ -146,6 +147,11 @@ opt-level = 3
 # Unoptimized, a short animated GIF or WebP takes many seconds to decode,
 # and the browser build does that on its only thread.
 [profile.dev.package.caelum-image]
+opt-level = 3
+# Nor should translating a message.
+[profile.dev.package.fxtranslate]
+opt-level = 3
+[profile.dev.package.fasttext]
 opt-level = 3
 [profile.dev.package.image]
 opt-level = 3

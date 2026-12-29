@@ -225,6 +225,20 @@ menu-save-file = Сохранить { $name }
 menu-pin = Закрепить
 menu-unpin = Открепить
 menu-report = Пожаловаться
+menu-translate = Перевести
+
+## Translating a message
+
+translating = Перевод…
+translation-downloading = Скачивание данных для этого языка, { $megabytes } МБ…
+translation-from = Переведено, язык оригинала: { $language }
+translation-hide = Скрыть
+translation-hide-label = Скрыть перевод
+translation-unknown = Не удалось определить язык этого сообщения.
+translation-same = Это сообщение уже на вашем языке.
+translation-none = Перевода на ваш язык пока нет.
+translation-download-failed = Не удалось скачать данные для этого языка. Проверьте соединение и повторите попытку.
+translation-failed = Не удалось перевести это сообщение.
 
 ## Writing a message
 

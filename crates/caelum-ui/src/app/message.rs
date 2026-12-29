@@ -486,6 +486,7 @@ impl CaelumApp {
                         .children(tail)
                 }
             })
+            .children(self.render_translation(message, palette, cx))
             .children(reactions)
             .children(thread)
     }

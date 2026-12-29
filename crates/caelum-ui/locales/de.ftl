@@ -219,6 +219,20 @@ menu-save-file = { $name } speichern
 menu-pin = Anheften
 menu-unpin = Lösen
 menu-report = Melden
+menu-translate = Übersetzen
+
+## Translating a message
+
+translating = Wird übersetzt …
+translation-downloading = Benötigte Sprachdaten werden heruntergeladen, { $megabytes } MB …
+translation-from = Übersetzt, Ausgangssprache: { $language }
+translation-hide = Ausblenden
+translation-hide-label = Übersetzung ausblenden
+translation-unknown = Die Sprache dieser Nachricht war nicht zu erkennen.
+translation-same = Diese Nachricht ist bereits in deiner Sprache.
+translation-none = In deine Sprache kann noch nicht übersetzt werden.
+translation-download-failed = Die Sprachdaten konnten nicht heruntergeladen werden. Prüfe deine Verbindung und versuche es erneut.
+translation-failed = Diese Nachricht konnte nicht übersetzt werden.
 
 ## Writing a message
 

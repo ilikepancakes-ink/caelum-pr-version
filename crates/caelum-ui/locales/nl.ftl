@@ -219,6 +219,20 @@ menu-save-file = { $name } opslaan
 menu-pin = Vastzetten
 menu-unpin = Losmaken
 menu-report = Melden
+menu-translate = Vertalen
+
+## Translating a message
+
+translating = Vertalen…
+translation-downloading = Downloaden wat deze taal nodig heeft, { $megabytes } MB…
+translation-from = Vertaald, oorspronkelijke taal: { $language }
+translation-hide = Verbergen
+translation-hide-label = Vertaling verbergen
+translation-unknown = De taal van dit bericht was niet te herkennen.
+translation-same = Dit bericht is al in jouw taal.
+translation-none = Er is nog geen vertaling naar jouw taal.
+translation-download-failed = Downloaden wat deze taal nodig heeft is mislukt. Controleer je verbinding en probeer het opnieuw.
+translation-failed = Dit bericht kon niet worden vertaald.
 
 ## Writing a message
 

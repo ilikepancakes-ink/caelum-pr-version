@@ -222,6 +222,20 @@ menu-save-file = Spremi { $name }
 menu-pin = Prikvači
 menu-unpin = Otkvači
 menu-report = Prijavi
+menu-translate = Prevedi
+
+## Translating a message
+
+translating = Prevođenje…
+translation-downloading = Preuzimanje podataka za ovaj jezik, { $megabytes } MB…
+translation-from = Prevedeno, izvorni jezik: { $language }
+translation-hide = Sakrij
+translation-hide-label = Sakrij prijevod
+translation-unknown = Jezik ove poruke nije prepoznat.
+translation-same = Ova je poruka već na tvom jeziku.
+translation-none = Prijevod na tvoj jezik još nije dostupan.
+translation-download-failed = Preuzimanje podataka za ovaj jezik nije uspjelo. Provjeri vezu i pokušaj ponovno.
+translation-failed = Ovu poruku nije moguće prevesti.
 
 ## Writing a message
 

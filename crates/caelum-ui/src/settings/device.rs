@@ -255,7 +255,7 @@ impl SettingsPanel {
         )
     }
 
-    /// The language the app speaks.
+    /// The language the app speaks, and translations aim for.
     pub(super) fn render_language(&self, palette: &Palette, cx: &Context<Self>) -> gpui::Div {
         let chosen = self.chat.read(cx).language();
         let mut row = div().flex().flex_wrap().gap_2();

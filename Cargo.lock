@@ -1626,6 +1626,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "caelum-translate"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "caelum-core",
+ "fasttext",
+ "flate2",
+ "fxtranslate",
+ "log",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "caelum-ui"
 version = "0.1.0"
 dependencies = [
@@ -1634,6 +1652,7 @@ dependencies = [
  "caelum-call",
  "caelum-core",
  "caelum-image",
+ "caelum-translate",
  "chrono",
  "emojis",
  "fluent-bundle",
@@ -3316,6 +3335,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
+name = "fasttext"
+version = "0.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "04d6a02b4f252e7185802dd69fecc0d14ce21ea6c7a98dd7ad359fcea1117fdb"
+dependencies = [
+ "rayon",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "fax"
 version = "0.2.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3734,6 +3763,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "54614a3312934d066701a80f20f15fa3b56d67ac7722b39eea5b4c9dd1d66c94"
 dependencies = [
  "thread_local",
+]
+
+[[package]]
+name = "fxtranslate"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6685923b31c98917c0033e92a0a8f37bda5a7dfb8b55a6bf75e43f9bca044da8"
+dependencies = [
+ "cc",
 ]
 
 [[package]]

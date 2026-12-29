@@ -264,6 +264,7 @@ impl CaelumApp {
             keeps: Default::default(),
             writing: Default::default(),
             platform: Default::default(),
+            translations: Default::default(),
             from_outside: Default::default(),
             list_motion: Default::default(),
             shortcuts: false,

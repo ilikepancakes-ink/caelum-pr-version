@@ -219,6 +219,20 @@ menu-save-file = Salvesta { $name }
 menu-pin = Kinnita
 menu-unpin = Eemalda kinnitus
 menu-report = Teata rikkumisest
+menu-translate = Tõlgi
+
+## Translating a message
+
+translating = Tõlkimine…
+translation-downloading = Selle keele jaoks vajaliku allalaadimine, { $megabytes } MB…
+translation-from = Tõlgitud, algkeel: { $language }
+translation-hide = Peida
+translation-hide-label = Peida tõlge
+translation-unknown = Selle sõnumi keelt ei õnnestunud tuvastada.
+translation-same = See sõnum on juba sinu keeles.
+translation-none = Sinu keelde veel tõlkida ei saa.
+translation-download-failed = Selle keele jaoks vajalikku ei õnnestunud alla laadida. Kontrolli ühendust ja proovi uuesti.
+translation-failed = Seda sõnumit ei õnnestunud tõlkida.
 
 ## Writing a message
 

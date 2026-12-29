@@ -78,6 +78,20 @@ EXTRA = [
         TEXTS / "NotoSans-OFL.txt",
     ),
     (
+        "fastText language identification model (lid.176.ftz)",
+        "",
+        "CC-BY-SA-3.0",
+        "https://fasttext.cc/docs/en/language-identification.html",
+        TEXTS / "fastText-lid-CC-BY-SA.txt",
+    ),
+    (
+        "Firefox translation models (downloaded when needed)",
+        "",
+        "MPL-2.0",
+        "https://github.com/mozilla/translations",
+        TEXTS / "MPL-2.0.txt",
+    ),
+    (
         "Protocol Buffers for Java (Android)",
         "4.33.6",
         "BSD-3-Clause",

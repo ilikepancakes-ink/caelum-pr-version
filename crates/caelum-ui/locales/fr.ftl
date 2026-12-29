@@ -219,6 +219,20 @@ menu-save-file = Enregistrer { $name }
 menu-pin = Épingler
 menu-unpin = Désépingler
 menu-report = Signaler
+menu-translate = Traduire
+
+## Translating a message
+
+translating = Traduction…
+translation-downloading = Téléchargement de ce qu’il faut pour cette langue, { $megabytes } Mo…
+translation-from = Traduit, langue d’origine : { $language }
+translation-hide = Masquer
+translation-hide-label = Masquer la traduction
+translation-unknown = Impossible de reconnaître la langue de ce message.
+translation-same = Ce message est déjà dans votre langue.
+translation-none = Il n’y a pas encore de traduction vers votre langue.
+translation-download-failed = Impossible de télécharger ce qu’il faut pour cette langue. Vérifiez votre connexion et réessayez.
+translation-failed = Impossible de traduire ce message.
 
 ## Writing a message
 

@@ -680,6 +680,11 @@ impl ChatState {
         &self.storage
     }
 
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn runtime(&self) -> &Runtime {
+        &self.runtime
+    }
+
     /// The open conversation's encryption, if its protocol reports it.
     pub fn open_details(&self) -> Option<&ConversationDetails> {
         self.active()?

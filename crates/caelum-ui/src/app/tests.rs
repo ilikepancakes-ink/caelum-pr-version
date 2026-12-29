@@ -3255,9 +3255,18 @@ fn a_room_can_be_read_before_it_is_joined(cx: &mut TestAppContext) {
     };
     assert_eq!(
         menu(&mut cx, "m1"),
-        ["Open thread", "Copy text", "Copy link", "Forward"]
+        [
+            "Open thread",
+            "Copy text",
+            "Translate",
+            "Copy link",
+            "Forward"
+        ]
     );
-    assert_eq!(menu(&mut cx, "m2"), ["Copy text", "Copy link", "Forward"]);
+    assert_eq!(
+        menu(&mut cx, "m2"),
+        ["Copy text", "Translate", "Copy link", "Forward"]
+    );
     app.update(&mut cx, |app, cx| app.close_message_menu(cx));
 
     // It is there while it is open, whatever the server lists.
@@ -4120,6 +4129,48 @@ fn the_app_speaks_another_language(cx: &mut TestAppContext) {
     let storage = Storage::new(dir.path(), false).unwrap();
     let _again = cx.new(|cx| ChatState::new(storage, cx));
     assert_eq!(language(), Language::De);
+}
+
+/// The menu offers to translate a message. The translation is under it until
+/// it is hidden, or the message says something else.
+#[gpui::test]
+fn a_translation_shows_under_its_message(cx: &mut TestAppContext) {
+    let (mut cx, app, chat, _rx, _dir, id) = chat_fixture(cx);
+    let mut message = Message::text("m1", "ana@example.net", "Bis morgen", 1);
+    let room = ConversationId("!a:example.org".into());
+    app.update(&mut cx, |app, cx| app.open_conversation(room.clone(), cx));
+    let send = |message: &Message, cx: &mut VisualTestContext| {
+        let event = TimelineEvent::MessagesUpserted {
+            conversation: room.clone(),
+            messages: vec![message.clone()],
+        };
+        chat.update(cx, |chat, cx| {
+            chat.apply_test_event(id.clone(), event.into(), cx)
+        });
+        draw(cx);
+    };
+    send(&message, &mut cx);
+    app.update(&mut cx, |app, cx| {
+        app.open_message_menu("m1".into(), gpui::Point::default(), cx)
+    });
+    assert!(menu_labels(&app, &mut cx).contains(&"Translate".to_owned()));
+    app.update(&mut cx, |app, cx| {
+        app.close_message_menu(cx);
+        app.show_translation("m1", "Bis morgen", "See you tomorrow");
+        cx.notify();
+    });
+    draw(&mut cx);
+    assert!(shown(&mut cx, "translation").is_some());
+    message.body = "Bis übermorgen".into();
+    send(&message, &mut cx);
+    assert!(shown(&mut cx, "translation").is_none());
+    app.update(&mut cx, |app, cx| {
+        app.show_translation("m1", "Bis übermorgen", "See you the day after");
+        cx.notify();
+    });
+    draw(&mut cx);
+    press(&mut cx, "dismiss-translation");
+    assert!(shown(&mut cx, "translation").is_none());
 }
 
 /// The labels of the open message menu.

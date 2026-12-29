@@ -212,6 +212,7 @@ mod sidebar;
 mod spaces;
 #[cfg(test)]
 mod tests;
+mod translation;
 mod video;
 mod viewer;
 
@@ -250,6 +251,8 @@ pub struct CaelumApp {
     /// The text in the composer, and what waits elsewhere.
     writing: open::Writing,
     platform: Platform,
+    /// The translations asked for, by message, until hidden.
+    translations: HashMap<String, translation::Asked>,
     /// Audio playing, attachments downloading to play or open, and the
     /// voice message being recorded.
     media: media::MediaState,

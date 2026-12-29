@@ -222,6 +222,20 @@ menu-save-file = Uložiť { $name }
 menu-pin = Pripnúť
 menu-unpin = Odopnúť
 menu-report = Nahlásiť
+menu-translate = Preložiť
+
+## Translating a message
+
+translating = Prekladá sa…
+translation-downloading = Sťahujú sa údaje pre tento jazyk, { $megabytes } MB…
+translation-from = Preložené, pôvodný jazyk: { $language }
+translation-hide = Skryť
+translation-hide-label = Skryť preklad
+translation-unknown = Jazyk tejto správy sa nepodarilo rozpoznať.
+translation-same = Táto správa už je vo vašom jazyku.
+translation-none = Preklad do vášho jazyka zatiaľ nie je k dispozícii.
+translation-download-failed = Údaje pre tento jazyk sa nepodarilo stiahnuť. Skontrolujte pripojenie a skúste to znova.
+translation-failed = Túto správu sa nepodarilo preložiť.
 
 ## Writing a message
 

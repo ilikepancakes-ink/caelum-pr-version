@@ -303,6 +303,24 @@ impl CaelumApp {
                 }),
             ));
         }
+        if super::translation::AVAILABLE
+            && !message.body.trim().is_empty()
+            && message.poll.is_none()
+            && matches!(
+                message.kind,
+                MessageKind::Text | MessageKind::Notice | MessageKind::Emote
+            )
+        {
+            let translated = message.clone();
+            items.push(MenuItem::action(
+                format!("translate-{}", message.id),
+                Icon::Globe,
+                t("menu-translate"),
+                self.menu_action(cx, move |this, _, cx| {
+                    this.translate_message(&translated, cx)
+                }),
+            ));
+        }
         let sent = matches!(
             message.state,
             MessageState::Sent | MessageState::Delivered | MessageState::Read

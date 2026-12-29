@@ -225,6 +225,20 @@ menu-save-file = Save { $name }
 menu-pin = Pin
 menu-unpin = Unpin
 menu-report = Report
+menu-translate = Translate
+
+## Translating a message
+
+translating = Translating…
+translation-downloading = Downloading what this language needs, { $megabytes } MB…
+translation-from = Translated from { $language }
+translation-hide = Hide
+translation-hide-label = Hide the translation
+translation-unknown = Couldn’t tell which language this message is in.
+translation-same = This message is in your language already.
+translation-none = There is no translation into your language yet.
+translation-download-failed = Couldn’t download what this language needs. Check your connection and try again.
+translation-failed = Couldn’t translate this message.
 
 ## Writing a message
 

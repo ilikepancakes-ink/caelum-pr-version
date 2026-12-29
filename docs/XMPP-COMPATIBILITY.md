@@ -151,7 +151,7 @@ matter less to a chat client.
 | [XEP-0152](https://xmpp.org/extensions/xep-0152.html) | Reachability Addresses | 📅 | | Other ways to reach a contact are not shown. |
 | [XEP-0157](https://xmpp.org/extensions/xep-0157.html) | Contact Addresses for XMPP Services | 📅 | | The people who run a server are not shown. |
 | [XEP-0158](https://xmpp.org/extensions/xep-0158.html) | CAPTCHA Forms | 📅 | | Servers that want a CAPTCHA solved to register are refused, with advice to use their website. |
-| [XEP-0171](https://xmpp.org/extensions/xep-0171.html) | Language Translation | 📅 | | No translation of messages. |
+| [XEP-0171](https://xmpp.org/extensions/xep-0171.html) | Language Translation | 📅 | | Not used: Vireo translates messages on the device, for the user alone. |
 | [XEP-0177](https://xmpp.org/extensions/xep-0177.html) | Jingle Raw UDP Transport Method | 📅 | | Calls use ICE only (XEP-0176). |
 | [XEP-0181](https://xmpp.org/extensions/xep-0181.html) | Jingle DTMF | 📅 | | No keypad tones in calls. |
 | [XEP-0186](https://xmpp.org/extensions/xep-0186.html) | Invisible Command | 📅 | | No invisibility. |

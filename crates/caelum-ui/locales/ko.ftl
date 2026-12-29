@@ -216,6 +216,20 @@ menu-save-file = { $name } 저장
 menu-pin = 고정
 menu-unpin = 고정 해제
 menu-report = 신고
+menu-translate = 번역
+
+## Translating a message
+
+translating = 번역 중…
+translation-downloading = 이 언어에 필요한 데이터 다운로드 중, { $megabytes } MB…
+translation-from = 번역됨, 원래 언어: { $language }
+translation-hide = 숨기기
+translation-hide-label = 번역 숨기기
+translation-unknown = 이 메시지의 언어를 알 수 없습니다.
+translation-same = 이 메시지는 이미 내 언어로 되어 있습니다.
+translation-none = 아직 내 언어로 번역할 수 없습니다.
+translation-download-failed = 이 언어에 필요한 데이터를 다운로드하지 못했습니다. 연결을 확인하고 다시 시도하세요.
+translation-failed = 이 메시지를 번역하지 못했습니다.
 
 ## Writing a message
 

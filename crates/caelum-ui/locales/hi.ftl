@@ -219,6 +219,20 @@ menu-save-file = { $name } सहेजें
 menu-pin = पिन करें
 menu-unpin = पिन हटाएँ
 menu-report = रिपोर्ट करें
+menu-translate = अनुवाद करें
+
+## Translating a message
+
+translating = अनुवाद हो रहा है…
+translation-downloading = इस भाषा के लिए ज़रूरी डेटा डाउनलोड हो रहा है, { $megabytes } MB…
+translation-from = अनुवादित, मूल भाषा: { $language }
+translation-hide = छिपाएँ
+translation-hide-label = अनुवाद छिपाएँ
+translation-unknown = इस संदेश की भाषा पहचानी नहीं जा सकी।
+translation-same = यह संदेश पहले से आपकी भाषा में है।
+translation-none = आपकी भाषा में अनुवाद अभी उपलब्ध नहीं है।
+translation-download-failed = इस भाषा के लिए ज़रूरी डेटा डाउनलोड नहीं हो सका। अपना कनेक्शन जाँचें और फिर से कोशिश करें।
+translation-failed = इस संदेश का अनुवाद नहीं हो सका।
 
 ## Writing a message
 
