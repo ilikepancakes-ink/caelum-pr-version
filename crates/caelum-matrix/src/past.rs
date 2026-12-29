@@ -300,12 +300,54 @@ async fn reply_since(
         .await
         .into_anyhow()
         .context("looking up that day in the thread")?;
+    first_since(&replies.chunk, &around.events_before, from_ms)
+        .ok_or_else(|| anyhow!(NOTHING_SINCE))
+}
+
+/// The first of `replies` that was sent from `from_ms` on. If the clocks of
+/// their servers say there is none, it is the last of them, but none of the
+/// events `before` that time.
+fn first_since(replies: &[SdkEvent], before: &[SdkEvent], from_ms: i64) -> Option<OwnedEventId> {
     let since = |event: &&SdkEvent| {
         let sent = event.raw().get_field::<i64>("origin_server_ts");
         sent.ok().flatten().is_some_and(|sent| sent >= from_ms)
     };
-    let first = replies.chunk.iter().find(since).or(replies.chunk.last());
-    first
-        .and_then(|event| event.event_id().map(ToOwned::to_owned))
-        .ok_or_else(|| anyhow!(NOTHING_SINCE))
+    let is_before = |event: &SdkEvent| before.iter().any(|b| b.event_id() == event.event_id());
+    let last = || replies.iter().rev().find(|event| !is_before(event));
+    let first = replies.iter().find(since).or_else(last)?;
+    first.event_id().map(ToOwned::to_owned)
+}
+
+#[cfg(test)]
+mod tests {
+    use matrix_sdk::ruma::serde::Raw;
+
+    use super::*;
+
+    fn sent(id: &str, at: i64) -> SdkEvent {
+        let event = serde_json::json!({
+            "type": "m.room.message",
+            "event_id": id,
+            "sender": "@ann:example.org",
+            "origin_server_ts": at,
+            "content": { "msgtype": "m.text", "body": id },
+        });
+        SdkEvent::from_plaintext(Raw::from_json_string(event.to_string()).unwrap())
+    }
+
+    #[test]
+    fn a_day_in_a_thread_starts_at_its_first_reply_since() {
+        let (old, new, newer) = (sent("$old", 10), sent("$new", 20), sent("$newer", 30));
+        let first = |replies: &[&SdkEvent], before: &[&SdkEvent], from_ms| {
+            let owned = |events: &[&SdkEvent]| events.iter().copied().cloned().collect::<Vec<_>>();
+            first_since(&owned(replies), &owned(before), from_ms).map(|id| id.to_string())
+        };
+        let all = [&old, &new, &newer];
+        assert_eq!(first(&all, &[&old], 15).as_deref(), Some("$new"));
+        // The last reply is from before that day.
+        assert_eq!(first(&[&old], &[&old], 15), None);
+        assert_eq!(first(&[], &[&old], 15), None);
+        // Another server's clock is behind.
+        assert_eq!(first(&all, &[&old], 40).as_deref(), Some("$newer"));
+    }
 }

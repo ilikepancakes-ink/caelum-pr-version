@@ -450,20 +450,33 @@ async fn a_thread_shows_its_replies_from_a_day_on() {
     let bodies: Vec<String> = all.iter().map(|m| m.body.clone()).collect();
     assert_eq!(bodies, expected.collect::<Vec<_>>());
 
-    // The room went on, and the thread did not.
-    let later = caelum_core::now_ms();
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    say("beside 50".into(), None).await;
-    open(later);
-    let reason = anemo
-        .expect("nothing there", |e| match e {
-            BackendEvent::Timeline(TimelineEvent::PastFailed {
-                thread: of, reason, ..
-            }) if *of == thread => Some(reason.clone()),
-            _ => None,
-        })
-        .await;
-    assert_eq!(reason, "There are no messages from that day on.");
+    // The room went on, and the thread did not. What the room has first from
+    // then on may come right after a reply, or after something else.
+    for (reply, beside) in [(false, "beside 50"), (true, "beside 51")] {
+        if reply {
+            say("after 30".into(), Some(&root)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let later = caelum_core::now_ms();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        say(beside.into(), None).await;
+        open(later);
+        let reason = anemo
+            .expect("nothing there", |e| match e {
+                BackendEvent::Timeline(TimelineEvent::PastFailed {
+                    thread: of,
+                    from_ms,
+                    reason,
+                    ..
+                }) if *of == thread && *from_ms == later => Some(reason.clone()),
+                _ => None,
+            })
+            .await;
+        assert_eq!(
+            reason, "There are no messages from that day on.",
+            "{beside}"
+        );
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
