@@ -2325,6 +2325,7 @@ impl ChatState {
         cx.notify();
     }
 
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn runtime(&self) -> &Runtime {
         &self.runtime
     }

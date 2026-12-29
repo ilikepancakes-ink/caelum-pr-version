@@ -3198,7 +3198,10 @@ fn a_room_can_be_read_before_it_is_joined(cx: &mut TestAppContext) {
             "Forward"
         ]
     );
-    assert_eq!(menu(&mut cx, "m2"), ["Copy text", "Translate", "Copy link", "Forward"]);
+    assert_eq!(
+        menu(&mut cx, "m2"),
+        ["Copy text", "Translate", "Copy link", "Forward"]
+    );
     app.update(&mut cx, |app, cx| app.close_message_menu(cx));
 
     // It is there while it is open, whatever the server lists.

@@ -138,8 +138,10 @@ spec features and MSCs one by one.
   threads (MSC4306), only replies in those you follow notify you: ones you
   wrote in, were mentioned in, or turned on with the bell in the thread's
   header.
-- Read receipts, shown as the pictures of who has read up to a message, or kept
-  private (`m.read.private`), and typing notifications.
+- Read receipts, shown as the pictures of who has read up to a message, and
+  typing notifications. **Settings → Privacy and security → Read receipts**
+  keeps yours private (`m.read.private`): then only your own devices know what
+  you read.
 - A status with an emoji, such as "🌴 On holiday", which stays in your profile
   until you change it (MSC4426), and your time zone if you choose to show it
   (MSC4175): your direct chats show what time it is for the other person.
