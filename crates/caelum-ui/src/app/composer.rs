@@ -12,6 +12,7 @@ use gpui::{
 };
 
 use super::{BELOW_TIMELINE, emoji};
+use crate::emoji_fonts;
 use crate::icons::{Icon, icon};
 use crate::motion::{HoverFade, HoverFadeExt as _};
 use crate::state::{LinkPreview, ShownLink, page_link};
@@ -235,7 +236,7 @@ impl CaelumApp {
             // Which changed the text again, and so gets here again.
             return;
         }
-        self.look_up(before, &text, cursor, window, cx);
+        self.look_up(before, &text, cursor, cx);
         cx.notify();
         let typing = !text.trim().is_empty();
         self.chat.update(cx, |chat, _| chat.set_typing(typing));
@@ -251,12 +252,12 @@ impl CaelumApp {
 
     /// Follows the name being typed while an on-screen keyboard or an input
     /// method composes it, which the composer does not report as a change.
-    pub(super) fn composer_composing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn composer_composing(&mut self, cx: &mut Context<Self>) {
         let composer = self.composer.read(cx);
         if composer.is_composing() {
             let (text, cursor) = (composer.value().to_string(), composer.cursor());
             let before = self.open.lookup.take();
-            self.look_up(before, &text, cursor, window, cx);
+            self.look_up(before, &text, cursor, cx);
         }
     }
 
@@ -267,7 +268,6 @@ impl CaelumApp {
         before: Option<Lookup>,
         text: &str,
         cursor: usize,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let found = self.lookup_at(text, cursor, cx);
@@ -286,7 +286,6 @@ impl CaelumApp {
                         self.chat.update(cx, |chat, _| chat.find_members(query));
                     }
                     LookupKind::Emoji => {
-                        self.find_missing_emoji(window, cx);
                         // Once for each name.
                         if before
                             .as_ref()
@@ -340,10 +339,7 @@ impl CaelumApp {
         if !typed || shortcode::custom(&name, self.chat.read(cx).image_packs()).is_some() {
             return false;
         }
-        let missing = self.picker.missing.as_ref();
-        let Some(emoji) =
-            shortcode::emoji(&name).filter(|emoji| missing.is_none_or(|m| m.draws(emoji)))
-        else {
+        let Some(emoji) = shortcode::emoji(&name).filter(|emoji| emoji_fonts::has(emoji)) else {
             return false;
         };
         self.write_emoji(emoji, range, "", window, cx);
@@ -397,12 +393,10 @@ impl CaelumApp {
                 members.cloned().map(Suggestion::Member).collect()
             }
             LookupKind::Emoji => {
-                let missing = self.picker.missing.as_ref();
-                let draws = |emoji| missing.is_none_or(|m| m.draws(emoji));
                 let recent = chat.recent_emoji();
                 // An on-screen keyboard leaves less room.
                 let most = if crate::layout::touch_screen() { 5 } else { 8 };
-                shortcode::find(&lookup.query, chat.image_packs(), &recent, draws)
+                shortcode::find(&lookup.query, chat.image_packs(), &recent, emoji_fonts::has)
                     .into_iter()
                     .take(most)
                     .map(|(name, found)| match found {

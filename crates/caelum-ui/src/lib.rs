@@ -48,8 +48,6 @@ use caelum_core::{Notification, PushEndpoint};
 use gpui::App;
 
 pub use app::CaelumApp;
-#[cfg(any(target_os = "linux", target_os = "freebsd"))]
-pub use emoji_fonts::load_emoji_font;
 pub use icons::Assets;
 pub(crate) use main_window::set_runs_on;
 pub use main_window::{open_main_window, prepare_main_window, show_main_window};
@@ -225,9 +223,6 @@ pub struct PlatformHooks {
     /// Lets the user pick files to send, where GPUI's `prompt_for_paths`
     /// cannot (the browser).
     pub pick_file: Option<FilePicker>,
-    /// Whether the device draws an emoji as a color picture, where GPUI
-    /// leaves that to something it does not ask first (the browser).
-    pub draws_emoji: Option<EmojiCheck>,
     /// Takes part in calls. Without it, the user cannot call, and nobody
     /// who calls rings.
     pub calls: Option<Rc<dyn CallDevice>>,
@@ -243,9 +238,6 @@ pub struct Shared {
     /// How many files could not be read.
     pub unread: usize,
 }
-
-/// See [`PlatformHooks::draws_emoji`].
-pub type EmojiCheck = Rc<dyn Fn(&str) -> bool>;
 
 /// See [`PlatformHooks::calls`].
 pub trait CallDevice {

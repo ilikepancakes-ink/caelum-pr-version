@@ -19,6 +19,18 @@
       "args": ["--no-default-features", "--features", "clipboard"]
     }
   },
+  "gpui_platform_apple": {
+    "version": "0.3.0",
+    "sha256": "40c66e5c761edd470af0006b280667165bc660767e4baf1f426eed6315ee7c52",
+    "omit": [
+      ".cargo_vcs_info.json",
+      "Cargo.toml.orig",
+      "Cargo.lock"
+    ],
+    "test": {
+      "skip": "they need macOS, and fonts that the release leaves out"
+    }
+  },
   "gpui_platform_web": {
     "version": "0.3.0",
     "sha256": "2d7d976cfb355527f06b3b5733649b0f0403dbf4187b8fb4c28bd2ce835cf5fa",
@@ -29,6 +41,18 @@
     ],
     "test": {
       "needs": {"gpui": "=0.3.0", "gpui_util": "=0.3.0"}
+    }
+  },
+  "gpui_platform_windows": {
+    "version": "0.3.0",
+    "sha256": "95287a8a84146797f782a341fabb59650cb433cb24c5b02711406c3a5b30b700",
+    "omit": [
+      ".cargo_vcs_info.json",
+      "Cargo.toml.orig",
+      "Cargo.lock"
+    ],
+    "test": {
+      "skip": "they need Windows"
     }
   },
   "gpui_renderer_wgpu": {

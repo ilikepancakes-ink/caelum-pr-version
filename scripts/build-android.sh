@@ -43,10 +43,6 @@ cargo ndk "${targets[@]}" -P 26 -o "$jni_libs" \
 # gpui-mobile also builds its own cdylib; the app only loads ours.
 find "$jni_libs" -name '*.so' ! -name "lib${app}_android.so" -delete
 
-# Emoji: Android 13+ ships a COLR v1 emoji font that gpui-mobile cannot
-# draw, so it loads this one from the APK's assets.
-scripts/emoji-font.sh
-
 echo "sdk.dir=$ANDROID_HOME" > android/local.properties
 # clean: Gradle keeps stale merged libraries when jniLibs is rebuilt.
 (cd android && ./gradlew --no-daemon clean "$gradle_task")

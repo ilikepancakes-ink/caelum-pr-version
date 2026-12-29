@@ -73,10 +73,8 @@ What both apps do is below. Their READMEs say what each does besides:
   result to see it in the timeline, which loads back to it.
 - An emoji picker, by group or searched by name: the smiley after a message's
   quick reactions reacts with any emoji, and the smiley beside the composer
-  writes one. It has every emoji up to Emoji 14.0, and the newer ones that the
-  device's font draws: all up to 18.0 on Android, whose apps bring their own.
-  The browser version leaves out some that are joined from others, such as
-  couples, as it cannot draw them.
+  writes one. It has every emoji up to Emoji 17.0, drawn as Twemoji on every
+  platform.
 - Emojis by name while you write: `:sob:` becomes 😭 once you type its last
   colon, and from two letters on, such as `:so`, the emojis that fit show above
   the composer. The arrows choose one, and `Enter`, `Tab` or a tap writes it.
@@ -205,13 +203,6 @@ installs the entry and icons into `~/.local/share`; with `--bin` it also
 installs the program into `~/.local/bin`.
 X11 shows the icon the window sets either way.
 
-The script also installs a bitmap Noto Color Emoji (about 10 MB, the one the
-Android apps bring) as `~/.local/share/caelum/NotoColorEmoji.ttf`. The apps
-load it only where the system has no colour emoji font that they can draw, as
-on Fedora, whose font is in the COLR v1 format. Without it, emoji there are
-plain outlines. It is also looked for in `../share/caelum` beside the program's
-directory and in `$XDG_DATA_DIRS`.
-
 ### macOS
 
 Install the Xcode Command Line Tools (`xcode-select --install`), then build
@@ -281,12 +272,6 @@ Both apps are signed with it. Without that file the release APK is built unsigne
 Android refuses to update an app signed with a different key, so uninstall
 a debug build before installing a release one, and keep the key: a new key
 means reinstalling and signing in again.
-
-Android 13 and later ship a colour emoji font that gpui-mobile's text
-renderer cannot draw. The script therefore downloads a bitmap Noto Color Emoji
-(about 10 MB) from a pinned commit of the Noto project into the APK's assets
-and checks its SHA-256 (`scripts/emoji-font.sh`). Its licence (SIL OFL 1.1) is committed next to it in
-`android/app/src/main/assets/fonts/`.
 
 Both apps come from the one Gradle project, as the product flavors `anemo`
 (`im.caelum.anemo`) and `vireo` (`im.caelum.vireo`), so they install side by
@@ -438,6 +423,7 @@ crates/
                     bridge, storage and secrets
   caelum-matrix/    Anemo's backend (matrix-sdk + matrix-sdk-ui)
   caelum-xmpp/      Vireo's backend (tokio-xmpp + xmpp-parsers)
+  caelum-emoji-runs/ which parts of a text are emojis, for GPUI on macOS and Windows
   caelum-omemo/     OMEMO encryption for the XMPP backend, legacy and OMEMO 2
   caelum-call/      voice and video calls: WebRTC, LiveKit, their sound and pictures
   caelum-audio/     playing audio and recording voice messages on the desktop
@@ -791,8 +777,13 @@ All builds bundle [Inter 4.1](https://github.com/rsms/inter/releases/tag/v4.1)
 for the interface and
 [Noto Sans Symbols 2](https://github.com/notofonts/symbols)
 ([SIL Open Font License 1.1](crates/caelum-ui/assets/symbols/LICENSE.txt))
-for symbols the system lacks. The Android apps and the Linux archives
-bundle [Noto Color Emoji](https://github.com/googlefonts/noto-emoji) (SIL
-Open Font License 1.1). The web build serves
+for symbols the system lacks.
+Emoji look the same on every platform: all builds, the web's too, bring the
+pictures of [Twemoji](https://github.com/jdecked/twemoji), Copyright 2014–2021
+Twitter and 2022–present Jason Sofonia & Justine De Caires
+([CC-BY 4.0](crates/caelum-ui/assets/twemoji/LICENSE.txt)), in a font from
+[colour-fonts](https://github.com/reupen/colour-fonts) that
+`scripts/twemoji-font.py` changes slightly. The system's font stands in for
+emoji newer than Twemoji's (Unicode 17). The web build serves
 [Noto Sans, Noto Sans Mono and Noto fonts for other
 scripts](https://github.com/notofonts) (SIL Open Font License 1.1), with their licence, which `scripts/build-web.sh` downloads.

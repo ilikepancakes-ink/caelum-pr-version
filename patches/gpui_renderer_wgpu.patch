@@ -16,7 +16,7 @@ index 6d39194..2ad03d6 100644
  version = "0.8.2"
  features = ["html_reports"]
 diff --git a/src/cosmic_text_system.rs b/src/cosmic_text_system.rs
-index cbd6475..f6df8b2 100644
+index cbd6475..eeed9a9 100644
 --- a/src/cosmic_text_system.rs
 +++ b/src/cosmic_text_system.rs
 @@ -129,12 +129,15 @@ impl CosmicTextSystem {
@@ -88,7 +88,19 @@ index cbd6475..f6df8b2 100644
          } else {
              &[Source::Bitmap(StrikeWith::ExactSize), Source::Outline]
          };
-@@ -713,13 +716,19 @@ impl CosmicTextSystemState {
+@@ -554,6 +557,11 @@ impl CosmicTextSystemState {
+         }
+ 
+         let glyph_id: u16 = params.glyph_id.0.try_into()?;
++        if params.is_emoji
++            && let Some(outline) = scaler.scale_color_outline(glyph_id)
++        {
++            renderer.offset(whole_pixel_offset(outline.bounds().min, subpixel_offset));
++        }
+         Ok(renderer.render(&mut scaler, glyph_id))
+     }
+ 
+@@ -713,13 +721,19 @@ impl CosmicTextSystemState {
              } else {
                  let loaded_fonts = &self.loaded_fonts;
                  let covers = |id: FontId, ch: char| charmap_covers(loaded_fonts, id, ch);
@@ -109,7 +121,7 @@ index cbd6475..f6df8b2 100644
                  )
              };
  
-@@ -1033,6 +1042,7 @@ struct RunSpan {
+@@ -1033,6 +1047,7 @@ struct RunSpan {
  /// walks `text[run_offset..run_offset + run_len]` and groups codepoints into
  /// spans. inheriting codepoints stay in the current span so shaping clusters
  /// like emoji zwj sequences and combining marks are not torn apart.
@@ -117,7 +129,7 @@ index cbd6475..f6df8b2 100644
  fn compute_run_spans(
      text: &str,
      run_offset: usize,
-@@ -1040,6 +1050,30 @@ fn compute_run_spans(
+@@ -1040,6 +1055,30 @@ fn compute_run_spans(
      primary: FontId,
      fallback_chain: &[(FontId, SharedString)],
      covers: &impl Fn(FontId, char) -> bool,
@@ -148,7 +160,7 @@ index cbd6475..f6df8b2 100644
  ) -> SmallVec<[RunSpan; 4]> {
      let mut spans = SmallVec::new();
      let run_end = run_offset + run_len;
-@@ -1062,7 +1096,16 @@ fn compute_run_spans(
+@@ -1062,7 +1101,16 @@ fn compute_run_spans(
      for (grapheme_idx, grapheme) in run_text.grapheme_indices(true) {
          let abs = run_offset + grapheme_idx;
          let ch = grapheme.chars().next().unwrap_or('\0');
@@ -166,7 +178,7 @@ index cbd6475..f6df8b2 100644
          if next_slot == span_slot {
              continue;
          }
-@@ -1089,6 +1132,34 @@ fn compute_run_spans(
+@@ -1089,6 +1137,34 @@ fn compute_run_spans(
      spans
  }
  
@@ -201,7 +213,7 @@ index cbd6475..f6df8b2 100644
  fn slot_font_id(
      slot: Option<usize>,
      primary: FontId,
-@@ -1183,6 +1254,52 @@ fn face_info_into_properties(
+@@ -1183,6 +1259,65 @@ fn face_info_into_properties(
      }
  }
  
@@ -211,6 +223,19 @@ index cbd6475..f6df8b2 100644
 +    Source::ColorBitmap(StrikeWith::BestFit),
 +    Source::Outline,
 +];
++
++/// Caelum: the offset closest to `offset` that puts the lower left corner of a
++/// color outline, at `min`, on a whole pixel. swash rounds the corner but not
++/// the size of the picture to match, so elsewhere it cuts off up to a pixel at
++/// the edges.
++fn whole_pixel_offset(min: Vector, offset: Vector) -> Vector {
++    // It rounds x down and y up. Stay on that side of the pixel's edge.
++    const HAIR: f32 = 0.01;
++    Vector::new(
++        (min.x + offset.x).round() + HAIR - min.x,
++        (min.y + offset.y).round() - HAIR - min.y,
++    )
++}
 +
 +/// Caelum: removes the emoji fonts that lay out fine and are then drawn as
 +/// nothing, as swash does not know their format (COLR version 1, which

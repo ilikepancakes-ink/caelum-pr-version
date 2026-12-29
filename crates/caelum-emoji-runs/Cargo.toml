@@ -1,0 +1,12 @@
+[package]
+name = "caelum-emoji-runs"
+description = "Which parts of a text the emoji font draws, for GPUI on macOS and Windows"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+# As in patches/gpui_renderer_wgpu, which decides the same for the others.
+unicode-properties = { version = "0.1", default-features = false, features = ["emoji"] }
+unicode-segmentation = "1.10"

@@ -557,6 +557,11 @@ impl CosmicTextSystemState {
         }
 
         let glyph_id: u16 = params.glyph_id.0.try_into()?;
+        if params.is_emoji
+            && let Some(outline) = scaler.scale_color_outline(glyph_id)
+        {
+            renderer.offset(whole_pixel_offset(outline.bounds().min, subpixel_offset));
+        }
         Ok(renderer.render(&mut scaler, glyph_id))
     }
 
@@ -1260,6 +1265,19 @@ const EMOJI_SOURCES: [Source; 3] = [
     Source::ColorBitmap(StrikeWith::BestFit),
     Source::Outline,
 ];
+
+/// Caelum: the offset closest to `offset` that puts the lower left corner of a
+/// color outline, at `min`, on a whole pixel. swash rounds the corner but not
+/// the size of the picture to match, so elsewhere it cuts off up to a pixel at
+/// the edges.
+fn whole_pixel_offset(min: Vector, offset: Vector) -> Vector {
+    // It rounds x down and y up. Stay on that side of the pixel's edge.
+    const HAIR: f32 = 0.01;
+    Vector::new(
+        (min.x + offset.x).round() + HAIR - min.x,
+        (min.y + offset.y).round() - HAIR - min.y,
+    )
+}
 
 /// Caelum: removes the emoji fonts that lay out fine and are then drawn as
 /// nothing, as swash does not know their format (COLR version 1, which

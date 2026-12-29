@@ -1533,6 +1533,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "caelum-emoji-runs"
+version = "0.1.0"
+dependencies = [
+ "unicode-properties",
+ "unicode-segmentation",
+]
+
+[[package]]
 name = "caelum-image"
 version = "0.1.0"
 dependencies = [
@@ -4165,12 +4173,11 @@ dependencies = [
 [[package]]
 name = "gpui_platform_apple"
 version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "40c66e5c761edd470af0006b280667165bc660767e4baf1f426eed6315ee7c52"
 dependencies = [
  "anyhow",
  "async-task",
  "block2 0.6.2",
+ "caelum-emoji-runs",
  "cbindgen",
  "core-foundation 0.10.1",
  "core-foundation-sys",
@@ -4339,12 +4346,11 @@ dependencies = [
 [[package]]
 name = "gpui_platform_windows"
 version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "95287a8a84146797f782a341fabb59650cb433cb24c5b02711406c3a5b30b700"
 dependencies = [
  "accesskit",
  "accesskit_windows",
  "anyhow",
+ "caelum-emoji-runs",
  "dunce",
  "futures",
  "gpui",

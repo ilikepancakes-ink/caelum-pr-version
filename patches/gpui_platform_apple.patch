@@ -1,0 +1,154 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index c283a92..5591996 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -57,6 +57,10 @@ version = "4.8.0"
+ [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.block2]
+ version = "0.6"
+ 
++# Caelum patch: the bundled emoji font, see README.caelum.md.
++[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.caelum-emoji-runs]
++path = "../../crates/caelum-emoji-runs"
++
+ [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.core-foundation]
+ version = "0.10"
+ 
+diff --git a/src/text_system.rs b/src/text_system.rs
+index 6df45cc..9cb4ac9 100644
+--- a/src/text_system.rs
++++ b/src/text_system.rs
+@@ -84,6 +84,9 @@ struct AppleTextSystemState {
+     font_ids_by_postscript_name: FxHashMap<String, FontId>,
+     font_ids_by_font_key: FxHashMap<FontKey, SmallVec<[FontId; 4]>>,
+     has_color_glyphs: Vec<bool>,
++    /// Caelum: the emoji font among the fallbacks of a font, where that was
++    /// added by the app.
++    emoji_fonts: FxHashMap<FontId, FontId>,
+     tab_paragraph_styles: FxHashMap<(FontId, Pixels), TabParagraphStyle>,
+     /// CoreText rebuilds its glyph advance cache for every new `CTFont`, so `layout_line`
+     /// keeps the fonts it sets instead of making a fresh one for each run of each line.
+@@ -104,6 +107,7 @@ impl AppleTextSystem {
+             font_ids_by_postscript_name: FxHashMap::default(),
+             font_ids_by_font_key: FxHashMap::default(),
+             has_color_glyphs: Vec::new(),
++            emoji_fonts: FxHashMap::default(),
+             tab_paragraph_styles: FxHashMap::default(),
+             sized_fonts: FxHashMap::default(),
+         }))
+@@ -305,6 +309,7 @@ impl AppleTextSystemState {
+     ) -> Result<SmallVec<[FontId; 4]>> {
+         let name = gpui::font_name_with_fallbacks(name, ".AppleSystemUIFont");
+ 
++        let emoji_font = fallbacks.and_then(|fallbacks| self.added_emoji_font(fallbacks));
+         let mut font_ids = SmallVec::new();
+         let mut postscript_names_seen = FxHashSet::default();
+         let family = self
+@@ -397,6 +402,9 @@ impl AppleTextSystemState {
+             }
+             let font_id = FontId(self.fonts.len());
+             font_ids.push(font_id);
++            if let Some(emoji_font) = emoji_font {
++                self.emoji_fonts.insert(font_id, emoji_font);
++            }
+             self.font_ids_by_postscript_name
+                 .insert(postscript_name, font_id);
+             self.has_color_glyphs.push(has_color_glyphs(&font));
+@@ -431,6 +439,59 @@ impl AppleTextSystemState {
+         }
+     }
+ 
++    /// Caelum: the first color font of `fallbacks` that the app added. Core
++    /// Text finds only those of the system by their names.
++    fn added_emoji_font(&mut self, fallbacks: &FontFallbacks) -> Option<FontId> {
++        let font = fallbacks.fallback_list().iter().find_map(|name| {
++            let family = self.memory_source.select_family_by_name(name).ok()?;
++            let font = family.fonts().first()?.load().ok()?;
++            has_color_glyphs(&font).then_some(font)
++        })?;
++        Some(self.id_for_native_font(font.native_font()))
++    }
++
++    /// Caelum: `font_runs` with the emojis in runs of their own, in the emoji
++    /// font that the app added. `None` if there are none.
++    fn with_emoji_runs(&self, text: &str, font_runs: &[FontRun]) -> Option<Vec<FontRun>> {
++        if text.is_ascii() || self.emoji_fonts.is_empty() {
++            return None;
++        }
++        let mut runs = Vec::with_capacity(font_runs.len());
++        let mut found = false;
++        let mut offset = 0;
++        for run in font_runs {
++            let run_text = &text[offset..offset + run.len];
++            offset += run.len;
++            let mut done = 0;
++            if let Some(&emoji_font) = self.emoji_fonts.get(&run.font_id) {
++                let has = |font_id| move |ch| self.glyph_for_char(font_id, ch).is_some();
++                for emojis in
++                    caelum_emoji_runs::emoji_runs(run_text, has(run.font_id), has(emoji_font))
++                {
++                    found = true;
++                    if emojis.start > done {
++                        runs.push(FontRun {
++                            len: emojis.start - done,
++                            font_id: run.font_id,
++                        });
++                    }
++                    runs.push(FontRun {
++                        len: emojis.len(),
++                        font_id: emoji_font,
++                    });
++                    done = emojis.end;
++                }
++            }
++            if done < run.len || run.len == 0 {
++                runs.push(FontRun {
++                    len: run.len - done,
++                    font_id: run.font_id,
++                });
++            }
++        }
++        found.then_some(runs)
++    }
++
+     fn is_emoji(&self, font_id: FontId) -> bool {
+         self.has_color_glyphs
+             .get(font_id.0)
+@@ -570,6 +631,16 @@ impl AppleTextSystemState {
+         let mut max_ascent = 0.0f32;
+         let mut max_descent = 0.0f32;
+ 
++        // Caelum: emojis do not change the line's metrics, so these are of the
++        // runs as they were asked for.
++        for run in font_runs {
++            let font_metrics = self.fonts[run.font_id.0].metrics();
++            let font_scale = f32::from(font_size) / font_metrics.units_per_em as f32;
++            max_ascent = max_ascent.max(font_metrics.ascent * font_scale);
++            max_descent = max_descent.max(-font_metrics.descent * font_scale);
++        }
++        let with_emoji = self.with_emoji_runs(text, font_runs);
++
+         {
+             let mut text = text;
+             // CoreText merges adjacent runs that end up in equal fonts, including runs of
+@@ -578,7 +649,7 @@ impl AppleTextSystemState {
+             // run keeps its exact size: SF tracks by its exact point size, and a nudged size
+             // draws wider or narrower than AppKit sets the same text.
+             let mut break_ligature = false;
+-            for run in font_runs {
++            for run in with_emoji.as_deref().unwrap_or(font_runs) {
+                 let text_run;
+                 (text_run, text) = text.split_at(run.len);
+ 
+@@ -589,12 +660,6 @@ impl AppleTextSystemState {
+ 
+                 let length = utf16_end - utf16_start;
+                 let cf_range = CFRange::init(utf16_start, length);
+-                let font = &self.fonts[run.font_id.0];
+-
+-                let font_metrics = font.metrics();
+-                let font_scale = f32::from(font_size) / font_metrics.units_per_em as f32;
+-                max_ascent = max_ascent.max(font_metrics.ascent * font_scale);
+-                max_descent = max_descent.max(-font_metrics.descent * font_scale);
+ 
+                 let font_size = if break_ligature {
+                     px(f32::from(font_size).next_up())

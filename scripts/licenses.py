@@ -57,11 +57,11 @@ EXTRA = [
         ROOT / "crates/caelum-ui/assets/inter/LICENSE.txt",
     ),
     (
-        "Noto Color Emoji (Android and Linux)",
-        "2.057",
-        "OFL-1.1",
-        "https://github.com/googlefonts/noto-emoji",
-        ROOT / "android/app/src/main/assets/fonts/NotoColorEmoji-OFL.txt",
+        "Twemoji",
+        "17.0.3",
+        "CC-BY-4.0",
+        "https://github.com/jdecked/twemoji",
+        ROOT / "crates/caelum-ui/assets/twemoji/LICENSE.txt",
     ),
     (
         "Noto Sans Symbols 2",

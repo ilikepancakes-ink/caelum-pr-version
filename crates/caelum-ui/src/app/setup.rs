@@ -184,9 +184,7 @@ impl CaelumApp {
         subscriptions.push(picker.subscription(cx));
         subscriptions.push(switcher.subscription(window, cx));
         subscriptions.push(Self::follow_composer_input(&composer, window, cx));
-        subscriptions.push(cx.observe_in(&composer, window, |this, _, window, cx| {
-            this.composer_composing(window, cx)
-        }));
+        subscriptions.push(cx.observe(&composer, |this, _, cx| this.composer_composing(cx)));
         subscriptions.extend(Self::follow_chat(&chat, window, cx));
         subscriptions.extend([
             cx.observe(&security, |_, _, cx| cx.notify()),

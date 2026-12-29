@@ -274,7 +274,7 @@ pub fn ui_font(cx: &App) -> gpui::Font {
 }
 
 /// Fonts tried, in order, for characters the UI font lacks. The color emoji
-/// font comes first: otherwise Linux finds monochrome smileys in DejaVu Sans
+/// fonts come first: otherwise Linux finds monochrome smileys in DejaVu Sans
 /// and other text fonts before it, and the picker mixes outlines with color.
 fn font_fallbacks() -> gpui::FontFallbacks {
     gpui::FontFallbacks::from_fonts(crate::emoji_fonts::FAMILIES.map(String::from).to_vec())
@@ -392,10 +392,11 @@ pub fn apply_ui_font(cx: &mut App) {
     if let Err(error) = cx.text_system().add_fonts(
         INTER
             .iter()
+            .chain([&crate::emoji_fonts::TWEMOJI])
             .map(|&bytes| std::borrow::Cow::Borrowed(bytes))
             .collect(),
     ) {
-        log::error!("cannot load bundled Inter fonts: {error:#}");
+        log::error!("cannot load the bundled fonts: {error:#}");
     }
     Theme::global_mut(cx).tokens.typography.sans = "Inter".into();
     if let Some(family) = mono_font_family(cx) {

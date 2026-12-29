@@ -122,7 +122,7 @@ fn fit(name: &str, query: &str) -> Option<u8> {
 /// The emojis that a name starting or going on as `query` may mean, each
 /// with the name that fits, the best first. Among those that fit alike,
 /// custom ones come first and then those used lately (`recent`, the latest
-/// first). Only those that `draws` says the device shows.
+/// first). Only those that `draws` says the font has.
 pub fn find<'a>(
     query: &str,
     packs: &'a [ImagePack],

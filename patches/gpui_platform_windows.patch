@@ -1,0 +1,170 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 7dbf9bd..9e07206 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -59,6 +59,10 @@ version = "0.34"
+ [target.'cfg(target_os = "windows")'.dependencies.anyhow]
+ version = "1.0.86"
+ 
++# Caelum patch: the bundled emoji font, see README.caelum.md.
++[target.'cfg(target_os = "windows")'.dependencies.caelum-emoji-runs]
++path = "../../crates/caelum-emoji-runs"
++
+ [target.'cfg(target_os = "windows")'.dependencies.dunce]
+ version = "1.0"
+ 
+diff --git a/src/direct_write.rs b/src/direct_write.rs
+index 9c55262..1de182b 100644
+--- a/src/direct_write.rs
++++ b/src/direct_write.rs
+@@ -75,6 +75,46 @@ struct FontInfo {
+     features: IDWriteTypography,
+     fallbacks: Option<IDWriteFontFallback>,
+     font_collection: IDWriteFontCollection1,
++    // Caelum: the emoji font among the fallbacks, where the app added it.
++    emoji_font: Option<EmojiFont>,
++}
++
++/// Caelum: a color font that the app added.
++#[derive(Debug)]
++struct EmojiFont {
++    family_h: HSTRING,
++    face: IDWriteFontFace3,
++    collection: IDWriteFontCollection1,
++}
++
++impl EmojiFont {
++    /// The first color font of `fallbacks` that the app added.
++    fn find(fallbacks: &FontFallbacks, collection: &IDWriteFontCollection1) -> Option<Self> {
++        let font_set = unsafe { collection.GetFontSet().log_err()? };
++        fallbacks.fallback_list().iter().find_map(|name| unsafe {
++            let family_h = HSTRING::from(name.as_str());
++            let fonts = font_set
++                .GetMatchingFonts(
++                    &family_h,
++                    DWRITE_FONT_WEIGHT_NORMAL,
++                    DWRITE_FONT_STRETCH_NORMAL,
++                    DWRITE_FONT_STYLE_NORMAL,
++                )
++                .log_err()?;
++            if fonts.GetFontCount() == 0 {
++                return None;
++            }
++            let face = fonts
++                .GetFontFaceReference(0)
++                .and_then(|reference| reference.CreateFontFace())
++                .log_err()?;
++            face.IsColorFont().as_bool().then(|| Self {
++                family_h,
++                face,
++                collection: collection.clone(),
++            })
++        })
++    }
+ }
+ 
+ pub(crate) struct DirectWriteTextSystem {
+@@ -265,6 +305,7 @@ impl DirectWriteState {
+                         font_collection,
+                         &components.factory,
+                         &this.system_font_collection,
++                        &this.custom_font_collection,
+                         &components.system_ui_font_name,
+                     )
+                 })?;
+@@ -413,6 +454,7 @@ impl DirectWriteState {
+         collection: &IDWriteFontCollection1,
+         factory: &IDWriteFactory5,
+         system_font_collection: &IDWriteFontCollection1,
++        custom_font_collection: &IDWriteFontCollection1,
+         system_ui_font_name: &SharedString,
+     ) -> Option<FontInfo> {
+         const SYSTEM_UI_FONT_NAME: &str = ".SystemUIFont";
+@@ -440,6 +482,9 @@ impl DirectWriteState {
+                 let font_face = unsafe { font_face_ref.CreateFontFace().log_err()? };
+                 let direct_write_features =
+                     unsafe { Self::generate_font_features(factory, features).log_err()? };
++                let emoji_font = fallbacks
++                    .as_ref()
++                    .and_then(|fallbacks| EmojiFont::find(fallbacks, custom_font_collection));
+                 let fallbacks = fallbacks.as_ref().and_then(|fallbacks| {
+                     Self::generate_font_fallbacks(fallbacks, factory, system_font_collection)
+                         .log_err()
+@@ -451,6 +496,7 @@ impl DirectWriteState {
+                     features: direct_write_features,
+                     fallbacks,
+                     font_collection: collection.clone(),
++                    emoji_font,
+                 };
+                 Some(font_info)
+             });
+@@ -654,6 +700,7 @@ impl DirectWriteState {
+ 
+                 break_ligatures = !break_ligatures;
+             }
++            self.set_emoji_fonts(&text_layout, text, font_runs)?;
+ 
+             self.index_converter.reset(text);
+             self.run_order_scratch.clear();
+@@ -685,6 +732,48 @@ impl DirectWriteState {
+         }
+     }
+ 
++    /// Caelum: sets the emojis in the emoji font that the app added, which
++    /// font fallback finds only among those of the system.
++    fn set_emoji_fonts(
++        &self,
++        text_layout: &IDWriteTextLayout,
++        text: &str,
++        font_runs: &[FontRun],
++    ) -> Result<()> {
++        if text.is_ascii() {
++            return Ok(());
++        }
++        let utf16_len = |text: &str| text.encode_utf16().count() as u32;
++        let mut utf8_offset = 0;
++        let mut utf16_offset = 0;
++        for run in font_runs {
++            let run_text = &text[utf8_offset..utf8_offset + run.len];
++            let font_info = &self.fonts[run.font_id.0];
++            if let Some(emoji_font) = &font_info.emoji_font {
++                for emojis in caelum_emoji_runs::emoji_runs(
++                    run_text,
++                    |ch| has_glyph(&font_info.font_face, ch),
++                    |ch| has_glyph(&emoji_font.face, ch),
++                ) {
++                    let range = DWRITE_TEXT_RANGE {
++                        startPosition: utf16_offset + utf16_len(&run_text[..emojis.start]),
++                        length: utf16_len(&run_text[emojis]),
++                    };
++                    unsafe {
++                        text_layout.SetFontCollection(&emoji_font.collection, range)?;
++                        text_layout.SetFontFamilyName(&emoji_font.family_h, range)?;
++                        // It has no others, and must not be slanted.
++                        text_layout.SetFontStyle(DWRITE_FONT_STYLE_NORMAL, range)?;
++                        text_layout.SetFontWeight(DWRITE_FONT_WEIGHT_NORMAL, range)?;
++                    }
++                }
++            }
++            utf8_offset += run.len;
++            utf16_offset += utf16_len(run_text);
++        }
++        Ok(())
++    }
++
+     fn font_metrics(&self, font_id: FontId) -> FontMetrics {
+         unsafe {
+             let font_info = &self.fonts[font_id.0];
+@@ -1912,6 +2001,12 @@ fn is_color_glyph(
+ 
+ const DEFAULT_LOCALE_NAME: PCWSTR = windows::core::w!("en-US");
+ 
++/// Caelum: whether a font has a character.
++fn has_glyph(font_face: &IDWriteFontFace3, ch: char) -> bool {
++    let mut glyph = 0;
++    unsafe { font_face.GetGlyphIndices(&u32::from(ch), 1, &mut glyph) }.is_ok() && glyph != 0
++}
++
+ fn is_line_separator(character: char) -> bool {
+     matches!(character, '\u{2028}' | '\u{2029}')
+ }

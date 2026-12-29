@@ -17,7 +17,6 @@
 mod audio;
 mod calls;
 mod camera;
-mod emoji;
 mod files;
 mod fonts;
 mod location;
@@ -38,9 +37,9 @@ use wasm_bindgen::prelude::*;
 
 /// The fonts the page serves next to it, in `fonts/` (see
 /// `scripts/build-web.sh`). GPUI's web platform draws text only in fonts it
-/// was given; the browser's own fonts stand in for missing emojis, Chinese,
-/// Japanese and Korean, and [`fonts`] gets those for the rest.
-const FONTS: [&str; 9] = [
+/// was given; the browser's own fonts stand in for emojis that Twemoji lacks,
+/// Chinese, Japanese and Korean, and [`fonts`] gets those for the rest.
+const FONTS: [&str; 10] = [
     "Inter-Regular.ttf",
     "Inter-Italic.ttf",
     "Inter-Medium.ttf",
@@ -51,6 +50,7 @@ const FONTS: [&str; 9] = [
     "NotoSans-Regular.ttf",
     "NotoSansMono-Regular.ttf",
     "NotoSansMono-Bold.ttf",
+    "Twemoji.ttf",
 ];
 
 /// Tells the other tabs that the passphrase changed: they load again, as
@@ -188,7 +188,6 @@ fn hooks(root: &std::path::Path, camera: Option<caelum_ui::QrScanner>) -> caelum
         audio: Some(Rc::new(audio::WebAudio::default())),
         video: Some(Rc::new(video::WebVideo)),
         read_still: Some(video::still_reader()),
-        draws_emoji: emoji::drawn_in_color().map(|drawn| Rc::new(drawn) as _),
         calls: calls::device(),
         passphrase_changed: Some(Rc::new(|| {
             let told = web_sys::BroadcastChannel::new(&lock_channel())

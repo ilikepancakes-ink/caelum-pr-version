@@ -61,11 +61,13 @@ for file in index.html manifest.webmanifest sw.js; do
     sed "${fill[@]}" "crates/caelum-web/$file" >"$out/$file"
 done
 
-# Serve the same Inter faces as the native builds.
+# Serve the same Inter faces and emojis as the native builds.
 mkdir -p "$out/fonts"
 cp crates/caelum-ui/assets/inter/*.ttf "$out/fonts/"
 cp crates/caelum-ui/assets/inter/LICENSE.txt "$out/fonts/Inter-OFL.txt"
 cp crates/caelum-ui/assets/symbols/*.ttf "$out/fonts/"
+cp crates/caelum-ui/assets/twemoji/Twemoji.ttf "$out/fonts/"
+cp crates/caelum-ui/assets/twemoji/LICENSE.txt "$out/fonts/Twemoji-LICENSE.txt"
 
 # GPUI's fallback and monospace fonts, and those for other scripts (SIL OFL 1.1), pinned and cached.
 noto=https://raw.githubusercontent.com/notofonts/notofonts.github.io/0e03236297f1d4827976821753e93efc2bce365a/fonts

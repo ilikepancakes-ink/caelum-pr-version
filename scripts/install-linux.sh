@@ -1,11 +1,9 @@
 #!/usr/bin/env bash
 # Installs an app's desktop entry and icon for the current user, so Wayland
 # compositors, which find a window's icon through the desktop entry named
-# after its app id, and X11 docks and task bars show the app's icon. Also
-# installs the emoji font that the apps use where they cannot draw the system's
-# (crates/caelum-ui/src/emoji_fonts.rs), once for both.
+# after its app id, and X11 docks and task bars show the app's icon.
 #
-#   scripts/install-linux.sh anemo          the entry, icons and font only
+#   scripts/install-linux.sh anemo          the entry and icons only
 #   scripts/install-linux.sh vireo --bin    also builds the program and installs
 #                                           it into ~/.local/bin, where the
 #                                           entry runs it
@@ -26,10 +24,6 @@ for size in 16 32 48 64 128 256 512; do
     install -Dm644 "$src/icons/icon-$size.png" \
         "$data/icons/hicolor/${size}x${size}/apps/$id.png"
 done
-
-"$root/scripts/emoji-font.sh"
-fonts="$root/android/app/src/main/assets/fonts"
-install -Dm644 -t "$data/caelum" "$fonts/NotoColorEmoji.ttf" "$fonts/NotoColorEmoji-OFL.txt"
 
 # Desktops that cache icons and entries pick the new ones up sooner.
 touch "$data/icons/hicolor"

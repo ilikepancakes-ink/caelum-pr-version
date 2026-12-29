@@ -28,6 +28,14 @@ not know COLR version 1, the format of Fedora's Noto Color Emoji: such a font
 has every emoji, so it was chosen, and all of them were blank. `new` now draws
 one emoji with each system font that is called an emoji font, and removes those
 that leave no mark (`remove_blank_emoji_fonts` in `cosmic_text_system.rs`).
-Another font can then stand in, such as the one that
-`crates/caelum-ui/src/emoji_fonts.rs` loads. Drop this when swash draws COLR
+Emojis come from the font in `crates/caelum-ui/src/emoji_fonts.rs`, so this
+matters only for those newer than that font. Drop this when swash draws COLR
 version 1; the check lets such fonts through by itself then.
+
+A fourth patch draws emojis whole. swash rounds the corner of a layered (COLR
+version 0) picture to a pixel, but not its size to match, so up to a pixel was
+missing at the edges, which shows at the size of text. Emojis are now drawn
+with their corner on a whole pixel (`whole_pixel_offset` in
+`cosmic_text_system.rs`). `emojis_are_drawn_whole` in
+`crates/caelum-ui/src/emoji_fonts.rs` tests it. Drop this when swash rounds
+both.
