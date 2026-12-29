@@ -545,22 +545,22 @@ impl ChatState {
             RoomEvent::PublicRooms {
                 server,
                 query,
+                network,
                 rooms,
                 more,
                 error,
             } => {
                 account.request_avatars(rooms.iter().filter_map(|r| r.avatar.as_ref()));
-                if let Some(directory) = self
-                    .directory
-                    .as_mut()
-                    .filter(|d| is_active && d.server == server && d.query == query)
-                {
+                if let Some(directory) = self.directory.as_mut().filter(|d| {
+                    is_active && d.server == server && d.query == query && d.network == network
+                }) {
                     directory.rooms = rooms;
                     directory.more = more;
                     directory.error = error;
                     directory.loading = false;
                 }
             }
+            RoomEvent::Networks(networks) => account.networks = networks,
         }
     }
 

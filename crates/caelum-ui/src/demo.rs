@@ -7,12 +7,12 @@ use std::sync::Arc;
 
 use caelum_core::{
     AccountEvent, Attachment, AttachmentKind, BackendEvent, ContactStatus, Conversation,
-    ConversationId, ConversationKind, ConversationSecurity, DeviceKey, EncryptionEvent,
-    IdentityTrust, Invite, KeyTrust, LinkPreview, LinkPreviewResult, MediaEvent, Message,
-    MessageKind, MessageState, OmemoVersion, OwnPresence, PeerIdentity, Poll, PollAnswer, Presence,
-    Protocol, Reaction, Reader, ReplyPreview, RoomEvent, ServerSupport, SettingsField,
-    SettingsForm, SettingsInput, Space, SpaceChild, SupportContact, SupportRole, TimelineEvent,
-    now_ms,
+    ConversationId, ConversationKind, ConversationSecurity, DeviceKey, DirectoryNetwork,
+    EncryptionEvent, IdentityTrust, Invite, KeyTrust, LinkPreview, LinkPreviewResult, MediaEvent,
+    Message, MessageKind, MessageState, Network, OmemoVersion, OwnPresence, PeerIdentity, Poll,
+    PollAnswer, Presence, Protocol, Reaction, Reader, ReplyPreview, RoomEvent, ServerSupport,
+    SettingsField, SettingsForm, SettingsInput, Space, SpaceChild, SupportContact, SupportRole,
+    TimelineEvent, now_ms,
 };
 use gpui::{App, Entity};
 
@@ -381,6 +381,49 @@ pub fn space_rooms() -> BackendEvent {
         more: false,
         error: None,
     })
+}
+
+/// The network whose rooms the demo browses.
+pub fn network() -> DirectoryNetwork {
+    DirectoryNetwork::Bridged("irc|libera".into())
+}
+
+/// What a backend answers when the demo browses the rooms of [`network`].
+pub fn directory() -> Vec<BackendEvent> {
+    let network = |id: &str, name: &str| Network {
+        id: id.into(),
+        name: name.into(),
+        example: Some("#channel".into()),
+    };
+    let room = |name: &str, topic: Option<&str>, members| {
+        let alias = format!("#irc_{name}:example.org");
+        SpaceChild {
+            id: ConversationId(format!("!{name}:example.org")),
+            alias: Some(alias),
+            name: name.into(),
+            topic: topic.map(Into::into),
+            members,
+            ..Default::default()
+        }
+    };
+    vec![
+        BackendEvent::Room(RoomEvent::Networks(vec![
+            network("irc|libera", "Libera Chat"),
+            network("irc|oftc", "OFTC"),
+        ])),
+        BackendEvent::Room(RoomEvent::PublicRooms {
+            server: None,
+            query: "rust".into(),
+            network: self::network(),
+            rooms: vec![
+                room("#rust", Some("The Rust language"), 812),
+                room("#rust-embedded", Some("Rust on small things"), 96),
+                room("#rustaceans-berlin", None, 0),
+            ],
+            more: false,
+            error: None,
+        }),
+    ]
 }
 
 /// What a backend answers when the demo searches [`rust_room`].

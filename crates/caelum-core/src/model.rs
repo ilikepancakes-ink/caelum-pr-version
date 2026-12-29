@@ -1073,6 +1073,29 @@ pub struct Space {
     pub via: Vec<String>,
 }
 
+/// Another network that a server is bridged to, such as an IRC network.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Network {
+    /// What the server calls it.
+    pub id: String,
+    pub name: String,
+    /// What a room is called there, such as `#channel`, where one can be
+    /// looked up by its name.
+    pub example: Option<String>,
+}
+
+/// Whose rooms a server's directory lists.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub enum DirectoryNetwork {
+    /// The server's own.
+    #[default]
+    Own,
+    /// Those and the ones of every [`Network`] it is bridged to.
+    All,
+    /// Those of one of the networks, by its ID.
+    Bridged(String),
+}
+
 /// A room listed in a space or in a server's room directory, joined or
 /// not.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -1081,7 +1104,7 @@ pub struct SpaceChild {
     pub name: String,
     pub topic: Option<String>,
     pub avatar: Option<String>,
-    /// How many people joined it.
+    /// How many people joined it; 0 where that is not known.
     pub members: u64,
     pub joined: bool,
     /// It is a space itself.

@@ -98,6 +98,7 @@ impl Session {
             RoomCommand::ListPublicRooms {
                 server,
                 query,
+                network: _,
                 more,
             } => self.list_public_rooms(server, query, more).await?,
             RoomCommand::DestroyRoom(conversation) => {

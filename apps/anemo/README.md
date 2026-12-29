@@ -159,6 +159,8 @@ spec features and MSCs one by one.
   conversations.
 - **Browse public rooms**, under the pencil over the list, on your server or
   another one, and find people in the user directory as you type an address.
+  Where your server is bridged to other networks, such as IRC, their rooms are
+  listed there too.
 - **Room settings**, from a room's menu or its info, where your power level
   allows: the name, topic and picture, addresses, the room directory, who can
   join and read the history, how long messages stay, turning on encryption and

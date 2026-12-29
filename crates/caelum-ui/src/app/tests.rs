@@ -5755,6 +5755,48 @@ fn every_new_conversation_starts_at_the_pencil(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_rooms_of_a_bridged_network_are_listed_apart(cx: &mut TestAppContext) {
+    use caelum_core::{DirectoryNetwork, Network};
+    let (mut cx, app, chat, rx, _dir, id) = chat_fixture(cx);
+    let asked = || {
+        std::iter::from_fn(|| rx.try_recv().ok())
+            .filter_map(|command| match command {
+                BackendCommand::Room(RoomCommand::ListPublicRooms { query, network, .. }) => {
+                    Some((query, network))
+                }
+                _ => None,
+            })
+            .last()
+    };
+    press(&mut cx, "new-chat");
+    press(&mut cx, "menu-directory");
+    assert_eq!(asked(), Some((String::new(), DirectoryNetwork::Own)));
+    // Most servers have no bridges.
+    assert!(shown(&mut cx, "directory-network-0").is_none());
+    let network = Network {
+        id: "irc|libera".into(),
+        name: "Libera Chat".into(),
+        example: Some("#channel".into()),
+    };
+    chat.update(&mut cx, |chat, cx| {
+        let networks = BackendEvent::Room(RoomEvent::Networks(vec![network]));
+        chat.apply(id.clone(), networks, cx);
+    });
+    app.update_in(&mut cx, |app, window, cx| {
+        let query = app.rooms.directory_query.clone();
+        query.update(cx, |input, cx| input.set_value("#rust", window, cx));
+    });
+    press(&mut cx, "directory-network-1");
+    let bridged = DirectoryNetwork::Bridged("irc|libera".into());
+    assert_eq!(asked(), Some(("#rust".into(), bridged.clone())));
+    // Another search stays with the network.
+    press(&mut cx, "directory-search");
+    assert_eq!(asked(), Some(("#rust".into(), bridged)));
+    press(&mut cx, "directory-network-2");
+    assert_eq!(asked(), Some(("#rust".into(), DirectoryNetwork::All)));
+}
+
+#[gpui::test]
 fn an_invitation_is_declined_with_all_from_its_server(cx: &mut TestAppContext) {
     use caelum_core::{
         AccountCommand, AccountEvent, ConversationCommand, InviteFilter, InviteRules,

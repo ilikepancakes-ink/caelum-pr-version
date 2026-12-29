@@ -13,13 +13,14 @@ use crate::topic;
 use anyhow::{Context as _, Result, anyhow, bail};
 use caelum_core::{
     AccountEvent, BackendEvent, ConversationDetails, ConversationId, ConversationTag,
-    HistoryVisibility, JoinRule, JoinSpace, OWNER_POWER, ReportTarget, RoomEvent, RoomSettings,
+    DirectoryNetwork, HistoryVisibility, JoinRule, JoinSpace, OWNER_POWER, ReportTarget, RoomEvent,
+    RoomSettings,
 };
 use matrix_sdk::Room;
 use matrix_sdk::RoomState;
 use matrix_sdk::ruma::api::client::directory::get_public_rooms_filtered::v3 as public_rooms;
 use matrix_sdk::ruma::api::client::room::{Visibility, create_room, upgrade_room};
-use matrix_sdk::ruma::directory::Filter;
+use matrix_sdk::ruma::directory::{Filter, RoomNetwork};
 use matrix_sdk::ruma::events::room::encryption::RoomEncryptionEventContent;
 use matrix_sdk::ruma::events::room::history_visibility::HistoryVisibility as MxHistory;
 use matrix_sdk::ruma::events::room::join_rules::{
@@ -41,7 +42,7 @@ use matrix_sdk::ruma::{
 
 use serde_json::json;
 
-use crate::Session;
+use crate::{Session, networks};
 
 /// A user ID as the user typed it.
 pub(crate) fn user_id(address: &str) -> Result<OwnedUserId> {
@@ -752,6 +753,7 @@ impl Session {
         &mut self,
         server: Option<String>,
         query: String,
+        network: DirectoryNetwork,
         more: bool,
     ) -> Result<()> {
         let server = server
@@ -759,14 +761,18 @@ impl Session {
             .filter(|s| !s.is_empty());
         let query = query.trim().to_owned();
         let continuing = more
-            && self
-                .directory
-                .as_ref()
-                .is_some_and(|d| d.server == server && d.query == query && d.next.is_some());
+            && self.directory.as_ref().is_some_and(|d| {
+                d.server == server && d.query == query && d.network == network && d.next.is_some()
+            });
         if !continuing {
+            // The user's homeserver knows its own networks alone.
+            if server.is_none() {
+                self.ask_networks();
+            }
             self.directory = Some(Directory {
                 server: server.clone(),
                 query: query.clone(),
+                network: network.clone(),
                 rooms: Vec::new(),
                 via: Vec::new(),
                 next: None,
@@ -786,8 +792,26 @@ impl Session {
         let mut filter = Filter::new();
         filter.generic_search_term = Some(query.clone()).filter(|q| !q.is_empty());
         request.filter = filter;
-        let result = self.client.public_rooms_filtered(request).await;
+        request.room_network = match &network {
+            DirectoryNetwork::Own => RoomNetwork::Matrix,
+            DirectoryNetwork::All => RoomNetwork::All,
+            DirectoryNetwork::Bridged(id) => RoomNetwork::ThirdParty(id.clone()),
+        };
+        // The list has the rooms that somebody bridged already. A bridge
+        // knows the way to the others, by what they are called there.
+        let look_up = async {
+            match &network {
+                DirectoryNetwork::Bridged(id) if !continuing && !query.is_empty() => {
+                    networks::look_up(&self.client, &self.networks, id, &query).await
+                }
+                _ => Vec::new(),
+            }
+        };
+        let (result, found) =
+            futures_util::future::join(self.client.public_rooms_filtered(request), look_up).await;
         let directory = self.directory.as_mut().expect("set above");
+        let found = found.iter().map(|room| room.row(&self.client));
+        directory.rooms.extend(found);
         let error = match result {
             Ok(response) => {
                 for chunk in response.chunk {
@@ -816,6 +840,7 @@ impl Session {
                     });
                 }
                 directory.next = response.next_batch;
+                networks::without_doubles(&mut directory.rooms);
                 None
             }
             Err(e) => Some(crate::error::plain(&e)),
@@ -823,6 +848,7 @@ impl Session {
         self.ctx.events.send(RoomEvent::PublicRooms {
             server: directory.server.clone(),
             query: directory.query.clone(),
+            network: directory.network.clone(),
             rooms: directory.rooms.clone(),
             more: directory.next.is_some(),
             error,
@@ -891,6 +917,7 @@ const USERS_FOUND: u64 = 20;
 pub(crate) struct Directory {
     server: Option<String>,
     query: String,
+    network: DirectoryNetwork,
     rooms: Vec<caelum_core::SpaceChild>,
     /// The rooms listed, to join them through the server listing them.
     via: Vec<OwnedRoomId>,

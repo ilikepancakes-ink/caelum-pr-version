@@ -191,6 +191,15 @@ impl CaelumApp {
         self.submit_search(cx);
     }
 
+    /// Searches the public rooms of a network the server is bridged to.
+    pub fn demo_directory(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_directory(window, cx);
+        self.rooms
+            .directory_query
+            .update(cx, |input, cx| input.set_value("rust", window, cx));
+        self.choose_network(crate::demo::network(), cx);
+    }
+
     /// Opens the details of the open conversation.
     pub fn demo_details(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.toggle_details(window, cx);

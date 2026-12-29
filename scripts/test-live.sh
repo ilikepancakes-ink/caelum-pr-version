@@ -185,11 +185,28 @@ YAML
 }
 
 start_matrix() {
-  free 8008
+  free 8008 8026
   start_turn
+  local token
+  token=$(secret)
+  mkdir -p "$dir/synapse"
+  cat >"$dir/synapse/bridge.yaml" <<YAML
+id: bridge
+as_token: $token
+hs_token: $(secret)
+sender_localpart: bridge
+namespaces: {users: [], aliases: [{exclusive: true, regex: "#bridged_.*"}]}
+protocols: [chat]
+url: http://127.0.0.1:8026
+YAML
+  chmod 644 "$dir/synapse/bridge.yaml"
+  # Before the homeserver, which remembers for an hour what it was told.
+  start bridge -v "$PWD/crates/caelum-matrix/tests/bridge.py:/bridge.py:ro,z" \
+    --entrypoint python "$SYNAPSE" /bridge.py 8026 http://localhost:8008 "$token"
   synapse synapse 8008 <<YAML
 enable_registration: true
 enable_registration_without_verification: true
+app_service_config_files: [/data/bridge.yaml]
 # Following threads, and a device that takes keys while no other is there.
 experimental_features: {msc4306_enabled: true, msc3814_enabled: true}
 # What people say they are up to comes with the sync.

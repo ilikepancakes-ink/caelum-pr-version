@@ -523,7 +523,21 @@ impl CaelumApp {
         let query = self.rooms.directory_query.read(cx).value().to_string();
         let server = self.rooms.directory_server.read(cx).value().to_string();
         self.chat.update(cx, |chat, cx| {
-            chat.browse_directory(Some(server), query, cx)
+            let network = chat.directory.as_ref().map(|d| d.network.clone());
+            chat.browse_directory(Some(server), query, network.unwrap_or_default(), cx)
+        });
+    }
+
+    /// Lists the rooms of one of the networks that the server is bridged
+    /// to, or its own again.
+    pub(super) fn choose_network(
+        &mut self,
+        network: caelum_core::DirectoryNetwork,
+        cx: &mut Context<Self>,
+    ) {
+        let query = self.rooms.directory_query.read(cx).value().to_string();
+        self.chat.update(cx, |chat, cx| {
+            chat.browse_directory(None, query, network, cx)
         });
     }
 

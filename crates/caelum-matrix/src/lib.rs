@@ -36,6 +36,7 @@ mod math;
 mod media;
 mod mention;
 mod missed;
+mod networks;
 mod notify;
 mod packs;
 mod past;
@@ -913,6 +914,8 @@ struct Session {
     default_room_version: std::sync::Mutex<Option<Option<String>>>,
     /// The room directory the user browses.
     directory: Option<manage::Directory>,
+    /// The networks that the homeserver is bridged to, once asked.
+    networks: networks::Known,
     /// What people say about themselves, as fetched.
     found_people: (
         mpsc::UnboundedSender<people::FoundPeople>,
@@ -1189,6 +1192,7 @@ impl Session {
             holds: Default::default(),
             default_room_version: Default::default(),
             directory: None,
+            networks: Default::default(),
             found_people: mpsc::unbounded_channel(),
             own: Default::default(),
             kept_changed,

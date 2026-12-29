@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 
 use anyhow::Result;
-use caelum_core::{ConversationId, RoomEvent, SpaceChild};
+use caelum_core::{ConversationId, DirectoryNetwork, RoomEvent, SpaceChild};
 use tokio_xmpp::jid::{BareJid, Jid};
 use tokio_xmpp::minidom::Element;
 use tokio_xmpp::parsers::disco::{
@@ -238,6 +238,7 @@ impl Session {
         self.ctx.events.send(RoomEvent::PublicRooms {
             server: listing.server.clone(),
             query: listing.query.clone(),
+            network: DirectoryNetwork::Own,
             rooms: Vec::new(),
             more: false,
             error: Some(error),
@@ -257,6 +258,7 @@ impl Session {
         self.ctx.events.send(RoomEvent::PublicRooms {
             server: listing.server.clone(),
             query: listing.query.clone(),
+            network: DirectoryNetwork::Own,
             rooms,
             more: listing.after.is_some(),
             error: None,

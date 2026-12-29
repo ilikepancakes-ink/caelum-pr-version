@@ -58,6 +58,8 @@ enum Security {
     Search,
     /// Not a prompt: the rooms of a space, to join.
     SpaceRooms,
+    /// Not a prompt: the public rooms of a network the server is bridged to.
+    Directory,
     /// Not a prompt: a room's details beside it.
     RoomInfo,
     /// Not a prompt: the details of a direct chat.
@@ -437,6 +439,24 @@ const SHOTS: &[Shot] = &[
         demo: true,
         open: false,
         security: Security::SpaceRooms,
+    },
+    Shot {
+        name: "directory",
+        width: 1100.,
+        height: 700.,
+        dark: false,
+        demo: true,
+        open: false,
+        security: Security::Directory,
+    },
+    Shot {
+        name: "phone-directory",
+        width: 390.,
+        height: 800.,
+        dark: true,
+        demo: true,
+        open: false,
+        security: Security::Directory,
     },
     Shot {
         name: "room-info",
@@ -1370,6 +1390,7 @@ fn security_events(security: Security) -> Vec<BackendEvent> {
         | Security::Search
         | Security::EmptySearch
         | Security::SpaceRooms
+        | Security::Directory
         | Security::Switcher
         | Security::Permissions
         | Security::Threads
@@ -1869,6 +1890,12 @@ fn main() -> anyhow::Result<()> {
             }
             if shot.security == Security::Viewer {
                 view.update(cx, |view, cx| view.demo_view("4b", window, cx));
+            }
+            if shot.security == Security::Directory {
+                view.update(cx, |view, cx| view.demo_directory(window, cx));
+                for event in caelum_ui::demo::directory() {
+                    chat.update(cx, |chat, cx| chat.demo_event(Protocol::Matrix, event, cx));
+                }
             }
             if matches!(
                 shot.security,

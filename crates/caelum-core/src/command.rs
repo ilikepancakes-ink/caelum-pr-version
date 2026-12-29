@@ -564,6 +564,8 @@ pub enum RoomCommand {
     ListPublicRooms {
         server: Option<String>,
         query: String,
+        /// Which of them, where the server has more than its own.
+        network: DirectoryNetwork,
         more: bool,
     },
     /// Members of a group conversation whose name or address contains

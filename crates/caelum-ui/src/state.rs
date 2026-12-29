@@ -14,14 +14,14 @@ use async_channel::Sender;
 use caelum_core::{
     AccountCommand, AccountHandle, AccountId, AttachmentKind, BackendCommand, BackendEvent,
     BackendTask, Capabilities, ChatLink, Conversation, ConversationCommand, ConversationDetails,
-    ConversationId, ConversationList, ConversationSecurity, Device, EncryptionCommand,
-    EncryptionStatus, Features, IdentityChange, ImagePack, InviteFilter, InviteRules, KeyTrust,
-    LinkedAddress, LoginRequest, MediaCommand, MediaPreviews, Member, Message, MessageCommand,
-    MessageKind, MessageState, Notification, NotifyLevel, OwnPresence, PackChange, PolicyList,
-    PreviewSource, PreviewedLink, Protocol, PushEndpoint, ResetAuth, Revision, RoomCommand,
-    Runtime, ServerAccount, ServerSupport, SessionEnd, SignInCode, SignInQr, Space, SpaceChild,
-    Standing, StartMode, Storage, ThreadCommand, Timeline, Timelines, VerificationPeer,
-    VerificationStage, account_channels,
+    ConversationId, ConversationList, ConversationSecurity, Device, DirectoryNetwork,
+    EncryptionCommand, EncryptionStatus, Features, IdentityChange, ImagePack, InviteFilter,
+    InviteRules, KeyTrust, LinkedAddress, LoginRequest, MediaCommand, MediaPreviews, Member,
+    Message, MessageCommand, MessageKind, MessageState, Network, Notification, NotifyLevel,
+    OwnPresence, PackChange, PolicyList, PreviewSource, PreviewedLink, Protocol, PushEndpoint,
+    ResetAuth, Revision, RoomCommand, Runtime, ServerAccount, ServerSupport, SessionEnd,
+    SignInCode, SignInQr, Space, SpaceChild, Standing, StartMode, Storage, ThreadCommand, Timeline,
+    Timelines, VerificationPeer, VerificationStage, account_channels,
 };
 use gpui::{Context, EventEmitter, Task};
 
@@ -275,6 +275,9 @@ pub struct Account {
     /// The last people found in the user directory: for what, who, and any
     /// error.
     pub user_matches: Option<(String, Vec<Member>, Option<String>)>,
+    /// The networks that the server is bridged to, once its rooms were
+    /// listed.
+    pub networks: Vec<Network>,
     /// How the password and the account are managed, once known:
     /// `Some(url)` on the server's page, `None` in Caelum.
     pub account_page: Option<Option<String>>,
@@ -543,6 +546,8 @@ pub struct Directory {
     /// Whose directory: `None` for the account's own server.
     pub server: Option<String>,
     pub query: String,
+    /// Which of its rooms, where it is bridged to other networks.
+    pub network: DirectoryNetwork,
     pub rooms: Vec<SpaceChild>,
     pub loading: bool,
     pub more: bool,
@@ -1303,6 +1308,7 @@ impl ChatState {
             pinned: HashMap::new(),
             server_notices: HashMap::new(),
             user_matches: None,
+            networks: Vec::new(),
             handle,
             task: Some(task),
         });
@@ -3272,11 +3278,12 @@ impl ChatState {
     }
 
     /// Opens the public room directory of the account's server, or of
-    /// `server`, searching for `query`.
+    /// `server`, searching for `query` among the rooms of `network`.
     pub fn browse_directory(
         &mut self,
         server: Option<String>,
         query: String,
+        network: DirectoryNetwork,
         cx: &mut Context<Self>,
     ) {
         self.make_room_for_page(cx);
@@ -3285,14 +3292,21 @@ impl ChatState {
             .map(|s| s.trim().to_owned())
             .filter(|s| !s.is_empty());
         let query = query.trim().to_owned();
+        // The networks are those that the account's own server is bridged to.
+        let network = match server {
+            Some(_) => DirectoryNetwork::Own,
+            None => network,
+        };
         self.send_active(RoomCommand::ListPublicRooms {
             server: server.clone(),
             query: query.clone(),
+            network: network.clone(),
             more: false,
         });
         self.directory = Some(Directory {
             server,
             query,
+            network,
             rooms: Vec::new(),
             loading: true,
             more: false,
@@ -3309,6 +3323,7 @@ impl ChatState {
         let command = BackendCommand::Room(RoomCommand::ListPublicRooms {
             server: directory.server.clone(),
             query: directory.query.clone(),
+            network: directory.network.clone(),
             more: true,
         });
         self.send_active(command);
@@ -4100,6 +4115,7 @@ impl ChatState {
             pinned: HashMap::new(),
             server_notices: HashMap::new(),
             user_matches: None,
+            networks: Vec::new(),
             handle,
             task: None,
         });

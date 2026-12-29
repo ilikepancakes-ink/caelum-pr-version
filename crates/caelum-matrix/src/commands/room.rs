@@ -92,8 +92,9 @@ impl Session {
             RoomCommand::ListPublicRooms {
                 server,
                 query,
+                network,
                 more,
-            } => self.list_public_rooms(server, query, more).await?,
+            } => self.list_public_rooms(server, query, network, more).await?,
             RoomCommand::Kick {
                 conversation,
                 user,

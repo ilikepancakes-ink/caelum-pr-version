@@ -1368,12 +1368,21 @@ fn pins_directory_and_people_found_land_where_the_ui_reads_them(cx: &mut TestApp
         assert_eq!(chat.open_pinned().len(), 1);
 
         while commands.try_recv().is_ok() {}
-        chat.browse_directory(Some(" ".into()), "garden ".into(), cx);
+        chat.browse_directory(
+            Some(" ".into()),
+            "garden ".into(),
+            DirectoryNetwork::Own,
+            cx,
+        );
         assert!(
             std::iter::from_fn(|| commands.try_recv().ok()).any(|command| matches!(
                 command,
-                BackendCommand::Room(RoomCommand::ListPublicRooms { server: None, query, more: false })
-                    if query == "garden"
+                BackendCommand::Room(RoomCommand::ListPublicRooms {
+                    server: None,
+                    query,
+                    network: DirectoryNetwork::Own,
+                    more: false,
+                }) if query == "garden"
             ))
         );
         // It takes the place of the conversation, and gives it back.
@@ -1390,6 +1399,7 @@ fn pins_directory_and_people_found_land_where_the_ui_reads_them(cx: &mut TestApp
             BackendEvent::Room(RoomEvent::PublicRooms {
                 server: None,
                 query: "garden".into(),
+                network: DirectoryNetwork::Own,
                 rooms: vec![found.clone()],
                 more: true,
                 error: None,
@@ -1405,6 +1415,7 @@ fn pins_directory_and_people_found_land_where_the_ui_reads_them(cx: &mut TestApp
             BackendEvent::Room(RoomEvent::PublicRooms {
                 server: None,
                 query: "other".into(),
+                network: DirectoryNetwork::Own,
                 rooms: Vec::new(),
                 more: false,
                 error: None,
@@ -1412,6 +1423,27 @@ fn pins_directory_and_people_found_land_where_the_ui_reads_them(cx: &mut TestApp
             cx,
         );
         assert_eq!(chat.directory.as_ref().unwrap().rooms.len(), 1);
+        // Nor is one about another network, and those are of the account's
+        // own server alone.
+        let network = DirectoryNetwork::Bridged("irc|libera".into());
+        chat.browse_directory(None, "garden".into(), network.clone(), cx);
+        chat.apply(
+            account.clone(),
+            BackendEvent::Room(RoomEvent::PublicRooms {
+                server: None,
+                query: "garden".into(),
+                network: DirectoryNetwork::Own,
+                rooms: vec![SpaceChild::default()],
+                more: false,
+                error: None,
+            }),
+            cx,
+        );
+        assert!(chat.directory.as_ref().unwrap().rooms.is_empty());
+        chat.browse_directory(Some("example.com".into()), String::new(), network, cx);
+        let directory = chat.directory.as_ref().unwrap();
+        assert_eq!(directory.network, DirectoryNetwork::Own);
+        while commands.try_recv().is_ok() {}
 
         chat.search_users("a".into());
         assert!(commands.try_recv().is_err(), "one letter is too little");

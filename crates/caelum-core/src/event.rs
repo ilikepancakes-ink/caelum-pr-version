@@ -378,10 +378,14 @@ pub enum RoomEvent {
         /// The server whose directory it is; `None` for the account's own.
         server: Option<String>,
         query: String,
+        network: DirectoryNetwork,
         rooms: Vec<SpaceChild>,
         more: bool,
         error: Option<String>,
     },
+    /// The networks that the account's server is bridged to, whose rooms
+    /// `ListPublicRooms` lists apart (Matrix).
+    Networks(Vec<Network>),
 }
 
 /// Attachments, pictures and what links point at.

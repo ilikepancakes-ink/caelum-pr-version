@@ -4277,6 +4277,7 @@ async fn browsing_public_rooms() {
         bob.send(RoomCommand::ListPublicRooms {
             server: server_name.clone(),
             query: query.clone(),
+            network: Default::default(),
             more: false,
         });
         let bob = &bob;
@@ -4319,6 +4320,7 @@ async fn browsing_public_rooms() {
     bob.send(RoomCommand::ListPublicRooms {
         server: Some("nowhere.invalid".into()),
         query: String::new(),
+        network: Default::default(),
         more: false,
     });
     bob.expect("no service", |e| match e {

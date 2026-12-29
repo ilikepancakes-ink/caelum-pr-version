@@ -10,9 +10,12 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 
-use super::CaelumApp;
+use caelum_core::{DirectoryNetwork, Network};
+
 use super::page::{RoomsPage, member_count};
+use super::{CaelumApp, choice_chip};
 use crate::icons::{Icon, icon};
+use crate::layout::chip_row;
 use crate::motion::HoverFadeExt as _;
 use crate::state::{Account, Directory};
 use crate::theme::{Palette, Type as _};
@@ -42,7 +45,7 @@ impl CaelumApp {
             .directory_query
             .update(cx, |input, cx| input.focus(window, cx));
         self.chat.update(cx, |chat, cx| {
-            chat.browse_directory(None, String::new(), cx)
+            chat.browse_directory(None, String::new(), Default::default(), cx)
         });
     }
 
@@ -74,7 +77,7 @@ impl CaelumApp {
                         .is_some_and(|c| c.invite.is_none() && c.visit.is_none());
                 let detail = [
                     room.alias.clone(),
-                    Some(member_count(room.members).to_string()),
+                    (room.members > 0).then(|| member_count(room.members).to_string()),
                     room.topic.clone(),
                 ]
                 .into_iter()
@@ -181,12 +184,41 @@ impl CaelumApp {
             .server
             .clone()
             .unwrap_or_else(|| account.server().to_owned());
-        let field = |id: &'static str, label: &'static str, input| {
+        let field = |id: &'static str, label: String, input| {
             div()
                 .flex_1()
                 .min_w(px(200.))
                 .child(text_field(id, label, input, palette, window, cx))
         };
+        // The networks of the account's own server, to choose from.
+        let networks: &[Network] = match directory.server {
+            Some(_) => &[],
+            None => &account.networks,
+        };
+        let network = match &directory.network {
+            DirectoryNetwork::Bridged(id) => networks.iter().find(|network| network.id == *id),
+            _ => None,
+        };
+        let example = network.and_then(|network| network.example.as_deref());
+        let choices = (!networks.is_empty()).then(|| {
+            let bridged = networks.iter().map(|network| {
+                let id = DirectoryNetwork::Bridged(network.id.clone());
+                (network.name.clone(), id)
+            });
+            let choices = [("This server’s".to_owned(), DirectoryNetwork::Own)]
+                .into_iter()
+                .chain(bridged)
+                .chain([("All".to_owned(), DirectoryNetwork::All)]);
+            chip_row()
+                .w_full()
+                .children(choices.enumerate().map(|(ix, (name, network))| {
+                    let on = directory.network == network;
+                    choice_chip(format!("directory-network-{ix}"), name, None, on, palette)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.choose_network(network.clone(), cx);
+                        }))
+                }))
+        });
         // Side by side where there is room for it.
         let top = div()
             .flex()
@@ -199,12 +231,15 @@ impl CaelumApp {
             .border_color(palette.border)
             .child(field(
                 "directory-query",
-                "Name or topic",
+                match example {
+                    Some(example) => format!("Name or topic, or a whole name such as {example}"),
+                    None => "Name or topic".into(),
+                },
                 &self.rooms.directory_query,
             ))
             .child(field(
                 "directory-server",
-                "Server",
+                "Server".into(),
                 &self.rooms.directory_server,
             ))
             .child(
@@ -216,17 +251,26 @@ impl CaelumApp {
                     cx.listener(|this, _, _, cx| this.search_directory(cx)),
                 )
                 .flex_none(),
-            );
+            )
+            .children(choices);
         RoomsPage {
-            title: format!("Public {} on {whose}", word.rooms),
+            title: match network {
+                Some(network) => format!("Public {} of {} on {whose}", word.rooms, network.name),
+                None => format!("Public {} on {whose}", word.rooms),
+            },
             actions: Vec::new(),
             top,
             rows,
             loading: directory.loading,
             error: directory.error.clone(),
-            nothing: match directory.query.is_empty() {
-                true => format!("This server lists no public {}.", word.rooms),
-                false => format!("No public {} matches.", word.room),
+            nothing: match (directory.query.is_empty(), network, example) {
+                (true, Some(network), Some(example)) => format!(
+                    "This server lists no public {} of {} yet. Search for the whole name of one, \
+                     such as {example}, to join it.",
+                    word.rooms, network.name
+                ),
+                (true, ..) => format!("This server lists no public {}.", word.rooms),
+                (false, ..) => format!("No public {} matches.", word.room),
             },
             more: directory.more,
         }

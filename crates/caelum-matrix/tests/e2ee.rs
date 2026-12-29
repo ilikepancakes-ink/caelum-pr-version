@@ -8833,6 +8833,85 @@ async fn pinned_server_notices_show_outside_their_room() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs CAELUM_TEST_HOMESERVER, which is bridged to a network (bridge.py)"]
+async fn rooms_of_a_bridged_network_are_found_and_joined() {
+    use caelum_core::{DirectoryNetwork, SpaceChild};
+    let hs = homeserver();
+    let user = unique("bridged");
+    register(&hs, &user).await;
+    let anemo = Anemo::sign_in(&hs, &user);
+    async fn list(anemo: &Anemo, query: &str, network: &DirectoryNetwork) -> Vec<SpaceChild> {
+        anemo.handle.send(RoomCommand::ListPublicRooms {
+            server: None,
+            query: query.into(),
+            network: network.clone(),
+            more: false,
+        });
+        anemo
+            .expect("the rooms of a network", |e| match e {
+                BackendEvent::Room(RoomEvent::PublicRooms {
+                    query: q,
+                    network: n,
+                    rooms,
+                    error,
+                    ..
+                }) if q == query && n == network => {
+                    assert_eq!(*error, None);
+                    Some(rooms.clone())
+                }
+                _ => None,
+            })
+            .await
+    }
+
+    // Opening the directory tells which networks there are.
+    let channel = format!("#{}", unique("town"));
+    anemo.handle.send(RoomCommand::ListPublicRooms {
+        server: None,
+        query: channel.clone(),
+        network: DirectoryNetwork::Own,
+        more: false,
+    });
+    let town = anemo
+        .expect("the networks", |e| match e {
+            BackendEvent::Room(RoomEvent::Networks(networks)) => Some(networks.clone()),
+            _ => None,
+        })
+        .await;
+    assert_eq!(town.len(), 1);
+    assert_eq!(town[0].name, "Town Chat");
+    assert_eq!(town[0].example.as_deref(), Some("#channel"));
+    let town = DirectoryNetwork::Bridged(town[0].id.clone());
+
+    // The bridge knows a channel that nobody here was in yet.
+    let found = list(&anemo, &channel, &town).await;
+    let alias = format!("#bridged_{channel}:localhost");
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].name, channel);
+    assert_eq!(found[0].alias.as_ref(), Some(&alias));
+    assert!(!found[0].joined);
+    // Words that name none find none.
+    assert_eq!(list(&anemo, "no channel", &town).await, []);
+
+    anemo.handle.send(RoomCommand::Join {
+        target: alias.clone(),
+        via: Vec::new(),
+        reason: None,
+    });
+    let room = anemo.ready("the channel").await;
+    // From now on it is in the list, once, and not among the server's own.
+    let found = list(&anemo, &channel, &town).await;
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].id, room);
+    assert!(found[0].joined && found[0].members > 0);
+    let all = list(&anemo, &channel, &DirectoryNetwork::All).await;
+    assert!(all.iter().any(|found| found.id == room));
+    let own = list(&anemo, &channel, &DirectoryNetwork::Own).await;
+    assert!(own.iter().all(|found| found.id != room));
+    anemo.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs CAELUM_TEST_HOMESERVER"]
 async fn moderators_manage_members_addresses_and_access() {
     use caelum_core::{HistoryVisibility, JoinRule, Membership, ReportTarget};
@@ -8941,6 +9020,7 @@ async fn moderators_manage_members_addresses_and_access() {
     bob_anemo.handle.send(RoomCommand::ListPublicRooms {
         server: None,
         query: name.clone(),
+        network: Default::default(),
         more: false,
     });
     let found = bob_anemo
