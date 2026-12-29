@@ -24,6 +24,7 @@ impl Session {
                 early,
             } => self.save_media(conversation, message_id, path, early),
             MediaCommand::FetchAvatar(key) => self.fetch_avatar(key).await?,
+            MediaCommand::SaveAvatar { key, path } => self.save_avatar(&key, path),
             MediaCommand::FetchLinkPreview {
                 conversation,
                 url,

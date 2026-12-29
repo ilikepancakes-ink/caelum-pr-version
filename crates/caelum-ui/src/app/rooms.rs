@@ -1205,6 +1205,20 @@ impl CaelumApp {
                 );
             }
         }
+        if let Some(key) = member.avatar.clone() {
+            let name = name.clone();
+            actions = actions.child(
+                action_chip(
+                    format!("member-picture-{}", member.id),
+                    "Show picture",
+                    Some(icon(Icon::Image, 14., palette.foreground)),
+                    palette,
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.view_portrait(&key, &name, window, cx)
+                })),
+            );
+        }
         if can.makes_links {
             let link = ChatLink::Person(member.id.clone());
             actions = actions.child(

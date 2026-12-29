@@ -852,6 +852,20 @@ struct DisplayPrefs {
 
 impl EventEmitter<ChatEvent> for ChatState {}
 
+/// Before the key of someone's or a room's picture in the id that stands for
+/// a message's where the picture shows large. No message's id has it.
+const PORTRAIT: char = '\u{1e}';
+
+/// The id of the picture known by `key`, as [`portrait_of`] reads it.
+pub(crate) fn portrait_id(key: &str) -> String {
+    format!("{PORTRAIT}{key}")
+}
+
+/// The key of the picture that `id` stands for, unless it is a message's.
+pub(crate) fn portrait_of(id: &str) -> Option<&str> {
+    id.strip_prefix(PORTRAIT)
+}
+
 impl ChatState {
     pub fn new(storage: Storage, cx: &mut Context<Self>) -> Self {
         Self::on_device(storage, false, None, None, cx)
@@ -2439,6 +2453,11 @@ impl ChatState {
     /// is used before the rest is here, where possible.
     pub fn save_media(&mut self, message_id: String, path: PathBuf, early: bool) {
         self.saving.insert(path.clone(), message_id.clone());
+        if let Some(key) = portrait_of(&message_id) {
+            let key = key.to_owned();
+            self.send_active(MediaCommand::SaveAvatar { key, path });
+            return;
+        }
         self.send_to_open(|conversation| MediaCommand::SaveMedia {
             conversation,
             message_id,

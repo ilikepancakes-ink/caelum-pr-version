@@ -342,6 +342,23 @@ impl Session {
         }
     }
 
+    /// Copies a picture that `fetch_avatar` got before, which is the whole of
+    /// it, to a file.
+    pub(crate) fn save_avatar(&self, hash: &str, path: PathBuf) {
+        let kept = is_hash(hash).then(|| self.kept_avatar(hash)).flatten();
+        let saved = match kept {
+            Some(bytes) => caelum_core::fs::write_atomic(&path, &bytes).map_err(|e| e.to_string()),
+            None => Err("nobody has that picture any more".to_owned()),
+        };
+        self.ctx.events.send(match saved {
+            Ok(()) => MediaEvent::Saved(path),
+            Err(e) => MediaEvent::SaveFailed {
+                path,
+                error: format!("Could not load the picture: {e}"),
+            },
+        });
+    }
+
     /// Answers `FetchAvatar`: from the disk cache, or from whoever has the
     /// picture.
     pub(crate) async fn fetch_avatar(&mut self, hash: String) -> Result<()> {

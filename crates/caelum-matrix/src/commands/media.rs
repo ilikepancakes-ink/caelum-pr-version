@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use anyhow::Result;
+use anyhow::{Result, anyhow};
 use caelum_core::{
     ConversationId, Download, LinkPreviewResult, MediaCommand, MediaEvent, PreviewSource, Protocol,
 };
@@ -25,6 +25,7 @@ impl Session {
                     .await?
             }
             MediaCommand::FetchAvatar(key) => self.fetch_picture(key, convert::avatar_request),
+            MediaCommand::SaveAvatar { key, path } => self.save_avatar(&key, path),
             MediaCommand::FetchImage(key) => self.fetch_picture(key, convert::image_request),
             MediaCommand::FetchPicture(key) => self.fetch_picture(key, convert::text_picture),
             MediaCommand::FetchLinkPreview {
@@ -197,6 +198,31 @@ impl Session {
             });
         });
         Ok(())
+    }
+
+    /// Downloads a room's or a person's picture as it was uploaded.
+    fn save_avatar(&self, key: &str, path: std::path::PathBuf) {
+        let request = convert::whole_picture(key);
+        let client = self.client.clone();
+        let events = self.ctx.events.clone();
+        caelum_core::rt::spawn(async move {
+            let saved = async {
+                let request = request.ok_or_else(|| anyhow!("not a Matrix media address"))?;
+                let bytes = media::content(&client, &request, None).await;
+                let bytes = bytes.into_anyhow()?;
+                caelum_core::media::save_attachment(&path, move |file| {
+                    std::io::Write::write_all(file, &bytes)
+                })
+                .await
+            };
+            events.send(match saved.await {
+                Ok(()) => MediaEvent::Saved(path),
+                Err(e) => MediaEvent::SaveFailed {
+                    path,
+                    error: format!("Could not load the picture: {}", crate::error::plain(&e)),
+                },
+            });
+        });
     }
 
     async fn save_media(

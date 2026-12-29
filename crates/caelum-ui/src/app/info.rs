@@ -461,6 +461,14 @@ impl CaelumApp {
         let chat = self.chat.read(cx);
         let account = chat.active();
         let image = account.and_then(|a| a.avatar_image(conversation.avatar.as_deref()));
+        let shown = image.is_some();
+        let picture = avatar_or_image(
+            image,
+            Face::of(conversation),
+            &conversation.name,
+            80.,
+            palette,
+        );
         // A Matrix room's own ID ("!abc:server") means nothing to people;
         // a person's or an XMPP room's address does.
         let address = conversation
@@ -476,13 +484,21 @@ impl CaelumApp {
             .px_4()
             .pt_6()
             .pb_4()
-            .child(avatar_or_image(
-                image,
-                Face::of(conversation),
-                &conversation.name,
-                80.,
-                palette,
-            ))
+            .child(match (&conversation.avatar, shown) {
+                (Some(key), true) => {
+                    let (key, name) = (key.clone(), conversation.name.clone());
+                    crate::widgets::Button::new("info-picture")
+                        .accessibility_label("Show the picture large")
+                        .rounded_full()
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.view_portrait(&key, &name, window, cx)
+                        }))
+                        .child(picture)
+                        .into_any_element()
+                }
+                _ => picture,
+            })
             .child(
                 selectable("info-name", conversation.name.clone())
                     .t_title()

@@ -3690,6 +3690,18 @@ async fn blocking_pictures_password_and_closing_the_account() {
         })
         .await;
     assert!(content.is_ok_and(|b| b.starts_with(b"\x89PNG")));
+    // It opens large from there.
+    let path = bob.dir.path().join("alice.png");
+    bob.send(MediaCommand::SaveAvatar {
+        key: hash.clone(),
+        path: path.clone(),
+    });
+    bob.expect("the picture in a file", |e| match e {
+        BackendEvent::Media(MediaEvent::Saved(saved)) if *saved == path => Some(()),
+        _ => None,
+    })
+    .await;
+    assert!(std::fs::read(&path).unwrap().starts_with(b"\x89PNG"));
     // It comes with the notifications of her messages.
     alice.say(&bob_jid, "Do you like my picture?");
     let n = bob

@@ -438,6 +438,12 @@ pub enum MediaCommand {
     /// Load a picture: a conversation's, a sender's or the account's own,
     /// by its key; answered by `Avatar`.
     FetchAvatar(String),
+    /// Download the whole of such a picture to a file; answered as
+    /// `SaveMedia`.
+    SaveAvatar {
+        key: String,
+        path: std::path::PathBuf,
+    },
     /// Load a custom emoji or sticker by its key, whole rather than cropped
     /// to a square; answered by `Avatar`.
     FetchImage(String),

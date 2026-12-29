@@ -895,6 +895,61 @@ fn draw(cx: &mut VisualTestContext) {
     });
 }
 
+/// The picture in a conversation's details opens large, from its own file.
+#[gpui::test]
+fn a_profile_picture_shows_large(cx: &mut TestAppContext) {
+    let (mut cx, app, chat, rx, _dir, id) = chat_fixture(cx);
+    let mut room = Conversation::new("!a:example.org", "Garden", ConversationKind::Group);
+    let key = "mxc://example.org/garden";
+    room.avatar = Some(key.into());
+    let apply = |event, cx: &mut VisualTestContext| {
+        chat.update(cx, |chat, cx| chat.apply_test_event(id.clone(), event, cx));
+        draw(cx);
+    };
+    apply(
+        BackendEvent::Room(RoomEvent::ConversationUpserted(room)),
+        &mut cx,
+    );
+    app.update_in(&mut cx, |app, window, cx| {
+        app.open_conversation(ConversationId("!a:example.org".into()), cx);
+        app.open_side(SideTab::Info, window, cx);
+    });
+    draw(&mut cx);
+    assert!(shown(&mut cx, "info-picture").is_none(), "nothing to show");
+    apply(
+        BackendEvent::Media(MediaEvent::Avatar {
+            key: key.into(),
+            result: Ok(std::sync::Arc::new(png(96, 96))),
+        }),
+        &mut cx,
+    );
+    while rx.try_recv().is_ok() {}
+    press(&mut cx, "info-picture");
+    draw(&mut cx);
+    let asked = std::iter::from_fn(|| rx.try_recv().ok()).find_map(|command| match command {
+        BackendCommand::Media(MediaCommand::SaveAvatar { key, path }) => Some((key, path)),
+        _ => None,
+    });
+    let (asked, path) = asked.expect("the whole picture is asked for");
+    assert_eq!(asked, key);
+    for button in [
+        "viewer-save",
+        "viewer-open",
+        "viewer-forward",
+        "viewer-next",
+    ] {
+        assert!(shown(&mut cx, button).is_none(), "{button}");
+    }
+    std::fs::write(&path, png(640, 480)).unwrap();
+    apply(BackendEvent::Media(MediaEvent::Saved(path)), &mut cx);
+    cx.run_until_parked();
+    app.read_with(&cx, |app, _| {
+        assert_eq!(app.viewed_pixels(), Some((640, 480)));
+    });
+    press(&mut cx, "viewer-close");
+    assert!(app.read_with(&cx, |app, _| app.viewer_state().is_none()));
+}
+
 /// The viewer open on the first of two pictures, 1200 × 900, whose
 /// previews are whole.
 fn viewing_two_pictures(

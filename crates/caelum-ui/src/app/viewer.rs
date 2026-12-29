@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use caelum_core::{Arriving, AttachmentKind, Message, MessageKind, MessageState};
+use caelum_core::{Arriving, Attachment, AttachmentKind, Message, MessageKind, MessageState};
 use gpui::{
     AnyElement, AnyWindowHandle, App, ClickEvent, Context, CursorStyle, FocusHandle, FontWeight,
     HitboxBehavior, ImageSource, InteractiveElement as _, IntoElement, KeyBinding, MouseButton,
@@ -34,7 +34,7 @@ use crate::dialog::dialog;
 use crate::icons::{Icon, icon};
 use crate::layout::{icon_inset, target_size};
 use crate::motion::HoverFade;
-use crate::state::Preview;
+use crate::state::{Preview, portrait_id, portrait_of};
 use crate::theme::space;
 use crate::theme::{Palette, Type as _};
 use crate::widgets::{Face, avatar_or_image, icon_button_in};
@@ -424,6 +424,27 @@ impl CaelumApp {
         });
         self.load_viewed(cx);
         cx.notify();
+    }
+
+    /// Shows the open conversation's picture, or that of someone in it, over
+    /// the window: `key` as in [`caelum_core::Conversation::avatar`].
+    pub(super) fn view_portrait(
+        &mut self,
+        key: &str,
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut portrait = Message::text(portrait_id(key), "", name, 0);
+        portrait.sender_name = name.to_owned();
+        portrait.attachment = Some(Attachment {
+            kind: AttachmentKind::Image,
+            name: name.to_owned(),
+            // Most are square. The file says what it is once it is here.
+            dimensions: Some((512, 512)),
+            ..Default::default()
+        });
+        self.view_media(&portrait, window, cx);
     }
 
     /// Lets the picture go, fading away.
@@ -1100,6 +1121,7 @@ impl CaelumApp {
             _ => None,
         };
         let video = viewer.is_video();
+        let portrait = portrait_of(&viewer.key.message_id);
         let closing = viewer.closing;
         let message = viewer.message.clone();
         let white = gpui::white();
@@ -1152,7 +1174,14 @@ impl CaelumApp {
                     shown_size,
                 )
             }),
-            _ => preview(&viewer.key.message_id).map(|(image, _)| {
+            _ => match portrait {
+                Some(key) => {
+                    let account = self.chat.read(cx).active();
+                    account.and_then(|account| account.avatar_image(Some(key)))
+                }
+                None => preview(&viewer.key.message_id).map(|(image, _)| image),
+            }
+            .map(|image| {
                 place(
                     image.contain(shown_size.width / factor, shown_size.height / factor),
                     middle,
@@ -1488,10 +1517,11 @@ impl CaelumApp {
             .children(controls.map(|controls| controls.opacity(shown)))
             .children(crate::motion::inert(closing));
         let name = if video { "Video" } else { "Picture" };
+        let whose = if portrait.is_some() { "of" } else { "from" };
         Some(
             dialog(
                 "viewer",
-                format!("{name} from {}", message.sender_name),
+                format!("{name} {whose} {}", message.sender_name),
                 layer,
             )
             .focus(&viewer.focus)
@@ -1515,10 +1545,12 @@ impl CaelumApp {
         let chat = self.chat.read(cx);
         let image = chat.sender_picture(message);
         let sending = message.state == MessageState::Sending;
-        let forwardable = !sending && message.state != MessageState::Failed;
+        let portrait = portrait_of(&message.id).is_some();
+        let forwardable = !sending && !portrait && message.state != MessageState::Failed;
         // Android has no dialog to ask where; it saves to the downloads.
-        let can_save =
-            !sending && (self.hooks.save_download.is_some() || !cfg!(target_os = "android"));
+        let can_save = !sending
+            && !portrait
+            && (self.hooks.save_download.is_some() || !cfg!(target_os = "android"));
         let when = format!(
             "{}, {}",
             super::format_day(message.timestamp_ms),
@@ -1564,13 +1596,16 @@ impl CaelumApp {
                     cx.listener(|this, _, _, cx| this.close_viewer(cx)),
                 ))
             })
-            .child(div().px_1().child(avatar_or_image(
-                image,
-                Face::Person(&message.sender_id),
-                &message.sender_name,
-                32.,
-                palette,
-            )))
+            // It is what shows already.
+            .when(!portrait, |d| {
+                d.child(div().px_1().child(avatar_or_image(
+                    image,
+                    Face::Person(&message.sender_id),
+                    &message.sender_name,
+                    32.,
+                    palette,
+                )))
+            })
             .child(
                 div()
                     .flex()
@@ -1585,13 +1620,13 @@ impl CaelumApp {
                             .text_color(white)
                             .child(message.sender_name.clone()),
                     )
-                    .child(
+                    .children((!portrait).then(|| {
                         div()
                             .truncate()
                             .t_meta()
                             .text_color(white.opacity(0.7))
-                            .child(when),
-                    ),
+                            .child(when)
+                    })),
             )
             .when(!narrow, |d| {
                 // Before the others, which stay under the pointer as it
@@ -1648,7 +1683,7 @@ impl CaelumApp {
                     cx.listener(move |this, _, _, cx| this.save(&save, cx)),
                 ))
             })
-            .when(!sending, |d| {
+            .when(!sending && !portrait, |d| {
                 d.child(bar_button(
                     "viewer-open",
                     Icon::ExternalLink,

@@ -9883,22 +9883,37 @@ async fn pictures_password_and_closing_the_account() {
         })
         .await;
     let png = anemo.dir.path().join("picture.png");
-    std::fs::write(&png, PIXEL_PNG).unwrap();
+    image::RgbImage::new(700, 600).save(&png).unwrap();
 
     // The account's picture.
     anemo
         .handle
         .send(AccountCommand::SetOwnAvatar(Some(png.clone())));
-    anemo
+    let key = anemo
         .expect("the picture", |e| match e {
             BackendEvent::Account(AccountEvent::OwnAvatar(Some(url)))
                 if url.starts_with("mxc://") =>
             {
-                Some(())
+                Some(url.clone())
             }
             _ => None,
         })
         .await;
+    // To look at it large, the file itself rather than a thumbnail.
+    let path = anemo.dir.path().join("whole.png");
+    anemo.handle.send(MediaCommand::SaveAvatar {
+        key,
+        path: path.clone(),
+    });
+    anemo
+        .expect("the whole picture", |e| match e {
+            BackendEvent::Media(MediaEvent::Saved(saved)) if *saved == path => Some(()),
+            BackendEvent::Media(MediaEvent::SaveFailed { error, .. }) => panic!("{error}"),
+            _ => None,
+        })
+        .await;
+    let whole = image::open(&path).unwrap();
+    assert_eq!((whole.width(), whole.height()), (512, 512));
     anemo.handle.send(AccountCommand::SetOwnAvatar(None));
     anemo
         .expect("no picture", |e| match e {

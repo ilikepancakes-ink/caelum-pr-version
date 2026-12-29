@@ -1194,6 +1194,15 @@ pub fn avatar_request(key: &str) -> Option<MediaRequestParameters> {
     })
 }
 
+/// How to download a picture by its `mxc://` URI as it was uploaded.
+pub fn whole_picture(key: &str) -> Option<MediaRequestParameters> {
+    let uri: OwnedMxcUri = key.into();
+    uri.is_valid().then(|| MediaRequestParameters {
+        source: MediaSource::Plain(uri),
+        format: MediaFormat::File,
+    })
+}
+
 /// How to download a custom emoji or sticker by its `mxc://` URI: a
 /// thumbnail scaled to fit, uncropped.
 pub fn image_request(key: &str) -> Option<MediaRequestParameters> {
