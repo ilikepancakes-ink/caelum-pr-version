@@ -11,7 +11,8 @@ use std::rc::Rc;
 use crate::theme::space;
 use crate::zoom::px;
 use caelum_core::{
-    AccountId, Conversation, ConversationId, ConversationKind, NotifyLevel, Space, Standing,
+    AccountId, Conversation, ConversationId, ConversationKind, NotifyLevel, SessionEnd, Space,
+    Standing,
 };
 use gpui::{
     AnyElement, Context, Focusable as _, FontWeight, InteractiveElement as _, IntoElement,
@@ -913,8 +914,14 @@ impl CaelumApp {
         palette: &Palette,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
-        account.ended?;
-        let text = "Your server signed this device out. Sign in again to go on.";
+        let text = match account.ended? {
+            SessionEnd::DeviceKept | SessionEnd::DeviceRemoved => {
+                "Your server signed this device out. Sign in again to go on."
+            }
+            SessionEnd::NotSignedInYet => {
+                "This account came from a backup. Sign in to use it on this device."
+            }
+        };
         let action = self.sign_in_again_button("ended-sign-in", account.id.clone(), palette, cx);
         let actions = vec![action.h(target_size(32.)).px_3().into_any_element()];
         Some(sidebar_question(Icon::UserRound, text, actions, palette).into_any_element())
@@ -1011,9 +1018,14 @@ impl CaelumApp {
         palette: &Palette,
         cx: &Context<Self>,
     ) -> HoverFade<gpui_base::Button> {
+        let ended = self.chat.read(cx).account(&account).and_then(|a| a.ended);
+        let label = match ended {
+            Some(SessionEnd::NotSignedInYet) => "Sign in",
+            _ => "Sign in again",
+        };
         crate::widgets::button(
             id,
-            "Sign in again",
+            label,
             crate::widgets::ButtonKind::Primary,
             palette,
             cx.listener(move |this, _, window, cx| {

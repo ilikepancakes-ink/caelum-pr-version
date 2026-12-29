@@ -157,6 +157,37 @@ pub struct SettingsPanel {
 
 impl EventEmitter<SettingsEvent> for SettingsPanel {}
 
+/// Restores a backup the user picks. Gives what to tell them, and whether
+/// that is a problem, unless they pick none.
+pub(crate) fn pick_backup<T: 'static>(
+    hooks: &PlatformHooks,
+    chat: Entity<ChatState>,
+    passphrase: String,
+    window: &Window,
+    cx: &mut Context<T>,
+) -> gpui::Task<Option<(String, bool)>> {
+    if passphrase.is_empty() {
+        let missing = "Enter the passphrase of the backup first.";
+        return gpui::Task::ready(Some((missing.to_owned(), true)));
+    }
+    let picked = crate::pick_file(hooks, "Restore backup", cx);
+    window.spawn(cx, async move |cx| {
+        let file = match picked.await {
+            Ok(path) => caelum_core::fs::read(path?),
+            Err(e) => return Some((format!("Could not open the file: {e:#}"), true)),
+        };
+        let file = match file {
+            Ok(file) => file,
+            Err(e) => return Some((format!("Could not open the file: {e}"), true)),
+        };
+        let restored = chat.update(cx, |chat, cx| chat.restore_backup(&file, &passphrase, cx));
+        Some(match restored {
+            Ok(said) => (said, false),
+            Err(e) => (format!("{e:#}"), true),
+        })
+    })
+}
+
 /// How many a list bans, as "12 people, 3 servers".
 fn banned_by(list: &PolicyList) -> String {
     let counts = [
@@ -3587,26 +3618,30 @@ impl SettingsPanel {
         )
     }
 
-    /// A backup of the accounts, keys and configuration on this
-    /// device, sealed with a passphrase; and importing one, here or
-    /// from Conversations or Cheogram.
+    /// A backup of the accounts and settings on this device, sealed with a
+    /// passphrase, and restoring one.
     fn render_backup(&self, palette: &Palette, window: &Window, cx: &Context<Self>) -> gpui::Div {
         let mut column = div().flex().flex_col().gap_3().child(
-            div()
-                .t_small()
-                .text_color(palette.muted_foreground)
-                .child(format!(
-                    "Export saves your accounts, keys and settings on this device \
-                     into one file sealed with a passphrase of at least 8 \
-                     characters. Import reads that file, or a Conversations or \
-                     Cheogram backup (.ceb) opened with that account's password. \
-                     Restart {} after importing so the accounts sign in.",
-                    app_name()
-                )),
+            div().t_small().text_color(palette.muted_foreground).child(
+                match caelum_core::app().protocol {
+                    Protocol::Matrix => {
+                        "Saves your accounts, settings and drafts in one file, sealed with a \
+                         passphrase of at least 8 characters. Encryption keys are not in it: \
+                         where you restore it becomes a new device, which you sign in to and \
+                         which reads earlier messages with your recovery key."
+                    }
+                    Protocol::Xmpp => {
+                        "Saves your accounts with their passwords, settings and drafts in one \
+                         file, sealed with a passphrase of at least 8 characters. Encryption \
+                         keys are not in it: where you restore it becomes a new device, which \
+                         cannot read encrypted messages from before."
+                    }
+                },
+            ),
         );
         column = column.child(text_field(
             "backup-passphrase",
-            "Backup passphrase, or the account password for a .ceb",
+            "Passphrase of the backup",
             &self.backup_passphrase,
             palette,
             window,
@@ -3634,7 +3669,7 @@ impl SettingsPanel {
                 ))
                 .child(button(
                     "backup-import",
-                    "Import backup",
+                    "Restore backup",
                     ButtonKind::Outline,
                     palette,
                     cx.listener(|this, _, window, cx| this.import_backup(window, cx)),
@@ -3706,45 +3741,14 @@ impl SettingsPanel {
 
     fn import_backup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let passphrase = self.backup_passphrase.read(cx).value().to_string();
-        if passphrase.is_empty() {
-            self.backup_result = Some((
-                "Type the backup passphrase first, or the account password for a .ceb.".into(),
-                true,
-            ));
-            cx.notify();
-            return;
-        }
-        let picked = crate::pick_file(&self.hooks, "Import backup", cx);
-        cx.spawn_in(window, async move |this, cx| {
-            let picked = picked.await;
-            let _ = this.update_in(cx, |this, _window, cx| match picked {
-                Ok(Some(path)) => {
-                    let storage = this.chat.read(cx).storage().clone();
-                    let result = caelum_core::fs::read(&path)
-                        .map_err(anyhow::Error::from)
-                        .and_then(|file| {
-                            caelum_core::backup::import_any(&storage, &file, &passphrase)
-                        });
-                    this.backup_result = Some(match result {
-                        Ok(summary) => (
-                            format!(
-                                "Imported {}. Restart {} so the accounts sign in. {}",
-                                summary.accounts.join(", "),
-                                app_name(),
-                                summary.notes.join(" ")
-                            ),
-                            false,
-                        ),
-                        Err(e) => (format!("{e:#}"), true),
-                    });
+        let restored = pick_backup(&self.hooks, self.chat.clone(), passphrase, window, cx);
+        cx.spawn(async move |this, cx| {
+            if let Some(result) = restored.await {
+                let _ = this.update(cx, |this, cx| {
+                    this.backup_result = Some(result);
                     cx.notify();
-                }
-                Ok(None) => {}
-                Err(e) => {
-                    this.backup_result = Some((format!("Could not open the file: {e:#}"), true));
-                    cx.notify();
-                }
-            });
+                });
+            }
         })
         .detach();
     }

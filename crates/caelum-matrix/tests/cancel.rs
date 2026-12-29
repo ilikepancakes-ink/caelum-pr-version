@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use caelum_core::{
     AccountId, BackendCommand, BackendEvent, LoginRequest, Protocol, SessionEnd, StartMode,
-    Storage, secret_keys,
+    Storage, StoredAccount, secret_keys,
 };
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
@@ -218,4 +218,76 @@ async fn signing_in_again_can_be_cancelled_and_signed_out_of() {
     finished(app).await;
     assert!(server.asked.try_recv().is_err());
     assert_forgotten(dir.path(), &id);
+}
+
+/// An account of `user` as a backup leaves it, started as the app would.
+fn restored(dir: &Path, server: &Homeserver, user: &str) -> (AccountId, Anemo) {
+    let id = AccountId::generate(Protocol::Matrix);
+    let storage = Storage::new(dir, false).unwrap();
+    let account = StoredAccount {
+        id: id.clone(),
+        protocol: Protocol::Matrix,
+        user_id: user.into(),
+        server: server.url.clone(),
+        needs_sign_in: true,
+    };
+    storage.save_account(account).unwrap();
+    let app = Anemo::start(dir, id.clone(), StartMode::Restore, false);
+    (id, app)
+}
+
+#[tokio::test]
+async fn an_account_out_of_a_backup_signs_in_as_a_new_device() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut server = Homeserver::start().await;
+    let (id, app) = restored(dir.path(), &server, "@ana:localhost");
+    let ended = |end| {
+        move |e: &BackendEvent| {
+            matches!(e, BackendEvent::SessionEnded(e) if *e == end).then_some(())
+        }
+    };
+    app.expect("the wait", ended(SessionEnd::NotSignedInYet))
+        .await;
+    // A sign-in that is cancelled leaves it waiting.
+    app.handle.send(BackendCommand::SignInAgain(server.login()));
+    server.expect("login").await;
+    app.handle.send(BackendCommand::CancelSignIn);
+    server.answer();
+    server.expect("logout").await;
+    let storage = Storage::new(dir.path(), false).unwrap();
+    assert!(storage.load_accounts()[0].needs_sign_in);
+
+    app.handle.send(BackendCommand::SignInAgain(server.login()));
+    server.expect("login").await;
+    server.answer();
+    // It is in use: the server ends this session at the first sync.
+    app.expect("the end of the session", ended(SessionEnd::DeviceKept))
+        .await;
+    let accounts = storage.load_accounts();
+    assert_eq!(accounts.len(), 1);
+    assert_eq!(accounts[0].id, id);
+    assert!(!accounts[0].needs_sign_in);
+    assert!(storage.secret(&id, secret_keys::MATRIX_SESSION).is_some());
+    app.stop().await;
+}
+
+#[tokio::test]
+async fn an_account_out_of_a_backup_stays_its_users() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut server = Homeserver::start().await;
+    let (id, app) = restored(dir.path(), &server, "@bo:localhost");
+    app.handle.send(BackendCommand::SignInAgain(server.login()));
+    server.expect("login").await;
+    // It signs in Ana, whoever asks.
+    server.answer();
+    let reason = app.expect("a refusal", |e| match e {
+        BackendEvent::LoginFailed(reason) => Some(reason.clone()),
+        _ => None,
+    });
+    assert!(reason.await.contains("Sign in as @bo:localhost"));
+    server.expect("logout").await;
+    let storage = Storage::new(dir.path(), false).unwrap();
+    assert!(storage.load_accounts()[0].needs_sign_in);
+    assert!(storage.secret(&id, secret_keys::MATRIX_SESSION).is_none());
+    app.stop().await;
 }

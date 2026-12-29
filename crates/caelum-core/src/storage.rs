@@ -45,6 +45,10 @@ pub struct StoredAccount {
     /// Homeserver (Matrix) or host override (XMPP); may be empty.
     #[serde(default)]
     pub server: String,
+    /// It came from a [`backup`](crate::backup) without a password, and the
+    /// user has yet to sign in to it on this device.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub needs_sign_in: bool,
 }
 
 #[derive(Clone)]
@@ -442,6 +446,7 @@ mod tests {
             protocol: app().protocol,
             user_id: "a@example.org".into(),
             server: String::new(),
+            needs_sign_in: false,
         }
     }
 

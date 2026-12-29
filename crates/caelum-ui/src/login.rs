@@ -103,6 +103,11 @@ impl Again {
                  earlier encrypted messages, it needs your recovery key or another device of \
                  yours. Messages that were still waiting to be sent are lost."
             }
+            SessionEnd::NotSignedInYet => {
+                "This account came from a backup. Signing in makes this a new device of yours. \
+                 To read earlier encrypted messages, it needs your recovery key or another \
+                 device of yours."
+            }
         }
     }
 }
@@ -138,7 +143,7 @@ pub struct LoginView {
     /// the user to open it.
     emailed: Option<String>,
     hooks: PlatformHooks,
-    /// Importing a backup instead of signing in.
+    /// Restoring a backup instead of signing in.
     backup_open: bool,
     backup_passphrase: Entity<InputState>,
     backup_result: Option<(String, bool)>,
@@ -389,7 +394,7 @@ impl LoginView {
     fn can_sign_out_others(&self) -> bool {
         self.again
             .as_ref()
-            .is_none_or(|again| again.end == SessionEnd::DeviceRemoved)
+            .is_none_or(|again| again.end != SessionEnd::DeviceKept)
     }
 
     /// Stops a sign-in in progress and returns to the form.
@@ -1149,7 +1154,7 @@ impl Render for LoginView {
                     )
                     .when(self.again.is_none(), |d| {
                         d.child(
-                            link("login-import-backup", "Import a backup")
+                            link("login-import-backup", "Restore a backup")
                                 .self_center()
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.backup_open = !this.backup_open;
@@ -1164,20 +1169,14 @@ impl Render for LoginView {
                                     .gap_3()
                                     .child(
                                         div().t_small().text_color(palette.muted_foreground).child(
-                                            format!(
-                                                "A {} backup, opened with its passphrase, \
-                                                 or a Conversations or Cheogram backup \
-                                                 (.ceb) opened with that account's \
-                                                 password. Restart {} afterwards so \
-                                                 the accounts sign in.",
-                                                app_name(),
-                                                app_name()
-                                            ),
+                                            "Brings back your accounts and settings from a file \
+                                             saved in the settings of another device, or of this \
+                                             one before. This becomes a new device of yours.",
                                         ),
                                     )
                                     .child(text_field(
                                         "login-backup-passphrase",
-                                        "Backup passphrase, or the account password for a .ceb",
+                                        "Passphrase of the backup",
                                         &self.backup_passphrase,
                                         &palette,
                                         window,
@@ -1235,48 +1234,18 @@ fn way(
 }
 
 impl LoginView {
-    /// Reads a backup file the user picks into storage.
+    /// Restores a backup the user picks.
     fn import_backup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let passphrase = self.backup_passphrase.read(cx).value().to_string();
-        if passphrase.is_empty() {
-            self.backup_result = Some((
-                "Type the backup passphrase first, or the account password for a .ceb.".into(),
-                true,
-            ));
-            cx.notify();
-            return;
-        }
-        let picked = crate::pick_file(&self.hooks, "Import backup", cx);
-        cx.spawn_in(window, async move |this, cx| {
-            let picked = picked.await;
-            let _ = this.update_in(cx, |this, _window, cx| match picked {
-                Ok(Some(path)) => {
-                    let storage = this.chat.read(cx).storage().clone();
-                    let result = caelum_core::fs::read(&path)
-                        .map_err(anyhow::Error::from)
-                        .and_then(|file| {
-                            caelum_core::backup::import_any(&storage, &file, &passphrase)
-                        });
-                    this.backup_result = Some(match result {
-                        Ok(summary) => (
-                            format!(
-                                "Imported {}. Restart {} so the accounts sign in. {}",
-                                summary.accounts.join(", "),
-                                app_name(),
-                                summary.notes.join(" ")
-                            ),
-                            false,
-                        ),
-                        Err(e) => (format!("{e:#}"), true),
-                    });
+        let restored =
+            crate::settings::pick_backup(&self.hooks, self.chat.clone(), passphrase, window, cx);
+        cx.spawn(async move |this, cx| {
+            if let Some(result) = restored.await {
+                let _ = this.update(cx, |this, cx| {
+                    this.backup_result = Some(result);
                     cx.notify();
-                }
-                Ok(None) => {}
-                Err(e) => {
-                    this.backup_result = Some((format!("Could not open the file: {e:#}"), true));
-                    cx.notify();
-                }
-            });
+                });
+            }
         })
         .detach();
     }
@@ -1746,6 +1715,7 @@ mod tests {
         for (end, signs_out) in [
             (SessionEnd::DeviceKept, false),
             (SessionEnd::DeviceRemoved, true),
+            (SessionEnd::NotSignedInYet, true),
         ] {
             let (account, rx) = chat.update(&mut cx, |chat, cx| {
                 let user = "@ana:example.org";

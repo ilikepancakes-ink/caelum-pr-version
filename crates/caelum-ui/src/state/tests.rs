@@ -2510,3 +2510,44 @@ fn an_account_goes_by_its_name_once_it_has_one(cx: &mut TestAppContext) {
         }
     });
 }
+
+#[gpui::test]
+fn a_backup_brings_an_account_back_as_another_device(cx: &mut TestAppContext) {
+    let old = tempfile::tempdir().unwrap();
+    let storage = Storage::new(old.path(), false).unwrap();
+    let id = AccountId::generate(Protocol::Matrix);
+    let account = caelum_core::StoredAccount {
+        id: id.clone(),
+        protocol: Protocol::Matrix,
+        user_id: "@me:example.org".into(),
+        server: "https://example.org".into(),
+        needs_sign_in: false,
+    };
+    storage.save_account(account).unwrap();
+    let chat = cx.new(|cx| ChatState::new(storage.clone(), cx));
+    let room = ConversationId("!a:example.org".into());
+    chat.update(cx, |chat, cx| {
+        chat.set_draft((id.clone(), room.clone(), None), "still writing");
+        chat.set_twelve_hours(true, cx);
+    });
+    let file = caelum_core::backup::export(&storage, "correct horse").unwrap();
+
+    let new = tempfile::tempdir().unwrap();
+    let storage = Storage::new(new.path(), false).unwrap();
+    let chat = cx.new(|cx| ChatState::new(storage, cx));
+    chat.update(cx, |chat, cx| {
+        assert!(chat.restore_backup(&file, "wrong horse", cx).is_err());
+        assert!(chat.accounts.is_empty());
+        let said = chat.restore_backup(&file, "correct horse", cx).unwrap();
+        assert_eq!(said, "Restored @me:example.org.");
+        let restored = chat.accounts[0].id.clone();
+        assert_ne!(restored, id);
+        assert_eq!(chat.active_account.as_ref(), Some(&restored));
+        assert_eq!(chat.draft(&(restored, room, None)), Some("still writing"));
+        assert!(chat.twelve_hours());
+        let said = chat.restore_backup(&file, "correct horse", cx).unwrap();
+        assert_eq!(said, "Already signed in: @me:example.org.");
+        assert_eq!(chat.accounts.len(), 1);
+        chat.set_twelve_hours(false, cx);
+    });
+}
