@@ -13,6 +13,7 @@ use gpui::{
 };
 
 use super::{CaelumApp, MenuKind};
+use crate::i18n::{t, tr};
 use crate::icons::Icon;
 use crate::theme::{Palette, Type as _};
 use crate::widgets::MenuItem;
@@ -61,10 +62,15 @@ impl CaelumApp {
         };
         let mut items = Vec::new();
         if up {
-            items.push(step("space-up", Icon::ChevronUp, "Move up", true));
+            items.push(step("space-up", Icon::ChevronUp, t("row-move-up"), true));
         }
         if down {
-            items.push(step("space-down", Icon::ChevronDown, "Move down", false));
+            items.push(step(
+                "space-down",
+                Icon::ChevronDown,
+                t("row-move-down"),
+                false,
+            ));
         }
         items
     }
@@ -134,14 +140,14 @@ impl CaelumApp {
                 true => tag(
                     "row-favourite",
                     Icon::StarOff,
-                    "Remove from favourites",
+                    t("row-remove-favourite"),
                     ConversationTag::Favourite,
                     false,
                 ),
                 false => tag(
                     "row-favourite",
                     Icon::Star,
-                    "Add to favourites",
+                    t("row-add-favourite"),
                     ConversationTag::Favourite,
                     true,
                 ),
@@ -150,14 +156,14 @@ impl CaelumApp {
                 true => tag(
                     "row-low-priority",
                     Icon::ChevronsUp,
-                    "Back to normal priority",
+                    t("row-normal-priority"),
                     ConversationTag::LowPriority,
                     false,
                 ),
                 false => tag(
                     "row-low-priority",
                     Icon::ChevronsDown,
-                    "Low priority",
+                    t("row-low-priority"),
                     ConversationTag::LowPriority,
                     true,
                 ),
@@ -166,7 +172,7 @@ impl CaelumApp {
         items.push(MenuItem::action(
             "row-notify",
             Icon::Bell,
-            "Notifications…",
+            t("row-notifications"),
             self.turn_menu(MenuKind::RowNotify, cx),
         ));
         if self.can_leave(&conversation, cx) {
@@ -188,7 +194,7 @@ impl CaelumApp {
             return MenuItem::action(
                 "row-read",
                 Icon::CheckCheck,
-                "Mark as read",
+                t("row-mark-read"),
                 self.menu_action(cx, move |this, _, cx| {
                     this.chat
                         .update(cx, |chat, cx| chat.mark_conversation_read(&id, cx))
@@ -198,7 +204,7 @@ impl CaelumApp {
         MenuItem::action(
             "row-unread",
             Icon::CircleDot,
-            "Mark as unread",
+            t("row-mark-unread"),
             self.menu_action(cx, move |this, window, cx| {
                 let conversation = id.clone();
                 let chat = this.chat.read(cx);
@@ -221,16 +227,16 @@ impl CaelumApp {
             return Vec::new();
         };
         let levels = [
-            (NotifyLevel::Default, "Default"),
-            (NotifyLevel::All, "All messages"),
-            (NotifyLevel::Mentions, "Mentions only"),
-            (NotifyLevel::Off, "Off"),
+            (NotifyLevel::Default, t("notify-default")),
+            (NotifyLevel::All, t("notify-all")),
+            (NotifyLevel::Mentions, t("notify-mentions")),
+            (NotifyLevel::Off, t("notify-off")),
         ];
         let mut items = vec![
             MenuItem::action(
                 "row-notify-back",
                 Icon::ArrowLeft,
-                "Notifications",
+                t("notifications"),
                 self.turn_menu(MenuKind::Row, cx),
             ),
             MenuItem::Separator,
@@ -280,13 +286,13 @@ impl CaelumApp {
             MenuItem::danger(
                 "row-leave-confirm",
                 Icon::DoorOpen,
-                "Leave",
+                t("leave"),
                 self.row_action(ConversationCommand::LeaveConversation(id), cx),
             ),
             MenuItem::action(
                 "row-leave-cancel",
                 Icon::X,
-                "Cancel",
+                t("cancel"),
                 self.turn_menu(MenuKind::Row, cx),
             ),
         ]
@@ -295,27 +301,27 @@ impl CaelumApp {
     /// What leaving a conversation means, as a question.
     pub(super) fn leave_question(&self, conversation: &Conversation, cx: &gpui::App) -> String {
         let can = self.chat.read(cx).capabilities();
-        let name = &conversation.name;
-        let (which, whose) = match conversation.kind {
-            ConversationKind::Group => (name.clone(), "its"),
-            ConversationKind::Direct => (format!("your chat with {name}"), "their"),
+        let name = conversation.name.as_str();
+        let mut said = match conversation.kind {
+            ConversationKind::Group => tr!("leave-room-ask", name = name),
+            ConversationKind::Direct => tr!("leave-chat-ask", name = name),
         };
-        let everywhere = match can.leaves_everywhere {
-            true => " Your other devices leave it too.",
-            false => "",
-        };
-        let forgotten = match can.forgets_left_rooms {
-            true => " The earlier ones go too, on all your devices.",
-            false => "",
-        };
-        format!("Leave {which}? You will stop getting {whose} messages.{everywhere}{forgotten}")
+        for (so, also) in [
+            (can.leaves_everywhere, t("leave-everywhere")),
+            (can.forgets_left_rooms, t("leave-forgotten")),
+        ] {
+            if so {
+                said = format!("{said} {also}");
+            }
+        }
+        said
     }
 }
 
 /// The menu item that asks whether to leave a conversation.
 pub(super) fn leave_label(conversation: &Conversation) -> String {
     match conversation.kind {
-        ConversationKind::Group => format!("Leave {}…", conversation.name),
-        ConversationKind::Direct => "Leave this chat…".to_owned(),
+        ConversationKind::Group => tr!("leave-room", name = conversation.name.as_str()),
+        ConversationKind::Direct => t("leave-chat").to_owned(),
     }
 }

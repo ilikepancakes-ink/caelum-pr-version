@@ -5,6 +5,7 @@
 
 use std::cell::Cell;
 
+use crate::i18n::t;
 use chrono::{DateTime, Datelike as _, Local, TimeZone as _, Timelike as _};
 
 thread_local! {
@@ -43,6 +44,12 @@ pub(crate) fn format_time(ms: i64) -> String {
         .unwrap_or_default()
 }
 
+/// In the way `pattern` says, with the names of the user's language.
+fn written(at: DateTime<Local>, pattern: &str) -> String {
+    let names = crate::i18n::language().calendar();
+    at.format_localized(pattern, names).to_string()
+}
+
 /// The day, in full.
 pub(crate) fn format_day(ms: i64) -> String {
     local(ms)
@@ -62,22 +69,22 @@ fn days_ago(t: DateTime<Local>, now: DateTime<Local>) -> i64 {
     (now.date_naive() - t.date_naive()).num_days()
 }
 
-fn day_from(t: DateTime<Local>, now: DateTime<Local>) -> String {
-    match days_ago(t, now) {
-        0 => "Today".into(),
-        1 => "Yesterday".into(),
-        _ if t.year() == now.year() => t.format("%A, %B %-d").to_string(),
-        _ => t.format("%B %-d, %Y").to_string(),
+fn day_from(at: DateTime<Local>, now: DateTime<Local>) -> String {
+    match days_ago(at, now) {
+        0 => t("today").into(),
+        1 => t("yesterday").into(),
+        _ if at.year() == now.year() => written(at, t("date-long")),
+        _ => written(at, t("date-long-year")),
     }
 }
 
-fn brief_from(t: DateTime<Local>, now: DateTime<Local>) -> String {
-    match days_ago(t, now) {
-        0 => clock(t.hour(), t.minute()),
-        1 => "Yesterday".into(),
-        2..7 => t.format("%a").to_string(),
-        _ if t.year() == now.year() => t.format("%b %-d").to_string(),
-        _ => t.format("%b %Y").to_string(),
+fn brief_from(at: DateTime<Local>, now: DateTime<Local>) -> String {
+    match days_ago(at, now) {
+        0 => clock(at.hour(), at.minute()),
+        1 => t("yesterday").into(),
+        2..7 => written(at, "%a"),
+        _ if at.year() == now.year() => written(at, t("date-short")),
+        _ => written(at, t("date-short-year")),
     }
 }
 

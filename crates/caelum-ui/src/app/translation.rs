@@ -8,6 +8,9 @@ use caelum_core::Message;
 use gpui::{Context, InteractiveElement as _, ParentElement as _, Styled as _, div};
 
 use super::CaelumApp;
+#[cfg(not(target_family = "wasm"))]
+use crate::i18n::{Language, language};
+use crate::i18n::{t, tr};
 use crate::icons::{Icon, icon};
 use crate::theme::{Palette, Type as _};
 use crate::widgets::Button;
@@ -118,14 +121,13 @@ impl CaelumApp {
             return None;
         }
         let (text, about) = match &asked.state {
-            State::Translating => (None, "Translating…".to_owned()),
-            State::Downloading(megabytes) => (
-                None,
-                format!("Downloading what this language needs, {megabytes} MB…"),
-            ),
+            State::Translating => (None, t("translating").to_owned()),
+            State::Downloading(megabytes) => {
+                (None, tr!("translation-downloading", megabytes = *megabytes))
+            }
             State::Done { text, source } => (
                 Some(text.clone()),
-                format!("Translated from {}", language_name(source)),
+                tr!("translation-from", language = language_name(source)),
             ),
         };
         let muted = palette.muted_foreground;
@@ -136,8 +138,8 @@ impl CaelumApp {
         .debug_selector(|| "dismiss-translation".to_owned())
         .cursor_pointer()
         .text_color(palette.brand)
-        .child("Hide")
-        .accessibility_label("Hide the translation")
+        .child(t("translation-hide"))
+        .accessibility_label(t("translation-hide-label"))
         .on_click(cx.listener(move |this, _, _, cx| {
             this.translations.remove(&id);
             this.messages.remeasure(|m| m.id == id);
@@ -175,13 +177,11 @@ impl CaelumApp {
 fn why_not(problem: &caelum_translate::Problem) -> String {
     use caelum_translate::Problem;
     match problem {
-        Problem::UnknownLanguage => "Couldn’t tell which language this message is in.",
-        Problem::SameLanguage => "This message is in your language already.",
-        Problem::NoModel => "There is no translation into your language yet.",
-        Problem::Download => {
-            "Couldn’t download what this language needs. Check your connection and try again."
-        }
-        Problem::Failed => "Couldn’t translate this message.",
+        Problem::UnknownLanguage => t("translation-unknown"),
+        Problem::SameLanguage => t("translation-same"),
+        Problem::NoModel => t("translation-none"),
+        Problem::Download => t("translation-download-failed"),
+        Problem::Failed => t("translation-failed"),
     }
     .to_owned()
 }
@@ -190,7 +190,8 @@ fn why_not(problem: &caelum_translate::Problem) -> String {
 #[cfg(not(target_family = "wasm"))]
 fn language_name(tag: &str) -> String {
     match caelum_translate::language_name(tag) {
-        Some((english, _)) => english.to_owned(),
+        Some((english, _)) if language() == Language::En => english.to_owned(),
+        Some((_, native)) => native.to_owned(),
         None => tag.to_owned(),
     }
 }

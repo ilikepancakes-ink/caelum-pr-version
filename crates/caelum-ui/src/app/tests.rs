@@ -3190,9 +3190,15 @@ fn a_room_can_be_read_before_it_is_joined(cx: &mut TestAppContext) {
     };
     assert_eq!(
         menu(&mut cx, "m1"),
-        ["Open thread", "Copy text", "Copy link", "Forward"]
+        [
+            "Open thread",
+            "Copy text",
+            "Translate",
+            "Copy link",
+            "Forward"
+        ]
     );
-    assert_eq!(menu(&mut cx, "m2"), ["Copy text", "Copy link", "Forward"]);
+    assert_eq!(menu(&mut cx, "m2"), ["Copy text", "Translate", "Copy link", "Forward"]);
     app.update(&mut cx, |app, cx| app.close_message_menu(cx));
 
     // It is there while it is open, whatever the server lists.
@@ -4030,6 +4036,31 @@ fn the_menu_says_who_reacted(cx: &mut TestAppContext) {
     });
     choose("Back", &mut cx);
     assert!(menu_labels(&app, &mut cx).contains(&who));
+}
+
+/// Another language shows at once, and the next start keeps it.
+#[gpui::test]
+fn the_app_speaks_another_language(cx: &mut TestAppContext) {
+    use crate::i18n::{Language, language, set_language};
+    let (mut cx, app, _chat, _rx, dir, _id) = chat_fixture(cx);
+    let kind = |app: &CaelumApp, cx: &gpui::App| {
+        let room = &app.chat.read(cx).active().unwrap().conversations.items()[0];
+        super::row_menu::leave_label(room)
+    };
+    assert_eq!(app.read_with(&cx, |app, cx| kind(app, cx)), "Leave A…");
+    press(&mut cx, "open-settings");
+    press(&mut cx, "settings-page-This app");
+    app.update(&mut cx, |app, cx| {
+        app.chat
+            .update(cx, |chat, cx| chat.set_language(Language::De, cx))
+    });
+    draw(&mut cx);
+    assert_eq!(app.read_with(&cx, |app, cx| kind(app, cx)), "A verlassen …");
+    assert!(shown(&mut cx, "settings-page-Diese App").is_some());
+    set_language(Language::En);
+    let storage = Storage::new(dir.path(), false).unwrap();
+    let _again = cx.new(|cx| ChatState::new(storage, cx));
+    assert_eq!(language(), Language::De);
 }
 
 /// The menu offers to translate a message. The translation is under it until

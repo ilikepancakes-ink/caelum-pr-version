@@ -4,7 +4,9 @@
 //! What a group conversation is called, the same everywhere in an app: a
 //! room on Matrix, a group chat on XMPP.
 
-use caelum_core::Protocol;
+use caelum_core::{Presence, Protocol};
+
+use crate::i18n::t;
 
 /// The words for group conversations on a network.
 #[derive(Clone, Copy, Debug)]
@@ -13,7 +15,6 @@ pub struct Words {
     pub rooms: &'static str,
     /// The same, starting a label.
     pub capital: &'static str,
-    pub capitals: &'static str,
 }
 
 pub fn words(protocol: Protocol) -> Words {
@@ -22,13 +23,21 @@ pub fn words(protocol: Protocol) -> Words {
             room: "room",
             rooms: "rooms",
             capital: "Room",
-            capitals: "Rooms",
         },
         Protocol::Xmpp => Words {
             room: "group chat",
             rooms: "group chats",
             capital: "Group chat",
-            capitals: "Group chats",
         },
+    }
+}
+
+/// Whether someone is there.
+pub fn presence(presence: Presence) -> &'static str {
+    match presence {
+        Presence::Online => t("presence-online"),
+        Presence::Away => t("presence-away"),
+        Presence::Busy => t("presence-busy"),
+        Presence::Offline => t("presence-offline"),
     }
 }

@@ -900,6 +900,7 @@ impl Kept {
             crate::zoom::set_factor(factor);
         }
         crate::times::set_twelve_hours(display.twelve_hours);
+        crate::i18n::set_language(crate::i18n::Language::from_code(&display.language));
         if display.theme != Default::default() {
             crate::theme::choose(display.theme, cx);
         }
@@ -2336,12 +2337,8 @@ impl ChatState {
     pub(crate) fn set_language(&mut self, language: crate::i18n::Language, cx: &mut Context<Self>) {
         self.display.language = language.code().to_owned();
         self.save_display();
+        crate::i18n::set_language(language);
         cx.notify();
-    }
-
-    /// One interface string in the user's language.
-    pub(crate) fn t(&self, key: crate::i18n::Str) -> &'static str {
-        crate::i18n::t(self.language(), key)
     }
 
     pub(crate) fn theme(&self) -> crate::theme::ThemeChoice {
