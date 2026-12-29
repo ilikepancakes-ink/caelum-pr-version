@@ -818,15 +818,51 @@ async fn strangers_cannot_invite_or_show_pictures_where_the_user_forbids_it() {
 /// `unwanted`.
 async fn expect_lists(anemo: &Anemo, what: &str, wanted: &[(&str, [usize; 3])]) {
     anemo
-        .expect(what, |e| match e {
-            BackendEvent::Account(AccountEvent::PolicyLists(lists)) => {
-                let lists = lists.iter();
-                let lists: Vec<_> = lists
-                    .map(|l| (l.name.as_str(), [l.people, l.servers, l.rooms]))
-                    .collect();
-                (lists == wanted).then_some(())
+        .expect(what, |e| (lists_in(e)? == wanted).then_some(()))
+        .await
+}
+
+/// The names of the lists that `event` tells of, with how many people,
+/// servers and rooms are on each.
+fn lists_in(event: &BackendEvent) -> Option<Vec<(&str, [usize; 3])>> {
+    let BackendEvent::Account(AccountEvent::PolicyLists(lists)) = event else {
+        return None;
+    };
+    let on = lists
+        .iter()
+        .map(|l| (l.name.as_str(), [l.people, l.servers, l.rooms]));
+    Some(on.collect())
+}
+
+fn texts(messages: &[Message]) -> Vec<&str> {
+    let texts = messages.iter().filter(|m| m.kind == MessageKind::Text);
+    texts.map(|m| m.body.as_str()).collect()
+}
+
+/// Waits until the lists are as `wanted`, `room` shows the messages `shown`
+/// and `listed` accepts a conversation. A new rule changes all three, and
+/// they come in any order.
+async fn expect_ruled(
+    anemo: &Anemo,
+    what: &str,
+    wanted: &[(&str, [usize; 3])],
+    (room, shown): (&ConversationId, &[&str]),
+    listed: &dyn Fn(&caelum_core::Conversation) -> bool,
+) {
+    let (mut ruled, mut shows, mut lists) = (false, false, false);
+    anemo
+        .expect(what, |e| {
+            match e {
+                BackendEvent::Timeline(TimelineEvent::TimelineReset {
+                    conversation,
+                    messages,
+                }) if conversation == room => shows = texts(messages) == shown,
+                BackendEvent::Room(RoomEvent::ConversationsReset(list)) => {
+                    lists = list.iter().any(listed)
+                }
+                e => ruled = lists_in(e).map_or(ruled, |lists| lists == wanted),
             }
-            _ => None,
+            (ruled && shows && lists).then_some(())
         })
         .await
 }
@@ -892,9 +928,7 @@ async fn lists_say_whom_to_keep_away_from() {
     }
     let shows = async |what: &str, wanted: &[&str]| {
         expect_timeline(&anemo, what, &id, |messages| {
-            let texts = messages.iter().filter(|m| m.kind == MessageKind::Text);
-            let texts: Vec<_> = texts.map(|m| m.body.as_str()).collect();
-            (texts == wanted).then_some(())
+            (texts(messages) == wanted).then_some(())
         })
         .await
     };
@@ -920,11 +954,10 @@ async fn lists_say_whom_to_keep_away_from() {
     assert_eq!(other.members(members).await.unwrap().len(), 1);
 
     follow(list.room_id().as_str(), true);
-    expect_lists(&anemo, "the list", &[("Pests", [1, 0, 0])]).await;
-    let is_list = |c: &caelum_core::Conversation| c.joined() && c.policy_list;
     let list_id = ConversationId(list.room_id().to_string());
-    expect_listed(&anemo, "the room of the list", &list_id, Some(&is_list)).await;
-    shows("the others' messages", &["Hello"]).await;
+    let is_list = |c: &caelum_core::Conversation| c.id == list_id && c.joined() && c.policy_list;
+    let one = [("Pests", [1, 0, 0])];
+    expect_ruled(&anemo, "the list", &one, (&id, &["Hello"]), &is_list).await;
 
     // What they do later is kept away too.
     say(&theirs, "Buy that").await;
@@ -993,9 +1026,7 @@ async fn lists_say_whom_to_keep_away_from() {
     }
     let shows = async |what: &str, wanted: &[&str]| {
         expect_timeline(&anemo, what, &id, |messages| {
-            let texts = messages.iter().filter(|m| m.kind == MessageKind::Text);
-            let texts: Vec<_> = texts.map(|m| m.body.as_str()).collect();
-            (texts == wanted).then_some(())
+            (texts(messages) == wanted).then_some(())
         })
         .await
     };
@@ -1008,7 +1039,6 @@ async fn lists_say_whom_to_keep_away_from() {
     say(&theirs, "Last offer").await;
     expect_listed(&anemo, what, &id, Some(&two_of_the_friends)).await;
     rule("user", "pest", serde_json::json!({})).await;
-    expect_lists(&anemo, "a rule taken back", &[("Pests", [0, 0, 1])]).await;
     let all = [
         "Buy this",
         "Hello",
@@ -1018,12 +1048,14 @@ async fn lists_say_whom_to_keep_away_from() {
         "Hello?",
         "Last offer",
     ];
-    shows("everyone's messages again", &all).await;
     let everyones = |c: &caelum_core::Conversation| {
         let last = c.last_message.as_deref().unwrap_or_default();
-        c.unread == 6 && c.thread_unread.len() == 1 && last.ends_with("Last offer")
+        let unread = c.unread == 6 && c.thread_unread.len() == 1;
+        c.id == id && unread && last.ends_with("Last offer")
     };
-    expect_listed(&anemo, "all that is unread", &id, Some(&everyones)).await;
+    let what = "all messages, once the rule is taken back";
+    let left = [("Pests", [0, 0, 1])];
+    expect_ruled(&anemo, what, &left, (&id, &all), &everyones).await;
     anemo.handle.send(AccountCommand::FollowPolicyList {
         list: list_id.0,
         follow: false,
