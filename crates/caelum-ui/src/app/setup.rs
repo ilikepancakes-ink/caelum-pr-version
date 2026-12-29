@@ -426,9 +426,9 @@ impl CaelumApp {
         let weak_chat = chat.downgrade();
         let weak_app = cx.weak_entity();
         list.set_scroll_handler(move |event, _window, cx| {
-            // Near the top: fetch older history.
-            if event.is_scrolled
-                && event.visible_range.start <= 2
+            // Near the top: fetch older history. Messages that do not fill
+            // the list are at its end as well, and never count as scrolled.
+            if event.visible_range.start <= 2
                 && let Some(chat) = weak_chat.upgrade()
             {
                 chat.update(cx, |chat, cx| chat.load_older(cx));

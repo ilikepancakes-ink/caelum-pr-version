@@ -799,9 +799,36 @@ impl CaelumApp {
             .child(empty_state(glyph, title, text, Vec::new(), palette))
     }
 
+    /// Whether older messages are to load for the list to fill. Without
+    /// enough of them it does not scroll, and scrolling is what loads more.
+    fn wants_older(&self, cx: &gpui::App) -> bool {
+        let chat = self.chat.read(cx);
+        !self.messages.past
+            && self.messages.leaves_room()
+            && chat.error.is_none()
+            && chat
+                .place()
+                .is_some_and(|place| self.messages.is_of(&place))
+            && chat.active().is_some_and(|account| {
+                let open = chat.active_conversation.as_ref();
+                let open = open.and_then(|id| account.conversations.get(id));
+                open.is_some_and(|conversation| !conversation.pending())
+            })
+            && chat
+                .active_timeline()
+                .is_some_and(|t| !t.at_start && !t.loading_older)
+    }
+
+    fn load_to_fill(&mut self, cx: &mut Context<Self>) {
+        let loaded = self.chat.read(cx).active_timeline().map_or(0, |t| t.len());
+        if self.wants_older(cx) && self.messages.tries_to_fill(loaded) {
+            self.chat.update(cx, |chat, cx| chat.load_older(cx));
+        }
+    }
+
     /// Notes, once the list is drawn, whether the first unread message is
     /// out of sight above, or the newest below. Both have a button that goes
-    /// there.
+    /// there. Loads older messages if there is room for them.
     fn look_around(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let app = cx.entity().downgrade();
         let sight = self.messages.unread_sight.clone();
@@ -812,6 +839,12 @@ impl CaelumApp {
                 let Some(app) = app.upgrade() else {
                     return;
                 };
+                if app.read(cx).wants_older(cx) {
+                    let app = app.clone();
+                    window.defer(cx, move |_, cx| {
+                        app.update(cx, |this, cx| this.load_to_fill(cx))
+                    });
+                }
                 let messages = &app.read(cx).messages;
                 let shows = messages.unread_above().is_some();
                 let away = messages.ends_below() && !messages.away_from_end;

@@ -262,11 +262,7 @@ pub fn unread() -> [BackendEvent; 3] {
         conversation: rust_room(),
         messages,
     };
-    let loaded = TimelineEvent::HistoryPageFinished {
-        conversation: rust_room(),
-        thread: None,
-        error: None,
-    };
+    let loaded = TimelineEvent::HistoryExhausted(rust_room());
     [read, reset, loaded].map(BackendEvent::Timeline)
 }
 

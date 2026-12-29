@@ -13,6 +13,10 @@ use web_time::Instant;
 
 use crate::state::Place;
 
+/// How often in a row to ask for older messages that fill the list, when none
+/// came.
+const TRIES_TO_FILL: u8 = 3;
+
 /// What the list shows, kept beside its scroll position so that a change
 /// only touches the rows it is about.
 pub(super) struct MessageList {
@@ -47,6 +51,9 @@ pub(super) struct MessageList {
     pub past: bool,
     /// Messages that arrived while the conversation was open, and when.
     pub arrived: HashMap<String, Instant>,
+    /// How many messages there were when older ones were last asked for to
+    /// fill the list, and how often they were with that many.
+    filling: (usize, u8),
 }
 
 /// Whether the user has the "New messages" line in sight.
@@ -120,6 +127,7 @@ impl MessageList {
             missed: 0,
             past: false,
             arrived: HashMap::new(),
+            filling: (0, 0),
         }
     }
 
@@ -128,6 +136,7 @@ impl MessageList {
         self.shown.clear();
         self.open_changes.clear();
         self.unread_pending = None;
+        self.filling = (0, 0);
         self.list.reset(0);
     }
 
@@ -264,6 +273,23 @@ impl MessageList {
         let last = self.shown.len().checked_sub(1);
         !self.list.is_following_tail()
             && last.is_some_and(|last| self.list.item_is_below_viewport(last) == Some(true))
+    }
+
+    /// Whether the messages leave room in the list, as it was last drawn:
+    /// then there is nothing to scroll.
+    pub fn leaves_room(&self) -> bool {
+        self.list.max_offset_for_scrollbar().y <= px(0.)
+    }
+
+    /// Whether to ask for older messages to fill the list, with `loaded` of
+    /// them there. Gives up once that brought none a few times.
+    pub fn tries_to_fill(&mut self, loaded: usize) -> bool {
+        if self.filling.0 != loaded {
+            self.filling = (loaded, 0);
+        }
+        let tries = &mut self.filling.1;
+        *tries = tries.saturating_add(1);
+        *tries <= TRIES_TO_FILL
     }
 
     /// The shown message with this id.

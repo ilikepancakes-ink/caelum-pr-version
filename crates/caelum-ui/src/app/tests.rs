@@ -2192,8 +2192,9 @@ fn an_older_message_is_loaded_to_be_shown(cx: &mut TestAppContext) {
         m.event_id = Some(event.into());
         m
     };
-    let load = |cx: &mut VisualTestContext, messages: Vec<Message>, end: bool| {
+    let load = |cx: &mut VisualTestContext, mut messages: Vec<Message>, end: bool| {
         let conversation = conversation.clone();
+        messages.extend(enough_to_scroll(100));
         chat.update(cx, |chat, cx| {
             let reset = TimelineEvent::TimelineReset {
                 conversation: conversation.clone(),
@@ -6339,6 +6340,85 @@ fn a_direct_chat_that_is_a_room_can_be_left(cx: &mut TestAppContext) {
     assert!(can(Protocol::Matrix) && !can(Protocol::Xmpp));
 }
 
+/// Messages of this time that fill the window, so that no more load by
+/// themselves.
+fn enough_to_scroll(at: i64) -> impl Iterator<Item = Message> {
+    (0..60).map(move |n| Message::text(format!("filler{n}"), "@bo:example.org", "Hm", at))
+}
+
+/// Messages too few to scroll load more by themselves, as scrolling would.
+#[gpui::test]
+fn history_loads_until_it_fills_the_window(cx: &mut TestAppContext) {
+    let (mut cx, app, chat, rx, _dir, id) = chat_fixture(cx);
+    let room = ConversationId("!a:example.org".into());
+    let load = |cx: &mut VisualTestContext, count: usize, error: Option<&str>| {
+        let messages = (100 - count..100)
+            .map(|n| Message::text(format!("m{n}"), "@bo:example.org", "Hi", n as i64))
+            .collect();
+        chat.update(cx, |chat, cx| {
+            let reset = TimelineEvent::TimelineReset {
+                conversation: room.clone(),
+                messages,
+            };
+            let page = TimelineEvent::HistoryPageFinished {
+                conversation: room.clone(),
+                thread: None,
+                error: error.map(str::to_owned),
+            };
+            for event in [reset, page] {
+                chat.apply_test_event(id.clone(), BackendEvent::Timeline(event), cx);
+            }
+        });
+        for _ in 0..3 {
+            draw(cx);
+        }
+    };
+    let asked = |rx: &async_channel::Receiver<BackendCommand>| {
+        conversation_commands(rx)
+            .iter()
+            .filter(|command| matches!(command, ConversationCommand::LoadOlder(_)))
+            .count()
+    };
+    let scroll_up = |cx: &mut VisualTestContext| {
+        let position = app
+            .read_with(cx, |app, _| app.messages.list.viewport_bounds())
+            .center();
+        cx.simulate_event(gpui::ScrollEvent {
+            position,
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(40.))),
+            ..Default::default()
+        });
+        draw(cx);
+    };
+    load(&mut cx, 1, None);
+    assert_eq!(asked(&rx), 1);
+    load(&mut cx, 2, None);
+    assert_eq!(asked(&rx), 1, "goes on while there is room");
+    // Pages may bring nothing, as without a connection.
+    load(&mut cx, 2, None);
+    assert_eq!(asked(&rx), 1);
+    load(&mut cx, 2, None);
+    assert_eq!(asked(&rx), 1);
+    load(&mut cx, 2, None);
+    assert_eq!(asked(&rx), 0, "but not forever");
+    // The user can still ask, though there is nothing to scroll.
+    scroll_up(&mut cx);
+    assert_eq!(asked(&rx), 1);
+    load(&mut cx, 3, Some("No connection"));
+    assert_eq!(asked(&rx), 0, "a failure is not repeated");
+    chat.update(&mut cx, |chat, _| chat.error = None);
+    load(&mut cx, 80, None);
+    assert_eq!(asked(&rx), 0, "they fill the window");
+    // At the start there are no more.
+    chat.update(&mut cx, |chat, cx| {
+        let event = TimelineEvent::HistoryExhausted(room.clone());
+        chat.apply_test_event(id.clone(), BackendEvent::Timeline(event), cx);
+    });
+    load(&mut cx, 1, None);
+    scroll_up(&mut cx);
+    assert_eq!(asked(&rx), 0);
+}
+
 /// A room whose messages the user has not read, `read` of them on top. The
 /// backend says what was read as it opens, as Matrix does.
 fn unread_room(
@@ -6430,7 +6510,12 @@ fn no_button_leads_to_messages_the_user_answered(cx: &mut TestAppContext) {
     let room = ConversationId("!b:example.org".into());
     let arrive = |cx: &mut VisualTestContext, answered: bool| {
         let conversation = room.clone();
-        let mut messages = vec![Message::text("n1", "@bo:example.org", "Tea?", 1)];
+        let mut messages = vec![Message::text(
+            "n1",
+            "@bo:example.org",
+            "Tea?\n".repeat(200),
+            1,
+        )];
         if answered {
             let mut own = Message::text("n2", "@me:example.org", "Yes", 2);
             own.own = true;
@@ -6579,7 +6664,8 @@ fn a_quote_leads_to_the_message_it_is_of(cx: &mut TestAppContext) {
         });
         m
     };
-    let load = |cx: &mut VisualTestContext, messages: Vec<Message>| {
+    let load = |cx: &mut VisualTestContext, mut messages: Vec<Message>| {
+        messages.splice(0..0, enough_to_scroll(0));
         chat.update(cx, |chat, cx| {
             let (conversation, thread, error) = (room.clone(), None, None);
             let reset = TimelineEvent::TimelineReset {
