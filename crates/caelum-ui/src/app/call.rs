@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use caelum_call::View;
-use caelum_core::{KeyTrust, Voucher, format_duration};
+use caelum_core::{CallKind, KeyTrust, Voucher, format_duration};
 use gpui::{
     AnyElement, App, Context, Entity, Hsla, InteractiveElement as _, IntoElement, ObjectFit,
     ParentElement as _, Render, RenderImage, Styled as _, StyledImage as _, Subscription, Task,
@@ -735,6 +735,9 @@ impl CallView {
                             d.items_center().justify_center().child(
                                 div().t_body().text_color(palette.muted_foreground).child(
                                     match call.phase {
+                                        Phase::On if call.rang => {
+                                            "It rang for everyone. Nobody else is here yet.".into()
+                                        }
                                         Phase::On => "Nobody else is here yet.".to_owned(),
                                         _ => stands.clone(),
                                     },
@@ -907,7 +910,7 @@ impl CaelumApp {
                 "Join",
                 ButtonKind::Primary,
                 palette,
-                cx.listener(|this, _, _, cx| this.call(false, false, cx)),
+                cx.listener(|this, _, _, cx| this.call(false, CallKind::Usual, cx)),
             )
             .into_any_element()
         });
@@ -1074,10 +1077,10 @@ impl CaelumApp {
     }
 
     /// Calls who the open conversation is with.
-    pub(super) fn call(&mut self, video: bool, legacy: bool, cx: &mut Context<Self>) {
+    pub(super) fn call(&mut self, video: bool, kind: CallKind, cx: &mut Context<Self>) {
         self.stop_audio(cx);
         self.chat
-            .update(cx, |chat, cx| chat.start_call(video, legacy, cx));
+            .update(cx, |chat, cx| chat.start_call(video, kind, cx));
     }
 
     /// Whether the open conversation offers to call.

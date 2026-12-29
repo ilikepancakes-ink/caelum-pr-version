@@ -15,8 +15,8 @@ use std::time::Duration;
 
 use caelum_call::testing::{Phone, call_each_other, calls_are_kept, until};
 use caelum_core::{
-    AccountCommand, AccountId, BackendEvent, CallEvent, ConversationCommand, ConversationId,
-    LoginRequest, MessageCommand, Protocol, RoomCommand, RoomEvent, StartMode,
+    AccountCommand, AccountId, BackendEvent, CallEvent, CallKind, ConversationCommand,
+    ConversationId, LoginRequest, MessageCommand, Protocol, RoomCommand, RoomEvent, StartMode,
 };
 use common::{Anemo, login};
 
@@ -152,7 +152,9 @@ async fn two_people_call_each_other() {
     let laptop = Person::sign_in(&name, false).await;
     reads(&laptop, &ann, &room).await;
     let mut phones = [ann.phone(), bob.phone(), laptop.phone()];
-    phones.iter_mut().for_each(|phone| phone.legacy = true);
+    phones
+        .iter_mut()
+        .for_each(|phone| phone.kind = CallKind::Legacy);
     call_each_other(&mut phones, room.clone(), room.clone()).await;
     for person in [&ann, &bob, &laptop] {
         calls_are_kept(&person.anemo.handle, &person.anemo.events, room.clone()).await;
@@ -312,7 +314,9 @@ async fn a_call_shows_in_the_profile() {
     };
 
     let mut phones = [ann.phone(), bob.phone()];
-    phones.iter_mut().for_each(|phone| phone.legacy = true);
+    phones
+        .iter_mut()
+        .for_each(|phone| phone.kind = CallKind::Legacy);
     phones[0].call(room.clone());
     until("ringing", &mut phones, |p| p[1].rings()).await;
     phones[1].accept();
@@ -405,6 +409,44 @@ async fn who_says_so_with_sticky_events_is_in_the_call() {
         for person in [ann, bob] {
             person.anemo.stop().await;
         }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a homeserver with a media server"]
+async fn a_whole_group_rings() {
+    let servers = with_media_servers();
+    let server = servers.first().expect("a homeserver");
+    let ann = Person::sign_in_at(server, &unique("ann"), true).await;
+    let bob = Person::sign_in_at(server, &unique("bob"), true).await;
+    let cat = Person::sign_in_at(server, &unique("cat"), true).await;
+    ann.anemo.handle.send(RoomCommand::CreateRoom {
+        name: "Friends".into(),
+        private: true,
+        invite: vec![bob.user.clone(), cat.user.clone()],
+        space: None,
+    });
+    let ready = |e: &BackendEvent| match e {
+        BackendEvent::Room(RoomEvent::ConversationReady(id)) => Some(id.clone()),
+        _ => None,
+    };
+    let room = ann.anemo.expect("the new room", ready).await;
+    join(&bob, &room).await;
+    join(&cat, &room).await;
+
+    let mut phones = [ann.phone(), bob.phone(), cat.phone()];
+    phones[0].kind = CallKind::RingAll;
+    phones[0].call(room.clone());
+    until("both to ring", &mut phones, |p| {
+        p[1].rings() && p[2].rings()
+    })
+    .await;
+    phones[1].decline();
+    phones[2].accept();
+    until("two to talk", &mut phones, |p| p[0].hears() && p[2].hears()).await;
+    assert_eq!(phones[0].ended(), None);
+    for person in [ann, bob, cat] {
+        person.anemo.stop().await;
     }
 }
 

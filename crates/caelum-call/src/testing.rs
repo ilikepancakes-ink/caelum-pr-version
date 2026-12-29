@@ -11,8 +11,9 @@ use std::time::Duration;
 
 use async_channel::Receiver;
 use caelum_core::{
-    AccountHandle, AccountId, BackendEvent, CallCommand, CallEnd, CallEvent, CallId, CallOutcome,
-    CallRecord, ConversationCommand, ConversationId, Message, MessageKind, TimelineEvent,
+    AccountHandle, AccountId, BackendEvent, CallCommand, CallEnd, CallEvent, CallId, CallKind,
+    CallOutcome, CallRecord, ConversationCommand, ConversationId, Message, MessageKind,
+    TimelineEvent,
 };
 
 use crate::picture::{Camera, I420, Listen};
@@ -133,7 +134,7 @@ pub struct Phone {
     pub relayed: bool,
     pub id: Option<CallId>,
     /// It calls by the older kind of call.
-    pub legacy: bool,
+    pub kind: CallKind,
     /// This side called.
     calls: bool,
     camera: bool,
@@ -155,7 +156,7 @@ impl Phone {
             events: Vec::new(),
             relayed: false,
             id: None,
-            legacy: false,
+            kind: CallKind::Usual,
             calls: false,
             camera: false,
             screen: false,
@@ -172,7 +173,7 @@ impl Phone {
             call,
             conversation,
             video: false,
-            legacy: self.legacy,
+            kind: self.kind,
         });
     }
 

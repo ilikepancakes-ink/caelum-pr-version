@@ -191,10 +191,12 @@ spec features and MSCs one by one.
   your encrypted chats, so that only verified ones read what you send.
 - **Group calls** in rooms (MatrixRTC, as in Element Call), where your
   homeserver has a media server. A bar over the conversation says who is in
-  one, with a button to join. What you say and show is encrypted for the
-  others in the call, and the media server cannot hear it in an encrypted
-  room. Your camera goes out in up to three sizes, so someone with a slow
-  connection makes the picture smaller only for themselves.
+  one, with a button to join. Starting one notifies the others, or rings for
+  them all if you choose so and may mention `@room` there. What you say and
+  show is encrypted for the others in the call, and the media server cannot
+  hear it in an encrypted room. Your camera goes out in up to three sizes, so
+  someone with a slow connection makes the picture smaller only for
+  themselves.
 - What notifies you follows the account's push rules, which your other clients
   share. **Settings → Notifications** changes their defaults and the keywords that
   notify you, whether each kind of message makes a sound and is highlighted

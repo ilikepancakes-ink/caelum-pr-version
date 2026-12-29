@@ -197,10 +197,11 @@ pub(super) async fn find(room: &Room) -> Result<Found> {
         futures_util::join!(transport, others(room), room.latest_encryption_state());
     let levels = room.power_levels_or_default().await;
     Ok(Found {
-        others: others?.len(),
+        others: others?,
         two: between_two(room).await,
         direct: room.direct_targets_length() > 0,
         may: levels.user_can_send_state(own, StateEventType::CallMember),
+        may_all: levels.user_can_trigger_room_notification(own),
         encrypted: encryption.into_anyhow()?.is_encrypted(),
         transport,
     })

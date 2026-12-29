@@ -81,6 +81,19 @@ pub struct CallDescription {
     pub sdp: String,
 }
 
+/// How the user calls the people of a conversation.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CallKind {
+    /// Rings the other one of two, and only tells a group.
+    #[default]
+    Usual,
+    /// Rings everyone in a group, for those who may
+    /// ([`crate::RoomSettings::can_notify_all`]).
+    RingAll,
+    /// By the older calls between two ([`crate::Capabilities::legacy_calls`]).
+    Legacy,
+}
+
 /// Why a call ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CallEnd {

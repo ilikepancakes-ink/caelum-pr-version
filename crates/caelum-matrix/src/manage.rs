@@ -997,6 +997,7 @@ fn settings(
             .map(|id| id.to_string())
             .collect(),
         can_pin: can(StateEventType::RoomPinnedEvents),
+        can_notify_all: levels.user_can_trigger_room_notification(own),
         own_power: power(levels.for_user(own)),
         kick_power: levels.kick.into(),
         ban_power: levels.ban.into(),

@@ -3,7 +3,7 @@
 
 //! What the UI asks backends to do.
 
-use crate::call::{CallDescription, CallId, IceCandidate};
+use crate::call::{CallDescription, CallId, CallKind, IceCandidate};
 use crate::model::*;
 
 /// Something the UI asks a backend to do.
@@ -86,9 +86,7 @@ pub enum CallCommand {
         call: CallId,
         conversation: ConversationId,
         video: bool,
-        /// Call by the older calls between two (see
-        /// [`crate::Capabilities::legacy_calls`]).
-        legacy: bool,
+        kind: CallKind,
     },
     /// Take an incoming call.
     Accept(CallId),

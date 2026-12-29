@@ -72,7 +72,7 @@ crate::backend::groups!(BackendEvent {
 pub enum CallEvent {
     /// Someone calls. It rings until `Ended`.
     Incoming(IncomingCall),
-    /// The other side rings.
+    /// The other side rings, or everyone in a group does.
     Ringing(CallId),
     /// A call between two that this side started or accepted is to connect,
     /// with the help of these servers. The one who started it offers.

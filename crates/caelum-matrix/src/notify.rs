@@ -19,7 +19,6 @@ use matrix_sdk::notification_settings::{
 use matrix_sdk::ruma::api::client::push::set_pushrule_actions;
 use matrix_sdk::ruma::events::room::member::MembershipState;
 use matrix_sdk::ruma::events::room::message::Relation;
-use matrix_sdk::ruma::events::rtc::notification::NotificationType;
 use matrix_sdk::ruma::events::{
     AnyStrippedStateEvent, AnySyncMessageLikeEvent, AnySyncTimelineEvent,
 };
@@ -484,13 +483,14 @@ pub async fn describe_event(
         return None;
     }
     // One that still rings does so by itself (see `calls`).
-    let missed = crate::calls::rang(raw);
+    let rings = crate::calls::rings_here(room, raw).await;
+    let missed = crate::calls::rang(raw).filter(|_| rings);
     if missed.is_some() && !missed::unanswered(room, &event, own).await {
         return None;
     }
     let text = match missed {
         Some(call) => call.text(false),
-        None => event_text(&event, raw)?,
+        None => event_text(&event, raw, rings)?,
     };
     let (sender, mut avatar) = member_profile(room, event.sender()).await;
     if !direct && crate::strangers::hides_pictures_in(room).await {
@@ -515,8 +515,12 @@ pub async fn describe_event(
 }
 
 /// What a notifying event says, or `None` to stay quiet about it. Calls ring
-/// by themselves (see `calls`).
-fn event_text(event: &AnySyncTimelineEvent, raw: &Raw<AnySyncTimelineEvent>) -> Option<String> {
+/// by themselves (see `calls`), where the event has them do so.
+fn event_text(
+    event: &AnySyncTimelineEvent,
+    raw: &Raw<AnySyncTimelineEvent>,
+    rings: bool,
+) -> Option<String> {
     let AnySyncTimelineEvent::MessageLike(event) = event else {
         return None;
     };
@@ -545,10 +549,7 @@ fn event_text(event: &AnySyncTimelineEvent, raw: &Raw<AnySyncTimelineEvent>) -> 
             "Poll".to_owned()
         }
         AnySyncMessageLikeEvent::RtcNotification(call) => {
-            let call = call.as_original()?;
-            if call.content.notification_type != NotificationType::Notification {
-                return None;
-            }
+            call.as_original().filter(|_| !rings)?;
             "Started a call".to_owned()
         }
         _ => return None,

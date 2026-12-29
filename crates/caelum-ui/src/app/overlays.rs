@@ -8,8 +8,8 @@ use crate::dialog::dialog;
 use crate::widgets::Button;
 use crate::zoom::px;
 use caelum_core::{
-    AccountCommand, AccountId, Conversation, ConversationId, ConversationKind, OwnPresence,
-    Protocol,
+    AccountCommand, AccountId, CallKind, Conversation, ConversationId, ConversationKind,
+    OwnPresence, Protocol,
 };
 use gpui::{
     AnyElement, Context, Entity, Focusable as _, FontWeight, InteractiveElement as _, IntoElement,
@@ -367,15 +367,47 @@ impl CaelumApp {
     }
 
     pub(super) fn call_menu(&self, cx: &Context<Self>) -> Vec<MenuItem> {
-        let item = |id: &'static str, shows, label: &'static str, video, legacy| {
-            let call = self.menu_action(cx, move |this, _, cx| this.call(video, legacy, cx));
+        let item = |id: &'static str, shows, label: &'static str, video, kind| {
+            let call = self.menu_action(cx, move |this, _, cx| this.call(video, kind, cx));
             MenuItem::action(id, shows, label, call)
         };
         let mut items = vec![
-            item("call-voice", Icon::Phone, "Voice call", false, false),
-            item("call-video", Icon::Video, "Video call", true, false),
+            item(
+                "call-voice",
+                Icon::Phone,
+                "Voice call",
+                false,
+                CallKind::Usual,
+            ),
+            item(
+                "call-video",
+                Icon::Video,
+                "Video call",
+                true,
+                CallKind::Usual,
+            ),
         ];
-        if self.chat.read(cx).offers_legacy_calls() {
+        let chat = self.chat.read(cx);
+        if chat.can_ring_all() {
+            items.extend([
+                MenuItem::Separator,
+                item(
+                    "call-all-voice",
+                    Icon::Phone,
+                    "Voice call, ring everyone",
+                    false,
+                    CallKind::RingAll,
+                ),
+                item(
+                    "call-all-video",
+                    Icon::Video,
+                    "Video call, ring everyone",
+                    true,
+                    CallKind::RingAll,
+                ),
+            ]);
+        }
+        if chat.offers_legacy_calls() {
             items.extend([
                 MenuItem::Separator,
                 item(
@@ -383,14 +415,14 @@ impl CaelumApp {
                     Icon::Phone,
                     "Legacy voice call",
                     false,
-                    true,
+                    CallKind::Legacy,
                 ),
                 item(
                     "call-legacy-video",
                     Icon::Video,
                     "Legacy video call",
                     true,
-                    true,
+                    CallKind::Legacy,
                 ),
             ]);
         }

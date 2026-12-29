@@ -11,7 +11,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use caelum_core::{
-    CallEnd, CallEvent, CallId, CallKey, CallMember, ConversationId, IncomingCall, MediaRoom,
+    CallEnd, CallEvent, CallId, CallKey, CallKind, CallMember, ConversationId, IncomingCall,
+    MediaRoom,
 };
 use matrix_sdk::ruma::serde::Base64;
 use matrix_sdk::ruma::serde::base64::Standard;
@@ -262,6 +263,17 @@ pub(super) fn is_notice(kind: &str) -> bool {
     [NOTICE, NOTICE_STABLE, DECLINE, DECLINE_STABLE].contains(&kind)
 }
 
+/// Whether what a [`NOTICE`] says has the user's devices ring. As for messages,
+/// not everyone may address a whole room (`to_all`).
+pub(super) fn rings(content: &Value, own: &UserId, to_all: bool) -> bool {
+    let mentions = &content["m.mentions"];
+    let named = || {
+        let users = mentions["user_ids"].as_array();
+        users.is_some_and(|users| users.iter().any(|user| *user == own.as_str()))
+    };
+    content["notification_type"] == "ring" && (mentions["room"] == true && to_all || named())
+}
+
 /// An event that rings, or that says someone does not want to be in the
 /// call.
 #[derive(Clone, Debug)]
@@ -277,13 +289,15 @@ pub(super) struct Notice {
     pub age: i64,
     /// The room is a chat between two.
     pub two: bool,
+    /// The sender may address everyone in the room at once.
+    pub may_all: bool,
 }
 
 /// What a room and the homeserver have for a call.
 #[derive(Clone, Debug)]
 pub(super) struct Found {
     /// Everyone else in the room.
-    pub others: usize,
+    pub others: Vec<OwnedUserId>,
     /// It is a chat between two.
     pub two: bool,
     /// It is marked as a chat with someone, where the user can choose a legacy
@@ -291,6 +305,8 @@ pub(super) struct Found {
     pub direct: bool,
     /// The user may say in the room's state that they are in a call.
     pub may: bool,
+    /// The user may address everyone in the room at once.
+    pub may_all: bool,
     pub encrypted: bool,
     /// The homeserver's media server.
     pub transport: Option<Transport>,
@@ -333,6 +349,8 @@ impl Told {
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Do {
     Tell(CallEvent),
+    /// Say what did not work in a call that goes on.
+    Warn(String),
     /// Find out what there is for a call, answered by [`Calls::found`].
     Find {
         call: CallId,
@@ -425,13 +443,15 @@ struct Call {
     room: OwnedRoomId,
     stage: Stage,
     video: bool,
-    /// The user chose to call without a media server.
-    legacy: bool,
+    /// How the user chose to call.
+    kind: CallKind,
     /// The other side called.
     incoming: bool,
     /// The room is a chat between two, so the call is over once the other
     /// one is gone.
     two: bool,
+    /// Whom calling is meant for, where it is not the whole room.
+    named: Vec<OwnedUserId>,
     encrypted: bool,
     /// The event it rings by, the user's own or another's.
     notice: Option<OwnedEventId>,
@@ -456,9 +476,10 @@ impl Call {
             room,
             stage,
             video,
-            legacy: false,
+            kind: CallKind::Usual,
             incoming: matches!(stage, Stage::Ringing { .. }),
             two: false,
+            named: Vec::new(),
             encrypted: true,
             notice: None,
             calling: None,
@@ -475,6 +496,11 @@ impl Call {
 
     fn joined(&self) -> bool {
         matches!(self.stage, Stage::Entering | Stage::In)
+    }
+
+    /// Calling rings a whole group.
+    fn rings_all(&self) -> bool {
+        self.kind == CallKind::RingAll && !self.two
     }
 }
 
@@ -572,14 +598,14 @@ impl Calls {
     }
 
     /// The user calls, or joins the call that goes on.
-    pub fn start(&mut self, id: CallId, room: OwnedRoomId, video: bool, legacy: bool) {
+    pub fn start(&mut self, id: CallId, room: OwnedRoomId, video: bool, kind: CallKind) {
         // Joining what rings is taking it.
         let ringing = self.in_room(&room, |call| matches!(call.stage, Stage::Ringing { .. }));
         for ringing in ringing {
             self.end(&ringing, CallEnd::Elsewhere);
         }
         let mut call = Call::new(room.clone(), Stage::Preparing, video);
-        call.legacy = legacy;
+        call.kind = kind;
         self.calls.insert(id.clone(), call);
         self.todo.push(Do::Find { call: id, room });
     }
@@ -636,11 +662,11 @@ impl Calls {
             Ok(found) => found,
             Err(why) => return self.fail(id, &why),
         };
-        if found.others == 0 {
+        if found.others.is_empty() {
             return self.fail(id, "Nobody else is in this chat.");
         }
-        if call.legacy {
-            if found.others > 1 {
+        if call.kind == CallKind::Legacy {
+            if found.others.len() > 1 {
                 return self.fail(id, "Legacy calls are only between two.");
             }
             let (room, video) = (call.room.clone(), call.video);
@@ -660,13 +686,21 @@ impl Calls {
         let transport =
             (found.transport).or_else(|| there.iter().find_map(|member| member.transport.clone()));
         // Whoever is called can be called otherwise.
-        let hint = match !call.incoming && there.is_empty() && found.direct && found.others == 1 {
-            true => " A legacy call may work.",
-            false => "",
-        };
+        let hint =
+            match !call.incoming && there.is_empty() && found.direct && found.others.len() == 1 {
+                true => " A legacy call may work.",
+                false => "",
+            };
+        call.two = found.two;
+        // Whoever may not address the room can name the one it is about.
+        if found.two && !found.may_all {
+            call.named = found.others;
+        }
+        if call.rings_all() && !found.may_all {
+            return self.fail(id, "This room does not let you ring everyone.");
+        }
         match transport {
             Some(transport) if found.may => {
-                call.two = found.two;
                 call.encrypted = found.encrypted;
                 call.own = Some(transport.clone());
                 self.ask(id, transport, true);
@@ -769,15 +803,19 @@ impl Calls {
         let (own, device) = (&self.own, &self.device);
         let alone = !(self.rooms.get(&call.room).into_iter().flatten())
             .any(|member| member.user != *own || member.device != *device);
-        // Whoever is first lets the others know.
-        if alone && !call.incoming {
+        // Whoever is first lets the others know. To ring them all, someone may
+        // have come before.
+        if !call.incoming && (alone || call.rings_all()) {
             if call.two {
                 call.calling = Some(now + LIFETIME);
             }
             let content = json!({
                 "slot_id": SLOT,
-                "m.mentions": { "user_ids": [], "room": true },
-                "notification_type": if call.two { "ring" } else { "notification" },
+                "m.mentions": { "user_ids": call.named, "room": call.named.is_empty() },
+                "notification_type": match call.two || call.rings_all() {
+                    true => "ring",
+                    false => "notification",
+                },
                 "m.relates_to": { "rel_type": "m.reference", "event_id": event },
                 "sender_ts": now,
                 "lifetime": LIFETIME,
@@ -805,11 +843,16 @@ impl Calls {
         match event {
             Ok(event) => {
                 call.notice = Some(event);
-                if call.two && !call.met {
+                if call.rings_all() || call.two && !call.met {
                     self.tell(CallEvent::Ringing(id.clone()));
                 }
             }
             Err(why) if call.two && !call.met => self.fail(id, &why),
+            Err(why) if call.rings_all() => {
+                (self.todo).push(Do::Warn(format!(
+                    "The call does not ring for anyone: {why}"
+                )));
+            }
             Err(_) => {}
         }
     }
@@ -1133,16 +1176,13 @@ impl Calls {
             return self.declined(&notice);
         }
         self.look.remove(&notice.room);
-        if notice.sender == self.own || notice.content["notification_type"] != "ring" {
+        let to_all = notice.two || notice.may_all;
+        if notice.sender == self.own || !rings(&notice.content, &self.own, to_all) {
             return;
         }
-        let mentions = &notice.content["m.mentions"];
-        let meant = mentions["room"] == true
-            || (mentions["user_ids"].as_array())
-                .is_some_and(|users| users.iter().any(|user| *user == self.own.as_str()));
         let lifetime = notice.content["lifetime"].as_i64().unwrap_or(LIFETIME);
         let until = now + lifetime.min(LONGEST) - notice.age;
-        if !meant || until <= now {
+        if until <= now {
             return;
         }
         if self.others(&notice.room).any(|m| m.user != self.own) {
@@ -1334,10 +1374,13 @@ mod tests {
 
     fn found(others: usize) -> Found {
         Found {
-            others,
+            others: (0..others)
+                .map(|n| user(&format!("@friend{n}:example.org")))
+                .collect(),
             two: others == 1,
             direct: others == 1,
             may: true,
+            may_all: true,
             encrypted: true,
             transport: Some(transport(ANN)),
         }
@@ -1417,13 +1460,14 @@ mod tests {
             }),
             age,
             two: true,
+            may_all: false,
         }
     }
 
     #[test]
     fn a_call_between_two_rings_and_ends_with_the_other() {
         let mut calls = calls();
-        calls.start(call(), room(), true, false);
+        calls.start(call(), room(), true, CallKind::Usual);
         let find = Do::Find {
             call: call(),
             room: room(),
@@ -1466,7 +1510,7 @@ mod tests {
     fn nobody_answers_or_declines() {
         for declines in [false, true] {
             let mut calls = calls();
-            calls.start(call(), room(), false, false);
+            calls.start(call(), room(), false, CallKind::Usual);
             enter(&mut calls, &call(), 1, 0);
             calls.rang(&call(), Ok(event("ring")));
             if declines {
@@ -1490,7 +1534,7 @@ mod tests {
     #[test]
     fn a_group_is_told_and_stays() {
         let mut calls = calls();
-        calls.start(call(), room(), false, false);
+        calls.start(call(), room(), false, CallKind::Usual);
         let done = enter(&mut calls, &call(), 3, 0);
         let notice = sent(&done, NOTICE).unwrap();
         assert_eq!(notice["notification_type"], "notification");
@@ -1503,9 +1547,81 @@ mod tests {
         calls.hang_up(&call());
         calls.members(&room(), vec![member(BOB, 300_000)], 300_000);
         calls.take();
-        calls.start(call(), room(), false, false);
+        calls.start(call(), room(), false, CallKind::Usual);
         let done = enter(&mut calls, &call(), 3, 300_000);
         assert_eq!(sent(&done, NOTICE), None);
+    }
+
+    #[test]
+    fn a_whole_group_rings() {
+        let mut calls = calls();
+        calls.start(call(), room(), false, CallKind::RingAll);
+        let done = enter(&mut calls, &call(), 3, 0);
+        let notice = sent(&done, NOTICE).unwrap();
+        assert_eq!(notice["notification_type"], "ring");
+        let everyone = json!({ "user_ids": [], "room": true });
+        assert_eq!(notice["m.mentions"], everyone);
+        calls.rang(&call(), Ok(event("ring")));
+        assert_eq!(calls.take(), [Do::Tell(CallEvent::Ringing(call()))]);
+        // One who declines speaks for themself, and the call waits for whoever
+        // comes later.
+        let mut no = rings(BOB, 0);
+        no.kind = DECLINE.into();
+        no.content = json!({ "m.relates_to": { "event_id": "$ring" } });
+        calls.told(no, 5_000);
+        calls.on_time(LIFETIME);
+        calls.members(&room(), vec![member(ANN, 0), member(CAT, 1)], 100_000);
+        calls.members(&room(), vec![member(ANN, 0)], 200_000);
+        assert_eq!(ended(&calls.take()), None);
+
+        // Those who are not there yet ring for a call that goes on too.
+        calls.hang_up(&call());
+        calls.members(&room(), vec![member(BOB, 300_000)], 300_000);
+        calls.take();
+        calls.start(call(), room(), false, CallKind::RingAll);
+        let done = enter(&mut calls, &call(), 3, 300_000);
+        assert_eq!(sent(&done, NOTICE).unwrap()["notification_type"], "ring");
+        // Without it, the call is no worse.
+        calls.rang(&call(), Err("not now".into()));
+        let warning = "The call does not ring for anyone: not now";
+        assert_eq!(calls.take(), [Do::Warn(warning.into())]);
+    }
+
+    #[test]
+    fn who_may_not_address_everyone_rings_no_group() {
+        let not_all = |others| Found {
+            may_all: false,
+            ..found(others)
+        };
+        let mut calls = calls();
+        calls.start(call(), room(), false, CallKind::RingAll);
+        calls.found(&call(), Ok(not_all(3)));
+        let why = CallEnd::Failed("This room does not let you ring everyone.".into());
+        assert_eq!(ended(&calls.take()), Some(&why));
+        // The other one of two is called by name.
+        calls.start(call(), room(), false, CallKind::Usual);
+        calls.found(&call(), Ok(not_all(1)));
+        let got = Ok(("wss://sfu.example.org".into(), "token".into()));
+        calls.token(&call(), &transport(ANN), got, 0);
+        calls.entered(&call(), Ok(event("ann")), 0);
+        let notice = sent(&calls.take(), NOTICE).unwrap();
+        assert_eq!(notice["notification_type"], "ring");
+        let named = json!({ "user_ids": ["@friend0:example.org"], "room": false });
+        assert_eq!(notice["m.mentions"], named);
+        calls.hang_up(&call());
+
+        // It is the same for those who call the user.
+        calls.members(&room(), vec![member(BOB, 0)], 0);
+        calls.take();
+        let mut all = rings(BOB, 0);
+        all.two = false;
+        calls.told(all.clone(), 0);
+        assert_eq!(calls.take(), []);
+        all.may_all = true;
+        calls.told(all, 0);
+        let done = calls.take();
+        let ring = |one: &Do| matches!(one, Do::Tell(CallEvent::Incoming(call)) if call.group);
+        assert!(done.iter().any(ring));
     }
 
     #[test]
@@ -1587,7 +1703,7 @@ mod tests {
     #[test]
     fn keys_follow_who_is_there() {
         let mut calls = calls();
-        calls.start(call(), room(), false, false);
+        calls.start(call(), room(), false, CallKind::Usual);
         enter(&mut calls, &call(), 3, 0);
         let there = |people: &[(&str, i64)]| -> Vec<Member> {
             let mut members = vec![member(ANN, 0)];
@@ -1627,7 +1743,7 @@ mod tests {
     #[test]
     fn keys_wait_for_who_they_are_of() {
         let mut calls = calls();
-        calls.start(call(), room(), false, false);
+        calls.start(call(), room(), false, CallKind::Usual);
         enter(&mut calls, &call(), 3, 0);
         let content = json!({
             "room_id": ROOM,
@@ -1660,7 +1776,7 @@ mod tests {
     fn the_user_chooses_the_kind_of_call() {
         // A legacy one goes without the media server there is.
         let mut calls = calls();
-        calls.start(call(), room(), true, true);
+        calls.start(call(), room(), true, CallKind::Legacy);
         calls.take();
         calls.found(&call(), Ok(found(1)));
         let direct = Do::Direct {
@@ -1670,7 +1786,7 @@ mod tests {
         };
         assert_eq!(calls.take(), [direct]);
         assert!(!calls.has(&call()));
-        calls.start(call(), room(), true, true);
+        calls.start(call(), room(), true, CallKind::Legacy);
         calls.take();
         calls.found(&call(), Ok(found(2)));
         assert!(matches!(ended(&calls.take()), Some(CallEnd::Failed(_))));
@@ -1680,7 +1796,7 @@ mod tests {
             (1, false, Some(transport(ANN))),
             (2, true, None),
         ] {
-            calls.start(call(), room(), true, false);
+            calls.start(call(), room(), true, CallKind::Usual);
             calls.take();
             let mut found = found(others);
             (found.may, found.transport) = (may, offered);
@@ -1697,7 +1813,7 @@ mod tests {
     fn another_members_media_server_does() {
         let mut calls = calls();
         calls.members(&room(), vec![member(BOB, 0)], 0);
-        calls.start(call(), room(), true, false);
+        calls.start(call(), room(), true, CallKind::Usual);
         calls.take();
         let mut found = found(1);
         found.transport = None;

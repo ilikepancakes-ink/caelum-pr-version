@@ -2208,6 +2208,9 @@ pub struct RoomSettings {
     /// Pinned messages, by event ID, in the order pinned.
     pub pinned: Vec<String>,
     pub can_pin: bool,
+    /// The user may address everyone at once: mention them with `@room`, or
+    /// have a call ring for them all.
+    pub can_notify_all: bool,
     /// The user's own power level.
     pub own_power: i64,
     /// The power levels needed to remove someone, to ban them, and to

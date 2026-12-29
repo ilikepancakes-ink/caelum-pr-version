@@ -11,8 +11,9 @@ use std::time::Duration;
 
 use caelum_call::View;
 use caelum_core::{
-    AccountHandle, AccountId, CallCommand, CallEnd, CallEvent, CallId, CallMember, ConversationId,
-    ConversationKind, IncomingCall, KeyTrust, Voucher, call_thread, called, notification_tag,
+    AccountHandle, AccountId, CallCommand, CallEnd, CallEvent, CallId, CallKind, CallMember,
+    ConversationId, ConversationKind, IncomingCall, KeyTrust, Voucher, call_thread, called,
+    notification_tag,
 };
 use gpui::{Context, Task};
 use web_time::Instant;
@@ -147,6 +148,8 @@ pub struct Current {
     pub phase: Phase,
     /// It is everyone's in a group, so it goes on with nobody else there.
     pub group: bool,
+    /// It rang for everyone in the group.
+    pub rang: bool,
     /// Since when they talk.
     pub since: Option<Instant>,
     pub muted: bool,
@@ -267,13 +270,24 @@ impl ChatState {
             && (!group || account.protocol.capabilities().group_calls)
     }
 
+    /// Whether the user may have a call ring for everyone in the open group.
+    pub fn can_ring_all(&self) -> bool {
+        let room = self
+            .open_details()
+            .and_then(|details| details.room.as_ref());
+        self.open_kind() == Some(ConversationKind::Group)
+            && self.capabilities().group_calls
+            && room.is_some_and(|room| room.can_notify_all)
+    }
+
     /// Whether the user can also choose the older kind of call there.
     pub fn offers_legacy_calls(&self) -> bool {
-        let open = self.active_conversation.as_ref();
-        let open = self.active().zip(open);
-        let open = open.and_then(|(account, id)| account.conversations.get(id));
-        open.is_some_and(|open| open.kind == ConversationKind::Direct)
-            && self.capabilities().legacy_calls
+        self.open_kind() == Some(ConversationKind::Direct) && self.capabilities().legacy_calls
+    }
+
+    fn open_kind(&self) -> Option<ConversationKind> {
+        let open = self.active_conversation.as_ref()?;
+        Some(self.active()?.conversations.get(open)?.kind)
     }
 
     /// Who is in the call that goes on in the open conversation, unless the
@@ -297,7 +311,7 @@ impl ChatState {
 
     /// Calls those of the open conversation, or joins the call that goes on
     /// there.
-    pub fn start_call(&mut self, video: bool, legacy: bool, cx: &mut Context<Self>) {
+    pub fn start_call(&mut self, video: bool, kind: CallKind, cx: &mut Context<Self>) {
         let (Some(account), Some(conversation)) = (
             self.active_account.clone(),
             self.active_conversation.clone(),
@@ -314,7 +328,7 @@ impl ChatState {
                 call: id,
                 conversation,
                 video,
-                legacy,
+                kind,
             });
         }
     }
@@ -347,6 +361,7 @@ impl ChatState {
                 false => Phase::Connecting,
             },
             group,
+            rang: false,
             since: None,
             muted: false,
             camera: match video {
@@ -641,10 +656,11 @@ impl ChatState {
             CallEvent::Incoming(call) => self.called(account, call, cx),
             CallEvent::Ended { call, reason } => self.call_ended(&account, &call, reason, cx),
             CallEvent::Ringing(id) => {
-                if let Some(call) = self.current(&account, &id)
-                    && call.phase == Phase::Calling
-                {
-                    call.phase = Phase::Ringing;
+                if let Some(call) = self.current(&account, &id) {
+                    call.rang = call.group;
+                    if call.phase == Phase::Calling {
+                        call.phase = Phase::Ringing;
+                    }
                 }
             }
             CallEvent::Connect { call: id, servers } => {
@@ -1003,7 +1019,7 @@ mod demo {
         /// Has the open conversation in a call.
         pub(crate) fn demo_call(&mut self, pictures: bool, cx: &mut Context<Self>) {
             self.demo_call_device();
-            self.start_call(false, false, cx);
+            self.start_call(false, CallKind::Usual, cx);
             let now = cx.background_executor().now();
             if let Some(call) = &mut self.calls.current {
                 call.phase = Phase::On;

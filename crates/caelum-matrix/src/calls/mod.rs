@@ -15,7 +15,8 @@ use std::time::Duration;
 use anyhow::{Context as _, Result};
 use caelum_core::rt::{self, JoinHandle};
 use caelum_core::{
-    CallCommand, CallEnd, CallEvent, CallId, EventSink, IceServer, RingingCalls, now_ms,
+    BackendEvent, CallCommand, CallEnd, CallEvent, CallId, EventSink, IceServer, RingingCalls,
+    now_ms,
 };
 use matrix_sdk::deserialized_responses::{EncryptionInfo, TimelineEvent};
 use matrix_sdk::event_handler::{EventHandlerHandle, RawEvent};
@@ -23,7 +24,7 @@ use matrix_sdk::room::MessagesOptions;
 use matrix_sdk::ruma::api::client::voip::get_turn_server_info;
 use matrix_sdk::ruma::events::{AnySyncStateEvent, AnySyncTimelineEvent, AnyToDeviceEvent};
 use matrix_sdk::ruma::serde::Raw;
-use matrix_sdk::ruma::{OwnedEventId, OwnedRoomId, OwnedUserId, RoomId, UInt};
+use matrix_sdk::ruma::{OwnedEventId, OwnedRoomId, OwnedUserId, RoomId, UInt, UserId};
 use matrix_sdk::{Client, Room, RoomMemberships, RoomState};
 use serde::Deserialize;
 use serde_json::Value;
@@ -452,6 +453,9 @@ impl Calling {
         let (client, asks) = (self.client.clone(), self.asks.clone());
         match one {
             rtc::Do::Tell(event) => told.push(event),
+            rtc::Do::Warn(why) => {
+                self.events.send(BackendEvent::Error(why));
+            }
             rtc::Do::Send {
                 call,
                 room,
@@ -574,9 +578,9 @@ impl Calling {
                 call,
                 conversation,
                 video,
-                legacy,
+                kind,
             } => match OwnedRoomId::try_from(conversation.0.as_str()) {
-                Ok(room) => self.rtc.start(call, room, video, legacy),
+                Ok(room) => self.rtc.start(call, room, video, kind),
                 Err(e) => {
                     self.events.send(CallEvent::Ended {
                         call,
@@ -661,6 +665,7 @@ impl Calling {
         };
         if notice {
             let notice = Notice {
+                may_all: may_notify_all(&room, &event.sender).await,
                 age: event.age(),
                 event: event.event_id,
                 room: id.clone(),
@@ -699,6 +704,29 @@ async fn others(room: &Room) -> Result<Vec<OwnedUserId>> {
 pub(crate) async fn between_two(room: &Room) -> bool {
     room.is_public() != Some(true)
         && (room.joined_members_count() <= 2 || room.is_direct().await.unwrap_or(false))
+}
+
+/// Whether someone may address everyone in the room at once, as with `@room`.
+async fn may_notify_all(room: &Room, user: &UserId) -> bool {
+    let levels = room.power_levels_or_default().await;
+    levels.user_can_trigger_room_notification(user)
+}
+
+/// Whether an event has the user's devices ring. One that starts a call in a
+/// group mostly only tells of it.
+pub(crate) async fn rings_here(room: &Room, raw: &Raw<AnySyncTimelineEvent>) -> bool {
+    let Ok(event) = raw.deserialize_as_unchecked::<Envelope>() else {
+        return false;
+    };
+    if event.kind == legacy::INVITE {
+        return true;
+    }
+    rtc::is_notice(&event.kind)
+        && rtc::rings(
+            &event.content,
+            room.own_user_id(),
+            between_two(room).await || may_notify_all(room, &event.sender).await,
+        )
 }
 
 /// The latest events of a room, oldest first.

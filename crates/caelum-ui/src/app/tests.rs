@@ -4222,6 +4222,27 @@ fn the_call_button_offers_what_works_there(cx: &mut TestAppContext) {
             assert_eq!(labels(app.call_menu(cx)), offered);
         });
     }
+
+    // Who may address everyone in a group at once may also ring them all.
+    let mut details = changeable_room();
+    details.conversation = ConversationId("!all:example.org".into());
+    details.room = Some(caelum_core::RoomSettings {
+        can_notify_all: true,
+        ..Default::default()
+    });
+    chat.update(&mut cx, |chat, cx| {
+        let group = &details.conversation;
+        let account = (chat.accounts.iter()).find(|a| a.conversations.get(group).is_some());
+        let account = account.expect("the account").id.clone();
+        let event = BackendEvent::Room(RoomEvent::Details(Box::new(details.clone())));
+        chat.apply(account.clone(), event, cx);
+        chat.select_account(account, cx);
+    });
+    app.update(&mut cx, |app, cx| {
+        app.open_conversation(details.conversation.clone(), cx);
+        let ring = ["Voice call, ring everyone", "Video call, ring everyone"];
+        assert_eq!(labels(app.call_menu(cx)), [modern, ring].concat());
+    });
 }
 
 #[gpui::test]

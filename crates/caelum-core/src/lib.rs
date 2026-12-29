@@ -44,8 +44,8 @@ pub use backend::{
     unsupported,
 };
 pub use call::{
-    CallCourse, CallDescription, CallEnd, CallId, CallKey, CallMember, CallOutcome, CallRecord,
-    IceCandidate, IceServer, IncomingCall, MediaRoom, SCREEN_STREAM, SdpKind, Voucher,
+    CallCourse, CallDescription, CallEnd, CallId, CallKey, CallKind, CallMember, CallOutcome,
+    CallRecord, IceCandidate, IceServer, IncomingCall, MediaRoom, SCREEN_STREAM, SdpKind, Voucher,
 };
 pub use command::{
     AccountCommand, BackendCommand, CallCommand, ConversationCommand, EncryptionCommand,
