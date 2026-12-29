@@ -570,6 +570,7 @@ impl Session {
         self.load_vcard_photo();
         self.load_nicknames();
         self.load_pack_order();
+        self.load_packs();
         self.load_emoji_pictures();
         self.load_follows();
         if matches!(self.ctx.mode, StartMode::Restore) {
@@ -590,6 +591,7 @@ impl Session {
                     }
                     self.save_omemo_history();
                     self.save_messages();
+                    self.save_emoji_pictures();
                     self.save_seen();
                 }
                 _ = look.tick(), if self.calls.are_any() => self.follow_network(),
@@ -642,6 +644,7 @@ impl Session {
         self.finish_calls().await;
         self.save_omemo_history();
         self.save_messages();
+        self.save_emoji_pictures();
         self.save_seen();
         if self.should_hibernate() {
             // Pushes wake the app for what arrives; the next run resumes.
@@ -791,7 +794,9 @@ impl Session {
             }
         }
         self.sent_states.clear();
-        self.stickers.stream_started();
+        if self.stickers.stream_started() {
+            self.pack_failed("the connection was lost before the server had it".to_owned());
+        }
         self.forget_pages();
         self.fail_unanswered();
     }
@@ -885,6 +890,7 @@ impl Session {
         self.rooms_stream_started().await?;
         self.mds_stream_started().await?;
         self.contact_notify_stream_started().await?;
+        self.request_stickers().await?;
         self.omemo_stream_started().await
     }
 
@@ -919,6 +925,7 @@ impl Session {
         }
         self.mds_stream_started().await?;
         self.contact_notify_stream_started().await?;
+        self.request_stickers().await?;
         self.omemo_stream_started().await
     }
 

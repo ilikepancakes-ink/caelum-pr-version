@@ -9,14 +9,7 @@
 
 use std::ops::Range;
 
-/// The longest name typed after ":" that still counts as looking an emoji up.
-const LONGEST: usize = 48;
-
-/// Whether `c` can be in a shortcode, as Discord writes them and as the
-/// packs name their pictures.
-pub fn in_shortcode(c: char) -> bool {
-    c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '+')
-}
+use caelum_core::shortcode::{finished, in_code, is_name};
 
 /// Whether a ":" at the end of `before` starts a shortcode rather than
 /// belonging to a time, an address or the like: not after a letter or a
@@ -27,54 +20,50 @@ fn starts(before: &str) -> bool {
         None => true,
         Some(':') => {
             let inner = &before[..before.len() - 1];
-            match inner.rfind(':') {
-                Some(colon) => {
-                    let name = &inner[colon + 1..];
-                    !name.is_empty()
-                        && name.chars().count() <= LONGEST
-                        && name.chars().all(in_shortcode)
-                        && starts(&inner[..colon])
-                }
-                None => false,
-            }
+            inner
+                .rfind(':')
+                .is_some_and(|colon| is_name(&inner[colon + 1..]) && starts(&inner[..colon]))
         }
         Some(c) => !c.is_alphanumeric(),
     }
 }
 
-/// The ":name" being typed at `cursor` (a byte offset into `text`): a ":"
-/// at the start or after whitespace, then a name with no whitespace up to
-/// the cursor. Returns its byte range, ":" included, and the name so far.
-/// A finished ":name:" is not one: the closing ":" ends it.
+/// Whether `query` is enough to offer emoji for. Enter picks one of them, so
+/// ":D", ":3" and ":-P" have to stay what was typed; a single character of
+/// another script can be a word.
+fn is_enough(query: &str) -> bool {
+    let mut chars = query.chars();
+    match chars.next() {
+        Some('+' | '-') => chars.next() == Some('1'),
+        Some(first) => !first.is_ascii() || chars.next().is_some(),
+        None => false,
+    }
+}
+
+/// The ":name" being typed at `cursor` (a byte offset into `text`), outside
+/// of code: a ":" that starts one, then a name up to the cursor. Returns its
+/// byte range, ":" included, and the name so far. A finished ":name:" is not
+/// one: the closing ":" ends it.
 pub fn query_at(text: &str, cursor: usize) -> Option<(Range<usize>, String)> {
     let before = text.get(..cursor)?;
     let colon = before.rfind(':')?;
     let query = &before[colon + 1..];
-    if query.is_empty()
-        || query.chars().count() > LONGEST
-        || !query.chars().all(in_shortcode)
-        || !starts(&before[..colon])
-    {
-        return None;
-    }
-    Some((colon..cursor, query.to_owned()))
+    let offers = is_name(query)
+        && is_enough(query)
+        && starts(&before[..colon])
+        && !in_code(&before[..colon]);
+    offers.then(|| (colon..cursor, query.to_owned()))
 }
 
-/// The finished ":name:" ending at `cursor`, if there is one: its byte
-/// range and its name.
+/// The finished ":name:" ending at `cursor`, outside of code, if there is
+/// one: its byte range and its name.
 pub fn finished_at(text: &str, cursor: usize) -> Option<(Range<usize>, String)> {
     let before = text.get(..cursor)?;
     let inner = before.strip_suffix(':')?;
     let colon = inner.rfind(':')?;
     let name = &inner[colon + 1..];
-    if name.is_empty()
-        || name.chars().count() > LONGEST
-        || !name.chars().all(in_shortcode)
-        || !starts(&inner[..colon])
-    {
-        return None;
-    }
-    Some((colon..cursor, name.to_owned()))
+    let ends = is_name(name) && starts(&inner[..colon]) && !in_code(&inner[..colon]);
+    ends.then(|| (colon..cursor, name.to_owned()))
 }
 
 /// The emoji of Unicode's that `name` is a shortcode for, such as 😭 for
@@ -83,57 +72,31 @@ pub fn unicode(name: &str) -> Option<&'static str> {
     emojis::get_by_shortcode(&name.to_lowercase()).map(|emoji| emoji.as_str())
 }
 
+/// Whether one of `custom`, the names of custom emoji, is `name`.
+pub fn is_custom(name: &str, custom: &[String]) -> bool {
+    let name = name.to_lowercase();
+    custom.iter().any(|custom| custom.to_lowercase() == name)
+}
+
 /// `text` with every finished ":name:" for an emoji of Unicode's turned
 /// into the emoji, but for the names in `custom`, which are custom emoji
-/// and keep their shortcode. What is in code, between backticks, is left
-/// as it is.
+/// and keep their shortcode. Code and links are left as they are.
 pub fn expand(text: &str, custom: &[String]) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    let mut code = false;
-    while let Some(at) = rest.find([':', '`']) {
-        let (head, tail) = rest.split_at(at);
-        out.push_str(head);
-        if let Some(after) = tail.strip_prefix('`') {
-            code = !code;
-            out.push('`');
-            rest = after;
-            continue;
-        }
-        // By what came before it in the text as written, so that
-        // ":sob::wave:" turns into both emoji.
-        let before = &text[..text.len() - tail.len()];
-        let finished = (!code && starts(before))
-            .then(|| {
-                let inner = &tail[1..];
-                let end = inner.find(':')?;
-                let name = &inner[..end];
-                let after = &inner[end + 1..];
-                let ends = after
-                    .chars()
-                    .next()
-                    .is_none_or(|c| c.is_whitespace() || c.is_ascii_punctuation());
-                (ends
-                    && !name.is_empty()
-                    && name.chars().count() <= LONGEST
-                    && name.chars().all(in_shortcode)
-                    && !custom.iter().any(|c| c.eq_ignore_ascii_case(name)))
-                .then(|| (name.to_owned(), end + 2))
-            })
+    let found = finished(text, |range, name| {
+        let apart =
+            starts(&text[..range.start]) && !text[range.end..].starts_with(char::is_alphanumeric);
+        (apart && !is_custom(name, custom))
+            .then(|| unicode(name))
             .flatten()
-            .and_then(|(name, len)| unicode(&name).map(|emoji| (emoji, len)));
-        match finished {
-            Some((emoji, len)) => {
-                out.push_str(emoji);
-                rest = &tail[len..];
-            }
-            None => {
-                out.push(':');
-                rest = &tail[1..];
-            }
-        }
+    });
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    for (range, emoji) in found {
+        out.push_str(&text[at..range.start]);
+        out.push_str(emoji);
+        at = range.end;
     }
-    out.push_str(rest);
+    out.push_str(&text[at..]);
     out
 }
 
@@ -156,6 +119,19 @@ mod tests {
         assert_eq!(query_at("see https://x", 13), None);
         // A cursor inside a character is no position at all.
         assert_eq!(query_at(":ë", 2), None);
+        assert_eq!(query_at(":ко", 5), Some((0..5, "ко".into())));
+        // Nor is what is in code.
+        assert_eq!(query_at("`:so", 4), None);
+        assert_eq!(query_at("`a` :so", 7), Some((4..7, "so".into())));
+    }
+
+    #[test]
+    fn enter_after_a_smiley_offers_nothing_to_pick() {
+        for smiley in [":D", ":P", ":o", ":3", ":x", ":-D", ":-P", ":-3", ":+"] {
+            assert_eq!(query_at(smiley, smiley.len()), None, "{smiley}");
+        }
+        assert_eq!(query_at(":-1", 3), Some((0..3, "-1".into())));
+        assert_eq!(query_at(":猫", 4), Some((0..4, "猫".into())));
     }
 
     #[test]
@@ -165,6 +141,8 @@ mod tests {
         assert_eq!(finished_at(":sob", 4), None);
         assert_eq!(finished_at("12:30:", 6), None);
         assert_eq!(finished_at("::", 2), None);
+        assert_eq!(finished_at("use `:sob:", 10), None);
+        assert_eq!(finished_at("```\n:sob:", 9), None);
     }
 
     #[test]
@@ -180,5 +158,9 @@ mod tests {
         assert_eq!(expand("hi :sob: :wave:", &custom), "hi :sob: 👋");
         assert_eq!(expand("`:sob:` and :sob:", &[]), "`:sob:` and 😭");
         assert_eq!(expand("at 12:30, :unknown:", &[]), "at 12:30, :unknown:");
+        assert_eq!(expand("👋:sob:👋。:wave:。", &[]), "👋😭👋。👋。");
+        assert_eq!(expand(":cat::sob:", &["cat".to_owned()]), ":cat:😭");
+        let link = "https://example.org/:sob:/a";
+        assert_eq!(expand(link, &[]), link);
     }
 }

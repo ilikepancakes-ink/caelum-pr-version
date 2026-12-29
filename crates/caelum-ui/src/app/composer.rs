@@ -123,6 +123,7 @@ impl CaelumApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.ask_for_packs(&text, cx);
         let end = text.len();
         self.composer.update(cx, |s, cx| {
             s.set_value(text, window, cx);
@@ -164,6 +165,7 @@ impl CaelumApp {
         self.editing_draft = None;
         self.open.mention_at = None;
         self.open.shortcode_at = None;
+        self.open.asked_packs = false;
         let along = std::mem::take(&mut self.along);
         let from = self.composer_target.take();
         self.along = self.set_aside.swap(along, from, target.as_ref());
@@ -218,6 +220,8 @@ impl CaelumApp {
             MessageKind::Emote => format!("/me {}", message.source()),
             _ => message.source(),
         };
+        // Setting the text does not count as typing it.
+        self.ask_for_packs(&body, cx);
         self.composer
             .update(cx, |s, cx| s.set_value(body, window, cx));
         self.close_message_menu(cx);
@@ -354,6 +358,20 @@ impl CaelumApp {
             .collect()
     }
 
+    /// Asks for the conversation's packs, once, when `text` has a ":name:" or
+    /// one being typed: whether that is a custom emoji of theirs has to be
+    /// known as it is sent.
+    fn ask_for_packs(&mut self, text: &str, cx: &mut Context<Self>) {
+        if self.open.asked_packs || self.chat.read(cx).image_packs_listed() {
+            return;
+        }
+        let named = !caelum_core::shortcode::finished(text, |_, _| Some(())).is_empty();
+        if named || shortcode::query_at(text, text.len()).is_some() {
+            self.open.asked_packs = true;
+            self.chat.update(cx, |chat, _| chat.list_image_packs());
+        }
+    }
+
     /// Follows the ":name" being typed: offers what it may mean, and
     /// turns a finished ":name:" for an emoji of Unicode's into it.
     fn follow_shortcode(
@@ -363,6 +381,7 @@ impl CaelumApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.ask_for_packs(text, cx);
         let found = shortcode::query_at(text, cursor);
         let at = found.as_ref().map(|(range, _)| range.start);
         if self.open.shortcode_dismissed.is_some() && self.open.shortcode_dismissed != at {
@@ -373,9 +392,6 @@ impl CaelumApp {
             if self.picker.missing.is_none() {
                 let draws = self.hooks.draws_emoji.as_deref();
                 self.picker.missing = Some(crate::emoji_fonts::Missing::find(draws, window, cx));
-            }
-            if !self.chat.read(cx).image_packs_listed() {
-                self.chat.update(cx, |chat, _| chat.list_image_packs());
             }
             if self.open.shortcode_at.as_ref().map(|(_, q)| q) != found.as_ref().map(|(_, q)| q) {
                 self.open.shortcode_chosen = 0;
@@ -389,16 +405,10 @@ impl CaelumApp {
         // its own change would come back here.
         let packs_known = self.chat.read(cx).image_packs_listed()
             || !self.chat.read(cx).capabilities().image_packs;
-        if !packs_known && shortcode::finished_at(text, cursor).is_some() {
-            self.chat.update(cx, |chat, _| chat.list_image_packs());
-        }
-        if let Some((range, name)) = shortcode::finished_at(text, cursor)
+        if packs_known
+            && let Some((range, name)) = shortcode::finished_at(text, cursor)
             && let Some(emoji) = shortcode::unicode(&name)
-            && packs_known
-            && !self
-                .custom_emoji_names(cx)
-                .iter()
-                .any(|custom| custom.eq_ignore_ascii_case(&name))
+            && !shortcode::is_custom(&name, &self.custom_emoji_names(cx))
         {
             let this = cx.entity();
             window.defer(cx, move |window, cx| {

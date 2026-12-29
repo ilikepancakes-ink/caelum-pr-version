@@ -702,6 +702,7 @@ impl ChatState {
             }
             MediaEvent::PackFailed(reason) => {
                 self.error = Some(format!("Could not change the pack: {reason}"));
+                cx.emit(ChatEvent::PackFailed(id));
             }
         }
     }

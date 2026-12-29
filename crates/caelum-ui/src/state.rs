@@ -654,6 +654,8 @@ pub enum ChatEvent {
     Saved(PathBuf),
     /// The file the user asked to save at this path could not be saved.
     SaveFailed(PathBuf),
+    /// A change to a pack of custom emoji or stickers failed.
+    PackFailed(AccountId),
 }
 
 /// What an edited message of a conversation said before.

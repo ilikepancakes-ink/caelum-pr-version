@@ -1879,7 +1879,7 @@ async fn sticker_packs_are_made_sent_and_passed_on() {
     assert!(pack.images.iter().all(|i| i.sticker && i.emoticon));
 
     let mut added = Vec::new();
-    for (encrypted, shortcode) in [(true, "cat wave"), (false, "rain")] {
+    for (encrypted, shortcode) in [(true, "cat_wave"), (false, "rain")] {
         alice.send(EncryptionCommand::SetEncryption {
             conversation: conversation(&bob_jid),
             enabled: encrypted,
@@ -1949,9 +1949,52 @@ async fn sticker_packs_are_made_sent_and_passed_on() {
         })
         .await;
 
-    // The server has the one pack, until it is removed.
+    // In a text they are custom emoji, whatever is beside them, though the
+    // packs were not asked for since the app started.
     let alice = alice.restart().await;
     alice.open(&bob_jid);
+    let mut images = pack.images.iter();
+    let cat = images.find(|i| i.shortcode == "cat_wave").unwrap();
+    for encrypted in [true, false] {
+        alice.send(EncryptionCommand::SetEncryption {
+            conversation: conversation(&bob_jid),
+            enabled: encrypted,
+        });
+        // Once she hears from Bob, her server has answered.
+        let hello = format!("Encrypted: {encrypted}");
+        bob.say(&alice_jid, &hello);
+        alice
+            .message("Bob's text", &bob_jid, |m| !m.own && m.body == hello)
+            .await;
+        let shows = |m: &Message, body: &str| {
+            let keys = m.formatted.iter().flat_map(|rich| rich.emoticon_keys());
+            m.body == body && keys.eq([&cat.key])
+        };
+        alice.say(&bob_jid, "helo:cat_wave:👋 `:tea:`");
+        let sent = alice
+            .message("her own text", &bob_jid, |m| {
+                m.own && shows(m, "helo:cat_wave:👋 `:tea:`")
+            })
+            .await;
+        let got = bob
+            .message("the custom emoji", &alice_jid, |m| {
+                shows(m, "helo:cat_wave:👋 `:tea:`")
+            })
+            .await;
+        assert!(got.attachment.is_none());
+        assert_eq!(got.encrypted, encrypted);
+        alice.send(MessageCommand::EditMessage {
+            conversation: conversation(&bob_jid),
+            message_id: sent.id,
+            body: "hello :cat_wave:".into(),
+        });
+        bob.message("the correction", &alice_jid, |m| {
+            m.id == got.id && m.edited && shows(m, "hello :cat_wave:")
+        })
+        .await;
+    }
+
+    // The server has the one pack, until it is removed.
     alice.send(MediaCommand::ListImagePacks(conversation(&bob_jid)));
     let kept = sticker_packs(&alice, "the pack kept", |_| true).await;
     assert_eq!(kept, packs);

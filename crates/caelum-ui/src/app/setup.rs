@@ -570,6 +570,11 @@ impl CaelumApp {
                     self.finish_add_box(window, cx);
                 }
             }
+            ChatEvent::PackFailed(account) => {
+                if self.chat.read(cx).active_account.as_ref() == Some(account) {
+                    self.pack_failed(cx);
+                }
+            }
             ChatEvent::NotReady(account, why) => self.not_ready(account, why, cx),
             ChatEvent::MessageFound(conversation, message, result) => {
                 self.message_found(conversation, message, result, window, cx)
