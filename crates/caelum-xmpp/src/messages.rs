@@ -416,9 +416,8 @@ impl Session {
             let kept = self.timelines.reveal_since(conversation, reached);
             self.show_messages(conversation, kept);
         }
-        if self.history.get(conversation).is_some_and(|h| h.complete) {
-            self.tell_page_end(conversation);
-        }
+        // Also after a page with nothing to show, or the UI waits for it.
+        self.tell_page_end(conversation);
         self.publish_waiting(conversation).await?;
         self.page_finished(conversation).await?;
         let Some(history) = self.history.get(conversation) else {
@@ -603,6 +602,26 @@ mod tests {
             true,
         );
         assert!(next.roster.is_empty());
+    }
+
+    /// A page may hold nothing that shows, such as only receipts.
+    #[tokio::test]
+    async fn a_page_with_nothing_to_show_ends_too() {
+        let (_dir, mut s, rx) = test_session();
+        s.open_omemo();
+        s.history.entry(bo()).or_default().oldest = Some("before".into());
+        s.archive_answered(&bo()).await.unwrap();
+        let ended = std::iter::from_fn(|| rx.try_recv().ok()).any(|(_, event)| {
+            matches!(
+                event,
+                BackendEvent::Timeline(TimelineEvent::HistoryPageFinished {
+                    thread: None,
+                    error: None,
+                    ..
+                })
+            )
+        });
+        assert!(ended);
     }
 
     #[tokio::test]

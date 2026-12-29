@@ -68,7 +68,8 @@ impl Timeline {
                 .map_or(0, |i| i + 1);
             self.messages.insert(pos, message);
         }
-        self.loading_older = false;
+        // A page is over when the backend says so: it may come in parts, and
+        // live messages in between.
     }
 
     /// Takes over what `other` knows of the receipts of messages in both, as
@@ -292,13 +293,13 @@ mod tests {
     }
 
     #[test]
-    fn upsert_clears_loading_flag() {
+    fn a_page_goes_on_loading_as_messages_come_in() {
         let mut t = Timeline {
             loading_older: true,
             ..Default::default()
         };
-        t.upsert([]);
-        assert!(!t.loading_older);
+        t.upsert([msg("a", 1)]);
+        assert!(t.loading_older);
     }
 
     fn own(id: &str, ts: i64) -> Message {
