@@ -104,4 +104,8 @@ dependencies {
     // UnifiedPush: wakes the app for new messages through the push
     // service the user chose (https://unifiedpush.org).
     implementation("org.unifiedpush.android:connector:3.3.6")
+    // On-device translation of a message, from its menu: identifying its
+    // language, then translating it. Models download on first use.
+    implementation("com.google.mlkit:translate:17.0.3")
+    implementation("com.google.mlkit:language-id:17.0.1")
 }

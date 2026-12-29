@@ -35,6 +35,7 @@ impl Session {
             AccountCommand::SetDisplayName(name) => self.set_display_name(&name).await?,
             AccountCommand::SearchUsers(query) => self.search_users(query).await?,
             AccountCommand::SetPresence(own) => self.set_presence(own).await?,
+            AccountCommand::SetReceipts { read, delivered } => self.set_receipts(read, delivered),
             command @ (AccountCommand::ListDevices
             | AccountCommand::RenameDevice { .. }
             | AccountCommand::SignOutDevices { .. }

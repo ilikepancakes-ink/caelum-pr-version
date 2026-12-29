@@ -413,6 +413,10 @@ struct Session {
     unmarked: HashMap<BareJid, String>,
     /// The chat state last sent to each conversation.
     sent_states: HashMap<BareJid, ChatState>,
+    /// Displayed markers go out, and outgoing messages ask for them.
+    read_receipts: bool,
+    /// Delivery receipts (XEP-0184) are answered, and asked for.
+    delivered_receipts: bool,
     /// OMEMO state and the fetches and messages waiting on it.
     e2e: OmemoSession,
     /// Room lookups, invitations and bookmarks.
@@ -546,6 +550,8 @@ impl Session {
             typing: HashMap::new(),
             unmarked: HashMap::new(),
             sent_states: HashMap::new(),
+            read_receipts: true,
+            delivered_receipts: true,
             e2e: OmemoSession::default(),
             muc: MucSession::default(),
             notify_levels: HashMap::new(),
@@ -570,6 +576,7 @@ impl Session {
     }
 
     async fn run(mut self) {
+        self.load_receipts();
         self.load_notify_levels();
         self.load_unsaved_levels();
         self.load_own_presence();
@@ -1554,7 +1561,11 @@ impl Session {
                 if signals.markable {
                     self.unmarked.insert(peer.clone(), id.0.clone());
                 }
-                if direct && signals.wants_receipt && self.shares_presence(&peer) {
+                if direct
+                    && signals.wants_receipt
+                    && self.delivered_receipts
+                    && self.shares_presence(&peer)
+                {
                     let receipt = XmppMessage::chat(Some(from))
                         .with_payload(receipts::Received { id: id.0.clone() });
                     self.send(receipt.into()).await?;
@@ -2138,10 +2149,10 @@ impl Session {
             self.timelines.describe(&to, &id, file);
         }
         stanza.payloads.push(ChatState::Active.into());
-        if !group {
+        if !group && self.delivered_receipts {
             stanza.payloads.push(receipts::Request.into());
         }
-        if self.wants_markers(&to) {
+        if self.read_receipts && self.wants_markers(&to) {
             stanza.payloads.push(Markable.into());
         }
         // An out-of-band link would tell the server where the file is.
@@ -2931,7 +2942,8 @@ impl Session {
         }
         if self.rooms.contains_key(&jid) {
             self.mark_room_read(&jid).await?;
-        } else if let Some(id) = self.unmarked.get(&jid).cloned()
+        } else if self.read_receipts
+            && let Some(id) = self.unmarked.get(&jid).cloned()
             && self.shares_presence(&jid)
         {
             // To the bare JID, so every client of the contact sees it.
@@ -3063,10 +3075,10 @@ impl Session {
         let encrypted = self.encryption_enabled(&to);
         stanza.payloads.push(ChatState::Active.into());
         self.sent_states.insert(to.clone(), ChatState::Active);
-        if !group {
+        if !group && self.delivered_receipts {
             stanza.payloads.push(receipts::Request.into());
         }
-        if self.wants_markers(&to) {
+        if self.read_receipts && self.wants_markers(&to) {
             stanza.payloads.push(Markable.into());
         }
 

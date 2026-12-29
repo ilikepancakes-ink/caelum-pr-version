@@ -244,6 +244,10 @@ pub struct Account {
     pub recent_emoji: Vec<String>,
     /// Read receipts go only to the user's own devices (Matrix).
     pub private_receipts: bool,
+    /// Read receipts go out at all.
+    pub read_receipts: bool,
+    /// Delivered receipts go out (XMPP; Matrix has none).
+    pub delivered_receipts: bool,
     /// The whole history of its rooms loads in the background to be
     /// searched (Matrix).
     pub loads_history: bool,
@@ -839,7 +843,7 @@ struct EmojiPrefs {
     tone: Option<u8>,
 }
 
-#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[derive(serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 struct DisplayPrefs {
     compact: bool,
@@ -855,6 +859,29 @@ struct DisplayPrefs {
     detailed_list: bool,
     /// Times read as 9:51 PM.
     twelve_hours: bool,
+    /// The interface language's code, as `crate::i18n::Language::code`
+    /// names it. English until the user picks another.
+    #[serde(default = "default_language")]
+    language: String,
+}
+
+fn default_language() -> String {
+    crate::i18n::Language::En.code().to_owned()
+}
+
+impl Default for DisplayPrefs {
+    fn default() -> Self {
+        Self {
+            compact: false,
+            account_colors: HashMap::new(),
+            hidden_notices: HashMap::new(),
+            zoom: None,
+            theme: Default::default(),
+            detailed_list: false,
+            twelve_hours: false,
+            language: default_language(),
+        }
+    }
 }
 
 impl EventEmitter<ChatEvent> for ChatState {}
@@ -1296,6 +1323,8 @@ impl ChatState {
             while_away: None,
             recent_emoji: Vec::new(),
             private_receipts: false,
+            read_receipts: true,
+            delivered_receipts: true,
             loads_history: false,
             verified_only: false,
             invite_rules: None,
@@ -2240,6 +2269,22 @@ impl ChatState {
         self.save_display();
         crate::times::set_twelve_hours(on);
         cx.notify();
+    }
+
+    /// The interface language the user picked.
+    pub(crate) fn language(&self) -> crate::i18n::Language {
+        crate::i18n::Language::from_code(&self.display.language)
+    }
+
+    pub(crate) fn set_language(&mut self, language: crate::i18n::Language, cx: &mut Context<Self>) {
+        self.display.language = language.code().to_owned();
+        self.save_display();
+        cx.notify();
+    }
+
+    /// One interface string in the user's language.
+    pub(crate) fn t(&self, key: crate::i18n::Str) -> &'static str {
+        crate::i18n::t(self.language(), key)
     }
 
     pub(crate) fn theme(&self) -> crate::theme::ThemeChoice {
@@ -4146,6 +4191,8 @@ impl ChatState {
             while_away: None,
             recent_emoji: Vec::new(),
             private_receipts: false,
+            read_receipts: true,
+            delivered_receipts: true,
             loads_history: false,
             verified_only: false,
             invite_rules: None,

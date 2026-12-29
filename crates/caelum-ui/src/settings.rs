@@ -152,6 +152,10 @@ pub struct SettingsPanel {
     klipy_key: Entity<InputState>,
     /// What came of saving or testing it, and whether that went wrong.
     klipy_result: Option<(String, bool)>,
+    /// The passphrase a backup is sealed or opened with, as typed.
+    backup_passphrase: Entity<InputState>,
+    /// What came of exporting or importing a backup.
+    backup_result: Option<(String, bool)>,
     _subscriptions: Vec<gpui::Subscription>,
 }
 
@@ -191,6 +195,7 @@ impl SettingsPanel {
         let repeat_password = cx.new(|cx| InputState::new(window, cx).masked(true));
         let delete_password = cx.new(|cx| InputState::new(window, cx).masked(true));
         let key_passphrase = cx.new(|cx| InputState::new(window, cx).masked(true));
+        let backup_passphrase = cx.new(|cx| InputState::new(window, cx).masked(true));
         let key_repeat = cx.new(|cx| InputState::new(window, cx).masked(true));
         let recovery_key = cx.new(|cx| {
             InputState::new(window, cx).placeholder("EsTx xxxx xxxx … or your passphrase")
@@ -412,6 +417,8 @@ impl SettingsPanel {
             removing_address: None,
             klipy_key,
             klipy_result: None,
+            backup_passphrase,
+            backup_result: None,
             _subscriptions: subscriptions,
         }
     }
@@ -1724,30 +1731,35 @@ impl SettingsPanel {
             .child(list)
     }
 
+    /// Whether read and delivered receipts go out, and on Matrix
+    /// whether the read ones are private.
     fn render_privacy(
         &self,
         account: &Account,
         palette: &Palette,
         cx: &Context<Self>,
     ) -> gpui::Div {
-        let private = account.private_receipts;
+        let matrix = account.protocol == Protocol::Matrix;
+        let (read, delivered) = (account.read_receipts, account.delivered_receipts);
+        let mut column = div().flex().flex_col().gap_3();
+        // Read receipts, on or off.
         let mut list = crate::widgets::radio_list();
         for (value, label, meaning) in [
             (
-                false,
+                true,
                 "Send read receipts",
                 "People see how far you read, with ticks on their messages",
             ),
             (
-                true,
-                "Keep read receipts private",
-                "Your other devices still know what you read; others do not",
+                false,
+                "Do not send read receipts",
+                "Others do not see what you read; your own devices still do",
             ),
         ] {
-            let on = private == value;
+            let on = read == value;
             list = list.child(
                 crate::widgets::radio_row(
-                    gpui::ElementId::Name(format!("receipts-{value}").into()),
+                    gpui::ElementId::Name(format!("read-receipts-{value}").into()),
                     label,
                     meaning,
                     on,
@@ -1756,14 +1768,101 @@ impl SettingsPanel {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if !on {
                         this.send(
-                            BackendCommand::Account(AccountCommand::SetPrivateReceipts(value)),
+                            BackendCommand::Account(AccountCommand::SetReceipts {
+                                read: value,
+                                delivered,
+                            }),
                             cx,
                         );
                     }
                 })),
             );
         }
-        list
+        column = column.child(list);
+        // On Matrix the read receipts can also be kept private.
+        if matrix && read {
+            let private = account.private_receipts;
+            let mut list = crate::widgets::radio_list();
+            for (value, label, meaning) in [
+                (
+                    false,
+                    "Show them to everyone",
+                    "People in the chat see how far you read",
+                ),
+                (
+                    true,
+                    "Keep read receipts private",
+                    "Your other devices still know what you read; others do not",
+                ),
+            ] {
+                let on = private == value;
+                list = list.child(
+                    crate::widgets::radio_row(
+                        gpui::ElementId::Name(format!("receipts-{value}").into()),
+                        label,
+                        meaning,
+                        on,
+                        palette,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if !on {
+                            this.send(
+                                BackendCommand::Account(AccountCommand::SetPrivateReceipts(value)),
+                                cx,
+                            );
+                        }
+                    })),
+                );
+            }
+            column = column.child(list);
+        }
+        // Delivered receipts are XMPP's; Matrix has none to send.
+        if matrix {
+            column = column.child(
+                div()
+                    .t_small()
+                    .text_color(palette.muted_foreground)
+                    .child("Matrix has no delivered receipts, only read ones."),
+            );
+        } else {
+            let mut list = crate::widgets::radio_list();
+            for (value, label, meaning) in [
+                (
+                    true,
+                    "Send delivered receipts",
+                    "People see when their messages reach this device",
+                ),
+                (
+                    false,
+                    "Do not send delivered receipts",
+                    "People are not told when their messages arrive",
+                ),
+            ] {
+                let on = delivered == value;
+                list = list.child(
+                    crate::widgets::radio_row(
+                        gpui::ElementId::Name(format!("delivered-receipts-{value}").into()),
+                        label,
+                        meaning,
+                        on,
+                        palette,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if !on {
+                            this.send(
+                                BackendCommand::Account(AccountCommand::SetReceipts {
+                                    read,
+                                    delivered: value,
+                                }),
+                                cx,
+                            );
+                        }
+                    })),
+                );
+            }
+            column = column.child(list);
+        }
+        column
     }
 
     /// Which devices can read what the user sends in encrypted chats.
@@ -3331,9 +3430,7 @@ impl SettingsPanel {
                         sections.push(("Message keys", keys));
                     }
                 }
-                if matrix {
-                    sections.push(("Read receipts", self.render_privacy(account, palette, cx)));
-                }
+                sections.push(("Receipts", self.render_privacy(account, palette, cx)));
                 if let Some(rules) = &account.invite_rules {
                     let content = self.render_invitations(rules, palette, window, cx);
                     sections.push(("Invitations", content));
@@ -3413,6 +3510,14 @@ impl SettingsPanel {
                 if self.hooks.passphrase_changed.is_some() {
                     sections.push(("Passphrase", self.render_lock(palette, window, cx)));
                 }
+                sections.push((
+                    self.chat.read(cx).t(crate::i18n::Str::Language),
+                    self.render_language(palette, cx),
+                ));
+                sections.push((
+                    self.chat.read(cx).t(crate::i18n::Str::Backup),
+                    self.render_backup(palette, window, cx),
+                ));
                 sections.push(("GIF search", self.render_gif_search(palette, window, cx)));
                 sections.push(("About", self.render_about(palette, cx)));
             }
@@ -3487,6 +3592,200 @@ impl SettingsPanel {
                     .update(cx, |chat, cx| chat.set_detailed_list(on, cx))
             },
         )
+    }
+
+    /// The language the app speaks, and translations aim for.
+    fn render_language(&self, palette: &Palette, cx: &Context<Self>) -> gpui::Div {
+        let chosen = self.chat.read(cx).language();
+        let mut row = div().flex().flex_wrap().gap_2();
+        for language in crate::i18n::Language::ALL {
+            let label = format!("{} · {}", language.native_name(), language.name());
+            let on = language == chosen;
+            let mark = on.then(|| icon(Icon::Check, 14., palette.primary_foreground));
+            row = row.child(
+                choice_chip(
+                    format!("language-{}", language.code()),
+                    label,
+                    mark,
+                    on,
+                    palette,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.chat
+                        .update(cx, |chat, cx| chat.set_language(language, cx));
+                    cx.notify();
+                })),
+            );
+        }
+        div().flex().flex_col().gap_3().child(row).child(
+            div().t_small().text_color(palette.muted_foreground).child(
+                "Menus and settings follow this where they are translated; \
+                     anything not yet translated stays in English. Message \
+                     translation also aims for this language.",
+            ),
+        )
+    }
+
+    /// A backup of the accounts, keys and configuration on this
+    /// device, sealed with a passphrase; and importing one, here or
+    /// from Conversations or Cheogram.
+    fn render_backup(&self, palette: &Palette, window: &Window, cx: &Context<Self>) -> gpui::Div {
+        let mut column = div().flex().flex_col().gap_3().child(
+            div()
+                .t_small()
+                .text_color(palette.muted_foreground)
+                .child(format!(
+                    "Export saves your accounts, keys and settings on this device \
+                     into one file sealed with a passphrase of at least 8 \
+                     characters. Import reads that file, or a Conversations or \
+                     Cheogram backup (.ceb) opened with that account's password. \
+                     Restart {} after importing so the accounts sign in.",
+                    app_name()
+                )),
+        );
+        column = column.child(text_field(
+            "backup-passphrase",
+            "Backup passphrase, or the account password for a .ceb",
+            &self.backup_passphrase,
+            palette,
+            window,
+            cx,
+        ));
+        if let Some((text, wrong)) = &self.backup_result {
+            let color = if *wrong {
+                palette.destructive
+            } else {
+                palette.brand
+            };
+            column = column.child(div().t_small().text_color(color).child(text.clone()));
+        }
+        column.child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_2()
+                .child(button(
+                    "backup-export",
+                    "Export backup",
+                    ButtonKind::Secondary,
+                    palette,
+                    cx.listener(|this, _, _, cx| this.export_backup(cx)),
+                ))
+                .child(button(
+                    "backup-import",
+                    "Import backup",
+                    ButtonKind::Outline,
+                    palette,
+                    cx.listener(|this, _, window, cx| this.import_backup(window, cx)),
+                )),
+        )
+    }
+
+    fn export_backup(&mut self, cx: &mut Context<Self>) {
+        let passphrase = self.backup_passphrase.read(cx).value().to_string();
+        let storage = self.chat.read(cx).storage().clone();
+        let file = match caelum_core::backup::export(&storage, &passphrase) {
+            Ok(file) => file,
+            Err(e) => {
+                self.backup_result = Some((format!("{e:#}"), true));
+                cx.notify();
+                return;
+            }
+        };
+        let name = caelum_core::backup::suggested_name();
+        if let Some(publish) = self.hooks.save_download.clone() {
+            let staging = match self.chat.read(cx).staging_path() {
+                Ok(path) => path,
+                Err(e) => {
+                    self.backup_result = Some((format!("Could not save the file: {e}"), true));
+                    cx.notify();
+                    return;
+                }
+            };
+            let written = caelum_core::fs::write(&staging, &file);
+            if let Err(e) = written {
+                self.backup_result = Some((format!("Could not save the file: {e}"), true));
+                cx.notify();
+                return;
+            }
+            let published = cx.background_executor().spawn(async move {
+                let result = publish(&staging, &name);
+                let _ = caelum_core::fs::remove_file(&staging);
+                result
+            });
+            cx.spawn(async move |this, cx| {
+                let result = published.await;
+                let _ = this.update(cx, |this, cx| {
+                    this.backup_result = Some(match result {
+                        Ok(place) => (format!("Backup saved to {place}."), false),
+                        Err(e) => (format!("Could not save the file: {e}"), true),
+                    });
+                    cx.notify();
+                });
+            })
+            .detach();
+        } else {
+            let picked = cx.prompt_for_new_path(&crate::downloads_directory(), Some(&name));
+            cx.spawn(async move |this, cx| {
+                if let Ok(Ok(Some(path))) = picked.await {
+                    let result = caelum_core::fs::write(&path, &file);
+                    let _ = this.update(cx, |this, cx| {
+                        this.backup_result = Some(match result {
+                            Ok(()) => (format!("Backup saved to {}.", path.display()), false),
+                            Err(e) => (format!("Could not save the file: {e}"), true),
+                        });
+                        cx.notify();
+                    });
+                }
+            })
+            .detach();
+        }
+        cx.notify();
+    }
+
+    fn import_backup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let passphrase = self.backup_passphrase.read(cx).value().to_string();
+        if passphrase.is_empty() {
+            self.backup_result = Some((
+                "Type the backup passphrase first, or the account password for a .ceb.".into(),
+                true,
+            ));
+            cx.notify();
+            return;
+        }
+        let picked = crate::pick_file(&self.hooks, "Import backup", cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let picked = picked.await;
+            let _ = this.update_in(cx, |this, _window, cx| match picked {
+                Ok(Some(path)) => {
+                    let storage = this.chat.read(cx).storage().clone();
+                    let result = caelum_core::fs::read(&path)
+                        .map_err(anyhow::Error::from)
+                        .and_then(|file| {
+                            caelum_core::backup::import_any(&storage, &file, &passphrase)
+                        });
+                    this.backup_result = Some(match result {
+                        Ok(summary) => (
+                            format!(
+                                "Imported {}. Restart {} so the accounts sign in. {}",
+                                summary.accounts.join(", "),
+                                app_name(),
+                                summary.notes.join(" ")
+                            ),
+                            false,
+                        ),
+                        Err(e) => (format!("{e:#}"), true),
+                    });
+                    cx.notify();
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    this.backup_result = Some((format!("Could not open the file: {e:#}"), true));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// GIF search with the user's own KLIPY key: Caelum ships no key

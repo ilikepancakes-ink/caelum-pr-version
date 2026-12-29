@@ -833,6 +833,10 @@ impl ChatState {
                 AddressStep::Done => account.linking = Linking::default(),
             },
             AccountEvent::PrivateReceipts(private) => account.private_receipts = private,
+            AccountEvent::Receipts { read, delivered } => {
+                account.read_receipts = read;
+                account.delivered_receipts = delivered;
+            }
             AccountEvent::LoadsHistory(on) => account.loads_history = on,
             AccountEvent::VerifiedOnly(on) => account.verified_only = on,
             AccountEvent::Standing(standing) => {

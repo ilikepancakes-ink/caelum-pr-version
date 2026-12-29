@@ -52,6 +52,9 @@ impl Session {
         let Some(id) = self.unmarked.remove(room) else {
             return Ok(());
         };
+        if !self.read_receipts {
+            return Ok(());
+        }
         if !self.rooms.get(room).is_some_and(|r| r.joined && r.private) {
             return Ok(());
         }

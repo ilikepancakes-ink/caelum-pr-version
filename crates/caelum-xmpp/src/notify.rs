@@ -11,7 +11,9 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use anyhow::Result;
-use caelum_core::{ConversationId, Message, MessageKind, Notification, NotifyLevel, RoomEvent};
+use caelum_core::{
+    AccountEvent, ConversationId, Message, MessageKind, Notification, NotifyLevel, RoomEvent,
+};
 use tokio_xmpp::jid::BareJid;
 
 use crate::Session;
@@ -411,5 +413,69 @@ mod tests {
         assert!(wanted(NotifyLevel::Mentions, true));
         assert!(!wanted(NotifyLevel::Mentions, false));
         assert!(!wanted(NotifyLevel::Off, true));
+    }
+}
+
+/// Which receipts go out, as the user chose in the settings. Kept on
+/// this device, per account; both kinds are on until turned off.
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+struct Receipts {
+    read: bool,
+    delivered: bool,
+}
+
+impl Default for Receipts {
+    fn default() -> Self {
+        Receipts {
+            read: true,
+            delivered: true,
+        }
+    }
+}
+
+impl Session {
+    fn receipts_path(&self) -> Option<PathBuf> {
+        self.ctx
+            .storage
+            .account_dir(&self.ctx.account)
+            .ok()
+            .map(|d| d.join("xmpp-receipts.json"))
+    }
+
+    /// Loads the receipt choices and tells the UI what they are.
+    pub(crate) fn load_receipts(&mut self) {
+        if let Some(bytes) = self
+            .receipts_path()
+            .and_then(|path| caelum_core::fs::read(path).ok())
+            && let Ok(receipts) = serde_json::from_slice::<Receipts>(&bytes)
+        {
+            self.read_receipts = receipts.read;
+            self.delivered_receipts = receipts.delivered;
+        }
+        self.ctx.events.send(AccountEvent::Receipts {
+            read: self.read_receipts,
+            delivered: self.delivered_receipts,
+        });
+    }
+
+    /// Answers `SetReceipts`: keeps the choices and tells the UI.
+    pub(crate) fn set_receipts(&mut self, read: bool, delivered: bool) {
+        self.read_receipts = read;
+        self.delivered_receipts = delivered;
+        if let Some(path) = self.receipts_path() {
+            let receipts = Receipts { read, delivered };
+            let partial = path.with_extension("partial");
+            if let Err(e) = serde_json::to_vec(&receipts)
+                .map_err(std::io::Error::other)
+                .and_then(|bytes| caelum_core::fs::write(&partial, bytes))
+                .and_then(|()| caelum_core::fs::rename(partial, path))
+            {
+                log::warn!("saving receipt choices: {e}");
+            }
+        }
+        self.ctx
+            .events
+            .send(AccountEvent::Receipts { read, delivered });
     }
 }

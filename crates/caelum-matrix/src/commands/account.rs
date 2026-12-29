@@ -41,6 +41,7 @@ impl Session {
             }
             AccountCommand::Report { target, reason } => self.report(target, reason).await?,
             AccountCommand::SetPrivateReceipts(private) => self.set_private_receipts(private)?,
+            AccountCommand::SetReceipts { read, .. } => self.set_receipts(read)?,
             AccountCommand::SetLoadsHistory(on) => self.set_loads_history(on)?,
             AccountCommand::SetVerifiedOnly(on) => self.set_verified_only(on)?,
             AccountCommand::RefuseAllInvites(refuse) => {

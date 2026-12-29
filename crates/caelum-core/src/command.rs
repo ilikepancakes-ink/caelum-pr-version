@@ -843,6 +843,13 @@ pub enum AccountCommand {
     UsedEmoji(String),
     /// Keep read receipts to the user's own devices, or show them to all.
     SetPrivateReceipts(bool),
+    /// Send read receipts, and delivered receipts where the protocol has
+    /// them, or send neither kind that is turned off; answered by
+    /// `Receipts`.
+    SetReceipts {
+        read: bool,
+        delivered: bool,
+    },
     /// Load the whole history of all rooms in the background to search it,
     /// or only the last months (where [`Capabilities::loads_history`](crate::Capabilities::loads_history));
     /// answered by `LoadsHistory`.

@@ -138,6 +138,10 @@ pub struct LoginView {
     /// the user to open it.
     emailed: Option<String>,
     hooks: PlatformHooks,
+    /// Importing a backup instead of signing in.
+    backup_open: bool,
+    backup_passphrase: Entity<InputState>,
+    backup_result: Option<(String, bool)>,
     error: Option<String>,
     /// Whether the server field shows when it is not needed.
     show_server: bool,
@@ -165,6 +169,7 @@ impl LoginView {
             Protocol::Xmpp => ("you@example.org", XMPP_HOST_PLACEHOLDER),
         };
         let user = cx.new(|cx| InputState::new(window, cx).placeholder(user));
+        let backup_passphrase = cx.new(|cx| InputState::new(window, cx).masked(true));
         let server = cx.new(|cx| InputState::new(window, cx).placeholder(server));
         let password = cx.new(|cx| {
             InputState::new(window, cx)
@@ -288,6 +293,9 @@ impl LoginView {
             code: None,
             emailed: None,
             hooks,
+            backup_open: false,
+            backup_passphrase,
+            backup_result: None,
             error: None,
             show_server: false,
             show_ways: false,
@@ -1139,6 +1147,66 @@ impl Render for LoginView {
                                     .when(!folded, |d| d.children(ways))
                             }),
                     )
+                    .when(self.again.is_none(), |d| {
+                        d.child(
+                            link("login-import-backup", "Import a backup")
+                                .self_center()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.backup_open = !this.backup_open;
+                                    cx.notify();
+                                })),
+                        )
+                        .when(self.backup_open, |d| {
+                            d.child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_3()
+                                    .child(
+                                        div().t_small().text_color(palette.muted_foreground).child(
+                                            format!(
+                                                "A {} backup, opened with its passphrase, \
+                                                 or a Conversations or Cheogram backup \
+                                                 (.ceb) opened with that account's \
+                                                 password. Restart {} afterwards so \
+                                                 the accounts sign in.",
+                                                app_name(),
+                                                app_name()
+                                            ),
+                                        ),
+                                    )
+                                    .child(text_field(
+                                        "login-backup-passphrase",
+                                        "Backup passphrase, or the account password for a .ceb",
+                                        &self.backup_passphrase,
+                                        &palette,
+                                        window,
+                                        cx,
+                                    ))
+                                    .when_some(self.backup_result.clone(), |d, (text, wrong)| {
+                                        d.child(
+                                            div()
+                                                .t_small()
+                                                .text_color(if wrong {
+                                                    palette.destructive
+                                                } else {
+                                                    palette.brand
+                                                })
+                                                .child(text),
+                                        )
+                                    })
+                                    .child(button(
+                                        "login-backup-pick",
+                                        "Choose backup file",
+                                        ButtonKind::Secondary,
+                                        &palette,
+                                        cx.listener(|this, _, window, cx| {
+                                            this.import_backup(window, cx)
+                                        }),
+                                    )),
+                            )
+                        })
+                    })
                     .child(
                         link("login-about", &format!("About {}", app_name()))
                             .self_center()
@@ -1167,6 +1235,52 @@ fn way(
 }
 
 impl LoginView {
+    /// Reads a backup file the user picks into storage.
+    fn import_backup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let passphrase = self.backup_passphrase.read(cx).value().to_string();
+        if passphrase.is_empty() {
+            self.backup_result = Some((
+                "Type the backup passphrase first, or the account password for a .ceb.".into(),
+                true,
+            ));
+            cx.notify();
+            return;
+        }
+        let picked = crate::pick_file(&self.hooks, "Import backup", cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let picked = picked.await;
+            let _ = this.update_in(cx, |this, _window, cx| match picked {
+                Ok(Some(path)) => {
+                    let storage = this.chat.read(cx).storage().clone();
+                    let result = caelum_core::fs::read(&path)
+                        .map_err(anyhow::Error::from)
+                        .and_then(|file| {
+                            caelum_core::backup::import_any(&storage, &file, &passphrase)
+                        });
+                    this.backup_result = Some(match result {
+                        Ok(summary) => (
+                            format!(
+                                "Imported {}. Restart {} so the accounts sign in. {}",
+                                summary.accounts.join(", "),
+                                app_name(),
+                                summary.notes.join(" ")
+                            ),
+                            false,
+                        ),
+                        Err(e) => (format!("{e:#}"), true),
+                    });
+                    cx.notify();
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    this.backup_result = Some((format!("Could not open the file: {e:#}"), true));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     /// What a new password does to the account's other devices.
     fn render_other_devices(&self, palette: &Palette, cx: &mut Context<Self>) -> gpui::Div {
         let choices = [

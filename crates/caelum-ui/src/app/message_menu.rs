@@ -85,6 +85,40 @@ impl CaelumApp {
         self.close_message_menu(cx);
     }
 
+    /// Translates a message's text on the device, into the language
+    /// the user chose, and shows the translation as a notice; a
+    /// problem is shown as an error. The text goes nowhere else.
+    pub(super) fn translate_message(&mut self, text: String, cx: &mut Context<Self>) {
+        let Some(translate) = self.hooks.translate.clone() else {
+            return;
+        };
+        // The language the user chose, once the settings keep one;
+        // English until then.
+        let target = "en".to_owned();
+        self.chat
+            .update(cx, |chat, cx| chat.set_notice("Translating…".into(), cx));
+        let done = translate(text, target);
+        cx.spawn(async move |this, cx| {
+            let answer = done.recv().await;
+            let _ = this.update(cx, |this, cx| {
+                this.chat.update(cx, |chat, cx| match answer {
+                    Ok(Ok(translated)) => chat.set_notice(translated, cx),
+                    Ok(Err(problem)) => {
+                        chat.dismiss_notice(cx);
+                        chat.error = Some(problem);
+                        cx.notify();
+                    }
+                    Err(_) => {
+                        chat.dismiss_notice(cx);
+                        chat.error = Some("This message could not be translated.".into());
+                        cx.notify();
+                    }
+                });
+            });
+        })
+        .detach();
+    }
+
     /// The menu of the message [`Self::selected`]: quick reactions, then
     /// what can be done with it; or, once Delete was chosen, whether to.
     pub(super) fn message_menu(&self, cx: &Context<Self>) -> Vec<MenuItem> {
@@ -274,7 +308,7 @@ impl CaelumApp {
             items.push(MenuItem::action(
                 format!("edit-{}", message.id),
                 Icon::Pencil,
-                "Edit",
+                self.chat.read(cx).t(crate::i18n::Str::Edit),
                 self.menu_action(cx, move |this, window, cx| {
                     this.start_editing(&message, window, cx)
                 }),
@@ -295,9 +329,28 @@ impl CaelumApp {
             items.push(MenuItem::action(
                 format!("copy-{}", message.id),
                 Icon::Copy,
-                "Copy text",
+                self.chat.read(cx).t(crate::i18n::Str::CopyText),
                 self.menu_action(cx, move |_, _, cx| {
                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()))
+                }),
+            ));
+        }
+        // Translating it on the device, where the platform can.
+        if self.hooks.translate.is_some()
+            && !message.body.trim().is_empty()
+            && message.poll.is_none()
+            && matches!(
+                message.kind,
+                MessageKind::Text | MessageKind::Notice | MessageKind::Emote
+            )
+        {
+            let text = message.body.clone();
+            items.push(MenuItem::action(
+                format!("translate-{}", message.id),
+                Icon::Globe,
+                self.chat.read(cx).t(crate::i18n::Str::Translate),
+                self.menu_action(cx, move |this, _, cx| {
+                    this.translate_message(text.clone(), cx)
                 }),
             ));
         }

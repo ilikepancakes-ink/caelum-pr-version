@@ -23,11 +23,15 @@ use matrix_sdk_crypto::CollectStrategy;
 use crate::Session;
 
 /// Settings kept on this device for the account.
-#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub(crate) struct Settings {
     /// Read receipts go out as `m.read.private`.
     pub private_receipts: bool,
+    /// Read receipts go out at all; the fully-read marker always does,
+    /// as other clients draw their line from it.
+    #[serde(default = "yes")]
+    pub read_receipts: bool,
     /// The whole history of all rooms loads in the background.
     pub loads_history: bool,
     /// Devices their owners have not verified get no keys.
@@ -37,6 +41,23 @@ pub(crate) struct Settings {
     pub time_zone: Option<String>,
     /// The user's profile does not say when they are in a call.
     pub hides_calls: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            private_receipts: false,
+            read_receipts: true,
+            loads_history: false,
+            verified_only: false,
+            time_zone: None,
+            hides_calls: false,
+        }
+    }
 }
 
 impl Settings {
@@ -137,6 +158,18 @@ impl Session {
         Ok(())
     }
 
+    /// Answers `SetReceipts`. Matrix has no delivered receipts, so that
+    /// half is reported as on and otherwise ignored.
+    pub(crate) fn set_receipts(&mut self, read: bool) -> Result<()> {
+        self.settings.read_receipts = read;
+        self.save_settings()?;
+        self.ctx.events.send(AccountEvent::Receipts {
+            read,
+            delivered: true,
+        });
+        Ok(())
+    }
+
     pub(crate) fn set_loads_history(&mut self, on: bool) -> Result<()> {
         self.settings.loads_history = on;
         self.save_settings()?;
@@ -161,15 +194,18 @@ impl Session {
         Ok(())
     }
 
-    /// The receipt type that marks messages read, as the user chose.
+    /// The receipt type that marks messages read, as the user chose, or
+    /// none where they turned read receipts off.
     pub(crate) fn receipt_type(
         &self,
-    ) -> matrix_sdk::ruma::api::client::receipt::create_receipt::v3::ReceiptType {
+    ) -> Option<matrix_sdk::ruma::api::client::receipt::create_receipt::v3::ReceiptType> {
         use matrix_sdk::ruma::api::client::receipt::create_receipt::v3::ReceiptType;
-        if self.settings.private_receipts {
-            ReceiptType::ReadPrivate
+        if !self.settings.read_receipts {
+            None
+        } else if self.settings.private_receipts {
+            Some(ReceiptType::ReadPrivate)
         } else {
-            ReceiptType::Read
+            Some(ReceiptType::Read)
         }
     }
 
