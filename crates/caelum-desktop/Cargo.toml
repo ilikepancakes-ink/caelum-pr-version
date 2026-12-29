@@ -50,7 +50,7 @@ objc2-user-notifications = { version = "0.3", default-features = false, features
 [target.'cfg(target_os = "linux")'.dependencies]
 # Desktop notifications over D-Bus, with the zbus and async-io GPUI's Linux
 # platform already builds.
-zbus = { version = "5.19", default-features = false, features = ["async-io"] }
+zbus = { version = "5.19.2", default-features = false, features = ["async-io"] }
 async-io = "2"
 futures-util.workspace = true
 

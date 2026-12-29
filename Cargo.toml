@@ -296,8 +296,6 @@ matrix-sdk-common = { path = "patches/matrix-sdk-common" }
 matrix-sdk = { path = "patches/matrix-sdk" }
 # Polls by their stable names: see patches/matrix-sdk-ui/README.caelum.md.
 matrix-sdk-ui = { path = "patches/matrix-sdk-ui" }
-# RUSTSEC-2026-0724 in zbus 5: see patches/zbus/README.caelum.md.
-zbus = { path = "patches/zbus" }
 
 [patch."https://github.com/itsbalamurali/gpui-mobile"]
 # Text fields dead after the app was in the background, and two-finger pinches:
