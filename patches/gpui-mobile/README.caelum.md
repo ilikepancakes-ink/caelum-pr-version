@@ -49,7 +49,7 @@ runs each raw contact through it before GPUI sees it:
   is ignored.
 
 The tracker's unit tests are in `src/pinch.rs`. This crate is not a
-workspace member, so `cargo test -p gpui-mobile` does not run them. Drop this
+workspace member: `scripts/vendor.py test gpui-mobile` runs them. Drop this
 patch when GPUI's recognizer sends pinches for touch.
 
 ## Volume and media keys

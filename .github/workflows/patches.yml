@@ -1,0 +1,45 @@
+name: Patched crates
+
+# The crates in patches/ are no members of the workspace, so the tests in
+# ci.yml leave theirs out. They change seldom and take long to build, so this
+# runs only when they do. It keeps no cache: the ones there are fill what
+# GitHub gives us.
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - patches/**
+      - scripts/vendor.py
+      - .github/workflows/patches.yml
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_PROFILE_TEST_DEBUG: line-tables-only
+
+jobs:
+  test:
+    name: Their unit tests
+    # The arm64 runners are the faster ones.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake pkg-config libdbus-1-dev libxkbcommon-x11-dev libfontconfig-dev
+      - run: rustup toolchain install
+      - run: scripts/vendor.py test

@@ -14,7 +14,10 @@
     "keep": [
       "src/packages/mod.rs",
       "src/packages/clipboard"
-    ]
+    ],
+    "test": {
+      "args": ["--no-default-features", "--features", "clipboard"]
+    }
   },
   "gpui_renderer_wgpu": {
     "version": "0.3.0",
@@ -23,7 +26,10 @@
       ".cargo_vcs_info.json",
       "Cargo.toml.orig",
       "Cargo.lock"
-    ]
+    ],
+    "test": {
+      "skip": "they read fonts that the release leaves out"
+    }
   },
   "matrix-sdk": {
     "version": "0.21.0",
@@ -35,7 +41,10 @@
       "Cargo.lock",
       "CHANGELOG.md",
       "tests"
-    ]
+    ],
+    "test": {
+      "args": ["--features", "bundled-sqlite,testing"]
+    }
   },
   "matrix-sdk-common": {
     "version": "0.21.0",
@@ -46,7 +55,10 @@
       "Cargo.lock",
       "CHANGELOG.md",
       "changelog.d"
-    ]
+    ],
+    "test": {
+      "needs": {"matrix-sdk-test-macros": "0.21.0"}
+    }
   },
   "matrix-sdk-ui": {
     "version": "0.21.0",
@@ -59,7 +71,10 @@
       "changelog.d",
       "proptest-regressions",
       "tests"
-    ]
+    ],
+    "test": {
+      "args": ["--features", "matrix-sdk/bundled-sqlite"]
+    }
   },
   "ndk-context": {
     "version": "0.1.1",
@@ -95,6 +110,9 @@
       "benches",
       "examples",
       "tests"
-    ]
+    ],
+    "fixed": {
+      "RUSTSEC-2026-0724": "our patch has the fix"
+    }
   }
 }

@@ -18,6 +18,6 @@ did not bring, still ends the connection.
 The changes touch `message/{field_code,fields,header,mod}.rs`, and `Cargo.toml`,
 which no longer lists the tests, examples and benchmarks left out here.
 
-cargo-deny does not check crates in `patches/` against the advisories, so look
-out for new ones on zbus 5. Drop this patch once nothing needs zbus 5:
+`scripts/vendor.py advisories` looks for new advisories on zbus 5. Drop this
+patch once nothing needs zbus 5:
 `cargo tree --target all -i zbus@5.19.0` shows what does.

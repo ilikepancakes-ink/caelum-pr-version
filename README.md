@@ -494,6 +494,13 @@ holds, and CI runs it. To change a crate, edit its tree and run
 `scripts/vendor.py diff NAME`; to move to another version, set it in
 `upstream.json` and run `scripts/vendor.py apply NAME`.
 
+`cargo test --workspace` leaves the crates' own unit tests out, and cargo-deny
+their advisories. `scripts/vendor.py test NAME` runs the first, which the
+workflow `patches.yml` does whenever something in `patches/` changes, and
+`scripts/vendor.py advisories` asks [OSV](https://osv.dev) for the second,
+which `dependencies.yml` does each week. An advisory that our patch fixes goes
+under `fixed` in `upstream.json`.
+
 ### Why the GPUI versions are pinned
 
 gpui-mobile (pinned to a git revision) depends on the official `gpui =0.3.0`.
@@ -522,6 +529,8 @@ scripts/check-layout.py         # the interface uses the shared sizes and edges
 scripts/licenses.py check       # the licenses screen lists what the apps are built from
 scripts/check-signoff.py        # the branch's commits are signed off (see CONTRIBUTING.md)
 cargo deny check advisories sources  # no crate has a known vulnerability
+scripts/vendor.py advisories    # nor has one in patches/, which that leaves out
+scripts/vendor.py test          # the unit tests of the crates in patches/
 # The tests against real servers, which it starts in Podman or Docker:
 scripts/test-live.sh            # or some of: matrix oauth xmpp omemo livekit
 # By hand, Matrix tests against a server need one with open registration, such as a

@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Rebuilds the crates in patches/ from their upstream release and our patch.
 
-    scripts/vendor.py check [CRATE...]  # the trees are upstream plus the patch
-    scripts/vendor.py apply [CRATE...]  # write the trees from upstream
-    scripts/vendor.py diff  [CRATE...]  # write the patches from the trees
+    scripts/vendor.py check [CRATE...]       # the trees are upstream plus the patch
+    scripts/vendor.py apply [CRATE...]       # write the trees from upstream
+    scripts/vendor.py diff  [CRATE...]       # write the patches from the trees
+    scripts/vendor.py test  [CRATE...]       # run the crates' own unit tests
+    scripts/vendor.py advisories [CRATE...]  # no upstream release has a known flaw
 
 patches/CRATE/ is what Cargo builds. patches/CRATE.patch is every change Caelum
 makes to it, and patches/upstream.json says where the original comes from and
@@ -13,11 +15,19 @@ To change a crate, edit its tree and run `diff`. To move to a new version, set
 it in upstream.json (with the new checksum) and run `apply`: hunks that no
 longer fit are reported, and nothing is written.
 
+The crates are no members of the workspace, so `cargo test` there leaves their
+tests out: `test` runs them on copies in target/patches. "test" in upstream.json
+names the arguments and additional dependencies they need, or why they are
+skipped. cargo-deny does not look at the crates either, as they do not come from
+crates.io: `advisories` asks osv.dev, which has RustSec's too. "fixed" in
+upstream.json lists the flaws that do not apply, and why.
+
 README.caelum.md, which says why each patch exists, is ours and left alone.
 """
 
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -137,8 +147,63 @@ def diff(name, spec, work):
     return True
 
 
+def test(name, spec, work):
+    """Runs the unit tests of a patched crate, beside the other patched ones."""
+    options = spec.get("test", {})
+    if "skip" in options:
+        print(f"{name}: no tests, as {options['skip']}")
+        return True
+    # Always in the same place, so that Cargo builds only what changed.
+    target = ROOT / "target" / "patches"
+    copy = target / "src" / name
+    shutil.rmtree(copy, ignore_errors=True)
+    shutil.copytree(PATCHES / name, copy)
+    # The versions the apps are built with. Cargo adds what only tests need.
+    shutil.copy(ROOT / "Cargo.lock", copy)
+    upstream = json.loads((PATCHES / "upstream.json").read_text())
+    with (copy / "Cargo.toml").open("a") as manifest:
+        for needed, version in options.get("needs", {}).items():
+            manifest.write(f'\n[dev-dependencies.{needed}]\nversion = "{version}"\n')
+        manifest.write("\n[workspace]\n\n[patch.crates-io]\n")
+        for other in upstream:
+            if other != name and "version" in upstream[other]:
+                manifest.write(f"{other} = {{ path = {json.dumps(str(PATCHES / other))} }}\n")
+    command = ["cargo", "test", "--lib", *options.get("args", [])]
+    env = os.environ | {"CARGO_TARGET_DIR": str(target)}
+    return subprocess.run(command, cwd=copy, env=env, check=False).returncode == 0
+
+
+def advisories(name, spec, work):
+    """Whether no flaw is known of the original release but those we fixed."""
+    if "version" not in spec:
+        print(f"{name}: from a repository, which has no advisories")
+        return True
+    package = {"name": name, "ecosystem": "crates.io"}
+    request = urllib.request.Request(
+        "https://api.osv.dev/v1/query",
+        data=json.dumps({"package": package, "version": spec["version"]}).encode(),
+        headers={"User-Agent": "vendor-script", "Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(request, timeout=60) as response:
+        known = json.load(response).get("vulns", [])
+    fixed = spec.get("fixed", {})
+    good = True
+    for flaw in known:
+        # The same one can be listed by more than one database.
+        if not fixed.keys() & {flaw["id"], *flaw.get("aliases", [])}:
+            print(f"{name}: {flaw['id']}: {flaw.get('summary', 'no summary')}")
+            good = False
+    return good
+
+
 def main():
-    actions = {"check": check, "apply": apply, "diff": diff}
+    actions = {
+        "check": check,
+        "apply": apply,
+        "diff": diff,
+        "test": test,
+        "advisories": advisories,
+    }
     if len(sys.argv) < 2 or sys.argv[1] not in actions:
         sys.exit(__doc__)
     upstream = json.loads((PATCHES / "upstream.json").read_text())
