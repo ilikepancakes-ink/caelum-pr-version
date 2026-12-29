@@ -258,6 +258,26 @@ fn leak_mapping(map: memmap2::Mmap) -> &'static [u8] {
     map
 }
 
+/// The paths of the fonts in `/system/fonts` to fall back to besides `listed`
+/// (see [`crate::system_fonts`]).
+fn other_system_fonts(listed: &[&str]) -> Vec<String> {
+    const FOLDER: &str = "/system/fonts";
+    let files: Vec<String> = match std::fs::read_dir(FOLDER) {
+        Ok(entries) => entries
+            .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+            .collect(),
+        Err(e) => {
+            log::warn!("failed to list {FOLDER}: {e}");
+            return Vec::new();
+        }
+    };
+    crate::system_fonts::fallback_fonts(&files)
+        .into_iter()
+        .map(|file| format!("{FOLDER}/{file}"))
+        .filter(|path| !listed.contains(&path.as_str()))
+        .collect()
+}
+
 /// Load a file from the Android APK assets directory via the NDK
 /// `AAssetManager`.
 ///
@@ -336,8 +356,6 @@ impl AndroidPlatform {
                 "/system/fonts/NotoSans-Italic.ttf",
                 "/system/fonts/NotoSans-BoldItalic.ttf",
                 "/system/fonts/NotoSansCJK-Regular.ttc",
-                "/system/fonts/NotoSansDevanagari-Regular.otf",
-                "/system/fonts/NotoSansArabic-Regular.ttf",
                 "/system/fonts/NotoSansHebrew-Regular.ttf",
                 "/system/fonts/NotoSansThai-Regular.ttf",
                 // Emoji fonts — loaded so glyphs like 🦀 ✅ ❤️ render.
@@ -350,11 +368,16 @@ impl AndroidPlatform {
                 "/system/fonts/NotoSerif-Regular.ttf",
                 "/system/fonts/NotoSerif-Bold.ttf",
             ];
+            // Caelum: then a font for every other script, and for symbols.
+            let font_paths = font_paths
+                .iter()
+                .map(|path| path.to_string())
+                .chain(other_system_fonts(font_paths));
             let mut font_data: Vec<std::borrow::Cow<'static, [u8]>> = Vec::new();
             for path in font_paths {
                 // Mapped, not read: the text system takes the borrowed bytes
                 // as they are, so the font is not copied onto the heap.
-                match map_system_font(path) {
+                match map_system_font(&path) {
                     Ok(bytes) => {
                         log::info!("mapped system font: {path} ({} bytes)", bytes.len());
                         font_data.push(std::borrow::Cow::Borrowed(bytes));

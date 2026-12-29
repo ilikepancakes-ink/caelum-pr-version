@@ -125,8 +125,66 @@ index 0f17a72..96aad34 100644
  /// Convert an Android key code to a GPUI key name string.
  ///
  /// Returns `None` for key codes that should be ignored (e.g. pure modifier
+diff --git a/src/android/platform.rs b/src/android/platform.rs
+index 28d8907..ab9e65e 100644
+--- a/src/android/platform.rs
++++ b/src/android/platform.rs
+@@ -258,6 +258,26 @@ fn leak_mapping(map: memmap2::Mmap) -> &'static [u8] {
+     map
+ }
+ 
++/// The paths of the fonts in `/system/fonts` to fall back to besides `listed`
++/// (see [`crate::system_fonts`]).
++fn other_system_fonts(listed: &[&str]) -> Vec<String> {
++    const FOLDER: &str = "/system/fonts";
++    let files: Vec<String> = match std::fs::read_dir(FOLDER) {
++        Ok(entries) => entries
++            .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
++            .collect(),
++        Err(e) => {
++            log::warn!("failed to list {FOLDER}: {e}");
++            return Vec::new();
++        }
++    };
++    crate::system_fonts::fallback_fonts(&files)
++        .into_iter()
++        .map(|file| format!("{FOLDER}/{file}"))
++        .filter(|path| !listed.contains(&path.as_str()))
++        .collect()
++}
++
+ /// Load a file from the Android APK assets directory via the NDK
+ /// `AAssetManager`.
+ ///
+@@ -336,8 +356,6 @@ impl AndroidPlatform {
+                 "/system/fonts/NotoSans-Italic.ttf",
+                 "/system/fonts/NotoSans-BoldItalic.ttf",
+                 "/system/fonts/NotoSansCJK-Regular.ttc",
+-                "/system/fonts/NotoSansDevanagari-Regular.otf",
+-                "/system/fonts/NotoSansArabic-Regular.ttf",
+                 "/system/fonts/NotoSansHebrew-Regular.ttf",
+                 "/system/fonts/NotoSansThai-Regular.ttf",
+                 // Emoji fonts — loaded so glyphs like 🦀 ✅ ❤️ render.
+@@ -350,11 +368,16 @@ impl AndroidPlatform {
+                 "/system/fonts/NotoSerif-Regular.ttf",
+                 "/system/fonts/NotoSerif-Bold.ttf",
+             ];
++            // Caelum: then a font for every other script, and for symbols.
++            let font_paths = font_paths
++                .iter()
++                .map(|path| path.to_string())
++                .chain(other_system_fonts(font_paths));
+             let mut font_data: Vec<std::borrow::Cow<'static, [u8]>> = Vec::new();
+             for path in font_paths {
+                 // Mapped, not read: the text system takes the borrowed bytes
+                 // as they are, so the font is not copied onto the heap.
+-                match map_system_font(path) {
++                match map_system_font(&path) {
+                     Ok(bytes) => {
+                         log::info!("mapped system font: {path} ({} bytes)", bytes.len());
+                         font_data.push(std::borrow::Cow::Borrowed(bytes));
 diff --git a/src/android/window.rs b/src/android/window.rs
-index 9af99a0..b863913 100644
+index 9af99a0..8eb1d3b 100644
 --- a/src/android/window.rs
 +++ b/src/android/window.rs
 @@ -604,14 +604,16 @@ impl AndroidWindow {
@@ -214,7 +272,7 @@ index 9af99a0..b863913 100644
                      force: None,
                  };
 diff --git a/src/lib.rs b/src/lib.rs
-index 796200c..f959491 100644
+index 796200c..2ed004b 100644
 --- a/src/lib.rs
 +++ b/src/lib.rs
 @@ -72,9 +72,12 @@ pub use gpui;
@@ -231,6 +289,15 @@ index 796200c..f959491 100644
  #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
  pub(crate) mod frame_demand;
  #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+@@ -82,6 +85,8 @@ pub(crate) mod frame_pacer;
+ pub mod momentum;
+ pub mod packages;
+ pub mod platform_view;
++#[cfg_attr(not(target_os = "android"), allow(dead_code))]
++pub(crate) mod system_fonts;
+ pub mod target_platform;
+ 
+ // ── System chrome (status bar / navigation bar) styling ──────────────────────
 diff --git b/src/pinch.rs b/src/pinch.rs
 new file mode 100644
 index 0000000..dd6bfe2
@@ -533,6 +600,134 @@ index 0000000..dd6bfe2
 +        assert_eq!(
 +            pinched(tracker.touch(1, TouchPhase::Moved, at(0., 200.))).1,
 +            1.
++        );
++    }
++}
+diff --git b/src/system_fonts.rs b/src/system_fonts.rs
+new file mode 100644
+index 0000000..5175833
+--- /dev/null
++++ b/src/system_fonts.rs
+@@ -0,0 +1,122 @@
++//! Which of Android's Noto fonts to load for the scripts and symbols that the
++//! UI fonts lack.
++//!
++//! The names differ between Android versions and phones: Devanagari is in
++//! `NotoSansDevanagari-Regular.otf` or `NotoSansDevanagari-VF.ttf`, Arabic in
++//! `NotoNaskhArabic-Regular.ttf`. So the fonts are picked from what
++//! `/system/fonts` holds, not from a fixed list.
++
++/// Styles other than the regular one: one font a script is enough to fall
++/// back to.
++const OTHER_STYLES: [&str; 7] = [
++    "Bold",
++    "Italic",
++    "Medium",
++    "Light",
++    "Thin",
++    "Black",
++    "Condensed",
++];
++
++/// Picks the fonts to fall back to from `files`, the names of the files in
++/// `/system/fonts`: a regular Noto font for each script, in the order to load
++/// them. The text system tries them in that order, so symbols come first,
++/// which more people use than any one of the other scripts.
++///
++/// Color emoji fonts are left out. They need a check of their own.
++pub(crate) fn fallback_fonts(files: &[String]) -> Vec<String> {
++    let has_family = |family: &str| files.iter().any(|file| self::family(file) == family);
++    let mut fonts: Vec<String> = files
++        .iter()
++        .filter(|file| {
++            let family = family(file);
++            let style = &file[family.len()..];
++            [".ttf", ".otf", ".ttc"].iter().any(|end| file.ends_with(end))
++                && family.starts_with("Noto")
++                && !family.starts_with("NotoColorEmoji")
++                && !OTHER_STYLES.iter().any(|other| style.contains(other))
++                // The same letters again, squeezed into the height of a line.
++                && !family.strip_suffix("UI").is_some_and(has_family)
++                // The same letters again, with serifs.
++                && !family
++                    .strip_prefix("NotoSerif")
++                    .is_some_and(|script| has_family(&format!("NotoSans{script}")))
++        })
++        .cloned()
++        .collect();
++    fonts.sort_by_key(|file| (!file.starts_with("NotoSansSymbols"), file.clone()));
++    fonts
++}
++
++/// The part of a font file's name before its style: `NotoSansThai` of
++/// `NotoSansThai-Regular.ttf`.
++fn family(file: &str) -> &str {
++    file.split(['-', '.']).next().unwrap_or(file)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::fallback_fonts;
++
++    fn picked(files: &[&str]) -> Vec<String> {
++        fallback_fonts(
++            &files
++                .iter()
++                .map(|file| file.to_string())
++                .collect::<Vec<_>>(),
++        )
++    }
++
++    #[test]
++    fn symbols_come_first() {
++        assert_eq!(
++            picked(&[
++                "NotoSansAdlam-VF.ttf",
++                "NotoNaskhArabic-Regular.ttf",
++                "NotoSansSymbols-Regular-Subsetted.ttf",
++            ]),
++            [
++                "NotoSansSymbols-Regular-Subsetted.ttf",
++                "NotoNaskhArabic-Regular.ttf",
++                "NotoSansAdlam-VF.ttf",
++            ]
++        );
++    }
++
++    #[test]
++    fn a_script_has_one_font() {
++        assert_eq!(
++            picked(&[
++                "NotoSansKhmer-VF.ttf",
++                "NotoSansKhmerUI-Bold.ttf",
++                "NotoSansKhmerUI-Regular.ttf",
++                "NotoSansThai-Bold.ttf",
++                "NotoSansThai-Regular.ttf",
++                "NotoSerifKhmer-Bold.otf",
++                "NotoSerifKhmer-Regular.otf",
++            ]),
++            ["NotoSansKhmer-VF.ttf", "NotoSansThai-Regular.ttf"]
++        );
++    }
++
++    #[test]
++    fn a_script_with_only_a_serif_font_keeps_it() {
++        assert_eq!(
++            picked(&["NotoSerifHentaigana.ttf", "NotoSerifTibetan-VF.ttf"]),
++            ["NotoSerifHentaigana.ttf", "NotoSerifTibetan-VF.ttf"]
++        );
++    }
++
++    #[test]
++    fn emoji_and_other_fonts_are_left_out() {
++        assert!(
++            picked(&[
++                "NotoColorEmoji.ttf",
++                "NotoColorEmojiFlags.ttf",
++                "Roboto-Regular.ttf",
++                "NotoSans.txt",
++            ])
++            .is_empty()
 +        );
 +    }
 +}

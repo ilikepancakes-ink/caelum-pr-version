@@ -11,7 +11,7 @@ copy through `[patch."https://github.com/itsbalamurali/gpui-mobile"]`, so it
 must stay at the rev the workspace pins (see the GPUI pins in `Cargo.toml`).
 
 Every change is in `patches/gpui-mobile.patch`, which `scripts/vendor.py` checks and
-applies. Besides leaving out `components`, there are four.
+applies. Besides leaving out `components`, there are five.
 
 ## Text fields after the app was in the background
 
@@ -74,3 +74,17 @@ launch GPUI anyway. The `on_init_window` callback then says when a window can
 be opened. Nothing changes for apps that do not call it.
 
 Drop this patch when upstream can launch without a surface.
+
+## Fonts for every script
+
+`AndroidPlatform::new` (`src/android/platform.rs`) loaded a fixed list of
+files from `/system/fonts`. It had no font for symbols or for most scripts, and
+some of its names are not those that phones have: Arabic is in
+`NotoNaskhArabic-Regular.ttf`, and newer versions keep Devanagari in
+`NotoSansDevanagari-VF.ttf`. Such text, often in display names, came out as
+Inter's "NO GLYPH" boxes. `src/system_fonts.rs` now picks a regular Noto font
+for each script from the files that are there, and its unit tests are in the
+same file. The fonts are mapped, not read, so they cost little memory until
+something is drawn with them.
+
+Drop this patch when upstream loads the system's fonts for all scripts.
