@@ -27,8 +27,8 @@ use base64::prelude::BASE64_STANDARD;
 use caelum_core::media::LocalFile;
 use caelum_core::shortcode;
 use caelum_core::{
-    Attachment, AttachmentKind, ConversationId, ImagePack, MediaEvent, Message, MessageState,
-    PackChange, PackImage, PackPicture,
+    Attachment, AttachmentKind, BackendCommand, ConversationId, ImagePack, MediaEvent, Message,
+    MessageCommand, MessageState, PackChange, PackImage, PackPicture,
 };
 use tokio_xmpp::jid::{BareJid, Jid};
 use tokio_xmpp::minidom::Element;
@@ -179,6 +179,23 @@ impl StickerSession {
     fn name_apart(&mut self) {
         let packs = self.packs.iter_mut().flatten();
         name_apart(packs.flat_map(|pack| &mut pack.stickers));
+    }
+
+    /// The server is yet to say for the first time which packs there are.
+    pub fn awaited(&self) -> bool {
+        self.packs.is_none() && self.listing()
+    }
+
+    /// The packs were asked for, without an answer so far.
+    fn listing(&self) -> bool {
+        let asked = |iq: &StickerIq| matches!(iq, StickerIq::List);
+        self.iqs.values().any(asked)
+    }
+
+    /// Whether `text` names something that may turn out to be a custom emoji.
+    fn may_name(&self, text: &str) -> bool {
+        let unknown = |name: &str| self.named(&name.to_lowercase()).is_none();
+        !shortcode::finished(text, |_, name| unknown(name).then_some(())).is_empty()
     }
 
     /// The sticker a text names as a custom emoji.
@@ -709,12 +726,28 @@ impl Session {
     /// Asks for the account's packs, unless that is on its way. Done as a
     /// stream starts, as any text sent may name a custom emoji of theirs.
     pub(crate) async fn request_stickers(&mut self) -> Result<()> {
-        let asked = |iq: &StickerIq| matches!(iq, StickerIq::List);
-        if self.stickers.iqs.values().any(asked) {
+        if self.stickers.listing() {
             return Ok(());
         }
         self.request_packs(None, NS_STICKERS, None, StickerIq::List)
             .await
+    }
+
+    /// Whether `command` sends a text that has to wait for the packs, as it
+    /// names a custom emoji not known from an earlier run.
+    pub(crate) fn needs_packs(&self, command: &BackendCommand) -> bool {
+        let BackendCommand::Message(command) = command else {
+            return false;
+        };
+        self.stickers.awaited()
+            && match command {
+                MessageCommand::SendText { body: text, .. }
+                | MessageCommand::EditMessage { body: text, .. }
+                | MessageCommand::SendFile { caption: text, .. } => self.stickers.may_name(text),
+                // Their text is not at hand here.
+                MessageCommand::Forward { .. } | MessageCommand::ResendMessage { .. } => true,
+                _ => false,
+            }
     }
 
     /// Asks for a pack, or all of them, of a node.
@@ -1782,6 +1815,35 @@ mod tests {
         // It has: they were removed on another device.
         session.packs = Some(Vec::new());
         assert_eq!(key(&session, "wave"), None);
+    }
+
+    #[test]
+    fn a_text_waits_for_the_packs_only_if_it_may_name_one_of_them() {
+        let (id, element) = make_pack("Cats", vec![item("Wave.png", b"1")]).unwrap();
+        let pack = Pack::read(&id, &element).unwrap();
+        let mut session = StickerSession {
+            last_packs: vec![pack.clone()],
+            ..Default::default()
+        };
+        assert!(!session.awaited(), "nobody asked");
+        session.iqs.insert("1".into(), StickerIq::List);
+        assert!(session.awaited());
+        for (text, waits) in [
+            ("hello", false),
+            ("see https://example.org:80/a:b", false),
+            ("`:nap:`", false),
+            ("known: :wave:, :Wave:", false),
+            (":wave: and :nap:", true),
+            (":nap:\u{1f44b}", true),
+        ] {
+            assert_eq!(session.may_name(text), waits, "{text}");
+        }
+        // Asked again later, it is known what there was.
+        session.packs = Some(vec![pack]);
+        assert!(!session.awaited());
+        session.packs = None;
+        session.iqs.clear();
+        assert!(!session.awaited(), "no answer comes");
     }
 
     #[test]

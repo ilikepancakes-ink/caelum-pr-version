@@ -1994,6 +1994,30 @@ async fn sticker_packs_are_made_sent_and_passed_on() {
         .await;
     }
 
+    // A device that has just signed in for the first time sends them too,
+    // though the server is yet to list the packs, and in the order written.
+    let phone = Vireo::sign_in(&server, &alice_jid);
+    phone.online().await;
+    phone.send(EncryptionCommand::SetEncryption {
+        conversation: conversation(&bob_jid),
+        enabled: false,
+    });
+    phone.say(&bob_jid, "first :cat_wave:");
+    phone.say(&bob_jid, "second");
+    let mut before = Vec::new();
+    let got = bob
+        .message("the first device's texts", &alice_jid, |m| {
+            before.push(m.body.clone());
+            m.body == "first :cat_wave:"
+        })
+        .await;
+    assert!(!before.iter().any(|body| body == "second"), "{before:?}");
+    let keys = got.formatted.iter().flat_map(|rich| rich.emoticon_keys());
+    assert!(keys.eq([&cat.key]), "{got:?}");
+    bob.message("the text after it", &alice_jid, |m| m.body == "second")
+        .await;
+    phone.shutdown().await;
+
     // The server has the one pack, until it is removed.
     alice.send(MediaCommand::ListImagePacks(conversation(&bob_jid)));
     let kept = sticker_packs(&alice, "the pack kept", |_| true).await;

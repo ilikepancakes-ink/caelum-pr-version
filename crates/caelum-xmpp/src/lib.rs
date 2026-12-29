@@ -128,6 +128,10 @@ const ENCRYPTED_MIME: &str = "application/octet-stream";
 const CAPS_NODE: &str = "https://caelum.im/vireo";
 /// How long a send may wait for the transport before it counts as failed.
 const SEND_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// How long a message waits for the server to say what the custom emoji in
+/// it are, before it goes with their names alone.
+const PACKS_WAIT: Duration = Duration::from_secs(10);
 /// A "composing" chat state older than this is treated as stale: senders
 /// switch to "paused" after 30 s (XEP-0085 §5.2), unless they went away.
 const TYPING_EXPIRY: Duration = Duration::from_secs(40);
@@ -365,6 +369,10 @@ struct Session {
     awaiting_items: bool,
     /// Files to send once the server's upload service is known.
     waiting_files: Vec<(BareJid, Outgoing)>,
+    /// What the user sent that names a custom emoji not known yet, and
+    /// until when it waits for the packs. No other command is taken
+    /// meanwhile, so that all of them keep their order.
+    held: Option<(BackendCommand, Instant)>,
     /// Attachments the UI asked for whose address the sender has yet to
     /// send: the message, and whether as a thumbnail.
     waiting_media: Vec<(ConversationId, String, bool)>,
@@ -515,6 +523,7 @@ impl Session {
             upload_probes: HashSet::new(),
             awaiting_items: false,
             waiting_files: Vec::new(),
+            held: None,
             waiting_media: Vec::new(),
             slots: HashMap::new(),
             uploads: HashMap::new(),
@@ -580,6 +589,14 @@ impl Session {
         let mut tick = caelum_core::rt::time::interval(Duration::from_secs(5));
         let mut look = caelum_core::rt::time::interval(Duration::from_secs(1));
         loop {
+            if self
+                .held
+                .as_ref()
+                .is_some_and(|(_, until)| !self.stickers.awaited() || Instant::now() >= *until)
+                && let Some((command, _)) = self.held.take()
+            {
+                self.obey(command).await;
+            }
             tokio::select! {
                 _ = tick.tick() => {
                     self.expire_typing();
@@ -594,7 +611,11 @@ impl Session {
                     self.save_emoji_pictures();
                     self.save_seen();
                 }
-                _ = look.tick(), if self.calls.are_any() => self.follow_network(),
+                _ = look.tick(), if self.calls.are_any() || self.held.is_some() => {
+                    if self.calls.are_any() {
+                        self.follow_network();
+                    }
+                }
                 event = self.client.next() => {
                     let Some(event) = event else { break };
                     match self.handle_event(event).await {
@@ -618,7 +639,7 @@ impl Session {
                         return;
                     }
                 }
-                command = self.ctx.commands.recv() => {
+                command = self.ctx.commands.recv(), if self.held.is_none() => {
                     let Ok(command) = command else { break };
                     match command {
                         BackendCommand::Logout => {
@@ -627,16 +648,10 @@ impl Session {
                             return;
                         }
                         BackendCommand::Shutdown => break,
-                        other => {
-                            let asks = other.asks_for_conversation();
-                            if let Err(e) = self.handle(other).await {
-                                let why = format!("{e:#}");
-                                match asks {
-                                    true => self.ctx.events.send(RoomEvent::NotReady(why)),
-                                    false => self.ctx.events.error(why),
-                                };
-                            }
+                        other if self.needs_packs(&other) => {
+                            self.held = Some((other, Instant::now() + PACKS_WAIT));
                         }
+                        other => self.obey(other).await,
                     }
                 }
             }
@@ -653,6 +668,18 @@ impl Session {
         } else {
             self.forget_session();
             self.client.send_end().await;
+        }
+    }
+
+    /// Does what the user asked for, or tells them why it did not work.
+    async fn obey(&mut self, command: BackendCommand) {
+        let asks = command.asks_for_conversation();
+        if let Err(e) = self.handle(command).await {
+            let why = format!("{e:#}");
+            match asks {
+                true => self.ctx.events.send(RoomEvent::NotReady(why)),
+                false => self.ctx.events.error(why),
+            };
         }
     }
 
