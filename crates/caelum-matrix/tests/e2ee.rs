@@ -5498,13 +5498,31 @@ async fn an_account_hears_that_it_was_suspended_or_locked() {
     };
     suspend(true).await;
     say("not now");
-    assert_eq!(standing("suspended").await, Standing::Suspended);
-    let why = expect_timeline(&anemo, "why it was not sent", &room, |messages| {
-        let message = messages.iter().find(|m| m.body == "not now")?;
-        (message.state == MessageState::Failed)
-            .then(|| (message.id.clone(), message.failure.clone()))
-    });
-    let (failed, why) = why.await;
+    // The two come from different tasks, in either order.
+    let (mut suspended, mut unsent) = (false, None);
+    let (failed, why) = anemo
+        .expect("the suspension and why it was not sent", |e| {
+            match e {
+                BackendEvent::Account(AccountEvent::Standing(standing)) => {
+                    assert_eq!(*standing, Standing::Suspended);
+                    suspended = true;
+                }
+                BackendEvent::Timeline(TimelineEvent::TimelineReset {
+                    conversation,
+                    messages,
+                }) if *conversation == room => {
+                    if let Some(message) = messages
+                        .iter()
+                        .find(|m| m.body == "not now" && m.state == MessageState::Failed)
+                    {
+                        unsent = Some((message.id.clone(), message.failure.clone()));
+                    }
+                }
+                _ => {}
+            }
+            unsent.clone().filter(|_| suspended)
+        })
+        .await;
     let why = why.expect("a reason");
     assert!(why.contains("suspended"), "{why}");
     suspend(false).await;
