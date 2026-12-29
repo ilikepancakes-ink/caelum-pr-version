@@ -22,16 +22,15 @@ use matrix_sdk_crypto::CollectStrategy;
 
 use crate::Session;
 
+/// Where [`Settings`] are, in the account's directory.
+pub(crate) const SETTINGS_FILE: &str = "matrix-settings.json";
+
 /// Settings kept on this device for the account.
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub(crate) struct Settings {
     /// Read receipts go out as `m.read.private`.
     pub private_receipts: bool,
-    /// Read receipts go out at all; the fully-read marker always does,
-    /// as other clients draw their line from it.
-    #[serde(default = "yes")]
-    pub read_receipts: bool,
     /// The whole history of all rooms loads in the background.
     pub loads_history: bool,
     /// Devices their owners have not verified get no keys.
@@ -43,33 +42,28 @@ pub(crate) struct Settings {
     pub hides_calls: bool,
 }
 
-fn yes() -> bool {
-    true
-}
-
-impl Default for Settings {
-    fn default() -> Self {
-        Settings {
-            private_receipts: false,
-            read_receipts: true,
-            loads_history: false,
-            verified_only: false,
-            time_zone: None,
-            hides_calls: false,
-        }
-    }
-}
-
 impl Settings {
     fn path(dir: &Path) -> PathBuf {
-        dir.join("matrix-settings.json")
+        dir.join(SETTINGS_FILE)
     }
 
     pub(crate) fn load(dir: &Path) -> Self {
         caelum_core::fs::read(Self::path(dir))
             .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .and_then(|bytes| Self::read(&bytes))
             .unwrap_or_default()
+    }
+
+    /// Reads kept settings. For a while, read receipts could be turned off
+    /// altogether, which left the unread counts of the user's other devices
+    /// standing. Whoever did that wanted others not to see what they read,
+    /// so their receipts are private now.
+    fn read(bytes: &[u8]) -> Option<Self> {
+        let kept: serde_json::Value = serde_json::from_slice(bytes).ok()?;
+        let off = kept.get("read_receipts") == Some(&serde_json::Value::Bool(false));
+        let mut settings: Self = serde_json::from_value(kept).ok()?;
+        settings.private_receipts |= off;
+        Some(settings)
     }
 
     /// Who gets the keys of encrypted messages (MSC4153).
@@ -158,18 +152,6 @@ impl Session {
         Ok(())
     }
 
-    /// Answers `SetReceipts`. Matrix has no delivered receipts, so that
-    /// half is reported as on and otherwise ignored.
-    pub(crate) fn set_receipts(&mut self, read: bool) -> Result<()> {
-        self.settings.read_receipts = read;
-        self.save_settings()?;
-        self.ctx.events.send(AccountEvent::Receipts {
-            read,
-            delivered: true,
-        });
-        Ok(())
-    }
-
     pub(crate) fn set_loads_history(&mut self, on: bool) -> Result<()> {
         self.settings.loads_history = on;
         self.save_settings()?;
@@ -194,18 +176,14 @@ impl Session {
         Ok(())
     }
 
-    /// The receipt type that marks messages read, as the user chose, or
-    /// none where they turned read receipts off.
+    /// The receipt type that marks messages read, as the user chose.
     pub(crate) fn receipt_type(
         &self,
-    ) -> Option<matrix_sdk::ruma::api::client::receipt::create_receipt::v3::ReceiptType> {
+    ) -> matrix_sdk::ruma::api::client::receipt::create_receipt::v3::ReceiptType {
         use matrix_sdk::ruma::api::client::receipt::create_receipt::v3::ReceiptType;
-        if !self.settings.read_receipts {
-            None
-        } else if self.settings.private_receipts {
-            Some(ReceiptType::ReadPrivate)
-        } else {
-            Some(ReceiptType::Read)
+        match self.settings.private_receipts {
+            true => ReceiptType::ReadPrivate,
+            false => ReceiptType::Read,
         }
     }
 
@@ -605,4 +583,18 @@ pub(crate) fn follow_ignored(client: &Client, events: EventSink) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn receipts_that_were_off_are_private() {
+        let read = |kept: &str| Settings::read(kept.as_bytes()).unwrap().private_receipts;
+        assert!(read(r#"{"private_receipts":false,"read_receipts":false}"#));
+        assert!(!read(r#"{"private_receipts":false,"read_receipts":true}"#));
+        assert!(read(r#"{"private_receipts":true}"#));
+        assert!(!read("{}"));
+    }
 }

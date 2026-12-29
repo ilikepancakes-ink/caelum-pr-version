@@ -5810,6 +5810,28 @@ fn a_policy_server_is_chosen_and_given_up(cx: &mut TestAppContext) {
     ));
 }
 
+/// Matrix servers count what is unread by the receipts, so there they are
+/// kept private rather than left out.
+#[gpui::test]
+fn receipts_are_chosen_in_the_settings(cx: &mut TestAppContext) {
+    use caelum_core::AccountCommand;
+    let (mut cx, _app, _chat, rx, _dir, _id) = chat_fixture(cx);
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(800.)));
+    press(&mut cx, "open-settings");
+    press(&mut cx, "settings-page-Privacy and security");
+    while rx.try_recv().is_ok() {}
+    press(&mut cx, "read-receipts-false");
+    let sent = std::iter::from_fn(|| rx.try_recv().ok()).collect::<Vec<_>>();
+    assert!(
+        sent.iter().any(|c| matches!(
+            c,
+            BackendCommand::Account(AccountCommand::SetPrivateReceipts(true))
+        )),
+        "{sent:?}"
+    );
+    assert!(shown(&mut cx, "delivered-receipts-false").is_none());
+}
+
 #[gpui::test]
 fn settings_open_from_the_gear_and_lead_on(cx: &mut TestAppContext) {
     let (mut cx, app, _chat, _rx, _dir, _id) = chat_fixture(cx);

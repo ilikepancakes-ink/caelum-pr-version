@@ -1710,138 +1710,116 @@ impl SettingsPanel {
             .child(list)
     }
 
-    /// Whether read and delivered receipts go out, and on Matrix
-    /// whether the read ones are private.
-    fn render_privacy(
+    /// Whether others see how far the user read. Matrix keeps that private,
+    /// as its servers count what is unread by the receipts; XMPP sends none.
+    fn render_read_receipts(
         &self,
         account: &Account,
         palette: &Palette,
         cx: &Context<Self>,
     ) -> gpui::Div {
         let matrix = account.protocol == Protocol::Matrix;
-        let (read, delivered) = (account.read_receipts, account.delivered_receipts);
-        let mut column = div().flex().flex_col().gap_3();
-        // Read receipts, on or off.
-        let mut list = crate::widgets::radio_list();
-        for (value, label, meaning) in [
+        let delivered = account.delivered_receipts;
+        let shown = match matrix {
+            true => !account.private_receipts,
+            false => account.read_receipts,
+        };
+        let hidden = match matrix {
+            true => (
+                false,
+                "Keep read receipts private",
+                "Your other devices still know what you read; others do not",
+            ),
+            false => (
+                false,
+                "Do not send read receipts",
+                "Others do not see what you read",
+            ),
+        };
+        let choices = [
             (
                 true,
                 "Send read receipts",
                 "People see how far you read, with ticks on their messages",
             ),
+            hidden,
+        ];
+        self.render_receipts(
+            "read-receipts",
+            choices,
+            shown,
+            move |show| match matrix {
+                true => AccountCommand::SetPrivateReceipts(!show),
+                false => AccountCommand::SetReceipts {
+                    read: show,
+                    delivered,
+                },
+            },
+            palette,
+            cx,
+        )
+    }
+
+    /// Whether others see that their messages arrived (XMPP).
+    fn render_delivered_receipts(
+        &self,
+        account: &Account,
+        palette: &Palette,
+        cx: &Context<Self>,
+    ) -> gpui::Div {
+        let read = account.read_receipts;
+        let choices = [
+            (
+                true,
+                "Send delivered receipts",
+                "People see when their messages reach this device",
+            ),
             (
                 false,
-                "Do not send read receipts",
-                "Others do not see what you read; your own devices still do",
+                "Do not send delivered receipts",
+                "People are not told when their messages arrive",
             ),
-        ] {
-            let on = read == value;
+        ];
+        self.render_receipts(
+            "delivered-receipts",
+            choices,
+            account.delivered_receipts,
+            move |delivered| AccountCommand::SetReceipts { read, delivered },
+            palette,
+            cx,
+        )
+    }
+
+    fn render_receipts(
+        &self,
+        id: &str,
+        choices: [(bool, &'static str, &'static str); 2],
+        chosen: bool,
+        command: impl Fn(bool) -> AccountCommand + Copy + 'static,
+        palette: &Palette,
+        cx: &Context<Self>,
+    ) -> gpui::Div {
+        let mut list = crate::widgets::radio_list();
+        for (value, label, meaning) in choices {
+            let on = chosen == value;
+            let id = format!("{id}-{value}");
             list = list.child(
                 crate::widgets::radio_row(
-                    gpui::ElementId::Name(format!("read-receipts-{value}").into()),
+                    gpui::ElementId::Name(id.clone().into()),
                     label,
                     meaning,
                     on,
                     palette,
                 )
+                .debug_selector(move || id)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if !on {
-                        this.send(
-                            BackendCommand::Account(AccountCommand::SetReceipts {
-                                read: value,
-                                delivered,
-                            }),
-                            cx,
-                        );
+                        this.send(BackendCommand::Account(command(value)), cx);
                     }
                 })),
             );
         }
-        column = column.child(list);
-        // On Matrix the read receipts can also be kept private.
-        if matrix && read {
-            let private = account.private_receipts;
-            let mut list = crate::widgets::radio_list();
-            for (value, label, meaning) in [
-                (
-                    false,
-                    "Show them to everyone",
-                    "People in the chat see how far you read",
-                ),
-                (
-                    true,
-                    "Keep read receipts private",
-                    "Your other devices still know what you read; others do not",
-                ),
-            ] {
-                let on = private == value;
-                list = list.child(
-                    crate::widgets::radio_row(
-                        gpui::ElementId::Name(format!("receipts-{value}").into()),
-                        label,
-                        meaning,
-                        on,
-                        palette,
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if !on {
-                            this.send(
-                                BackendCommand::Account(AccountCommand::SetPrivateReceipts(value)),
-                                cx,
-                            );
-                        }
-                    })),
-                );
-            }
-            column = column.child(list);
-        }
-        // Delivered receipts are XMPP's; Matrix has none to send.
-        if matrix {
-            column = column.child(
-                div()
-                    .t_small()
-                    .text_color(palette.muted_foreground)
-                    .child("Matrix has no delivered receipts, only read ones."),
-            );
-        } else {
-            let mut list = crate::widgets::radio_list();
-            for (value, label, meaning) in [
-                (
-                    true,
-                    "Send delivered receipts",
-                    "People see when their messages reach this device",
-                ),
-                (
-                    false,
-                    "Do not send delivered receipts",
-                    "People are not told when their messages arrive",
-                ),
-            ] {
-                let on = delivered == value;
-                list = list.child(
-                    crate::widgets::radio_row(
-                        gpui::ElementId::Name(format!("delivered-receipts-{value}").into()),
-                        label,
-                        meaning,
-                        on,
-                        palette,
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if !on {
-                            this.send(
-                                BackendCommand::Account(AccountCommand::SetReceipts {
-                                    read,
-                                    delivered: value,
-                                }),
-                                cx,
-                            );
-                        }
-                    })),
-                );
-            }
-            column = column.child(list);
-        }
-        column
+        list
     }
 
     /// Which devices can read what the user sends in encrypted chats.
@@ -3389,6 +3367,12 @@ impl SettingsPanel {
                 }
             }
             Page::Privacy => {
+                let content = self.render_read_receipts(account, palette, cx);
+                sections.push(("Read receipts", content));
+                if !matrix {
+                    let content = self.render_delivered_receipts(account, palette, cx);
+                    sections.push(("Delivered receipts", content));
+                }
                 if account.encryption.is_some() {
                     sections.push((
                         "Encryption and recovery",
@@ -3409,7 +3393,6 @@ impl SettingsPanel {
                         sections.push(("Message keys", keys));
                     }
                 }
-                sections.push(("Receipts", self.render_privacy(account, palette, cx)));
                 if let Some(rules) = &account.invite_rules {
                     let content = self.render_invitations(rules, palette, window, cx);
                     sections.push(("Invitations", content));

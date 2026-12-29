@@ -1270,10 +1270,6 @@ impl Session {
         events.send(AccountEvent::PrivateReceipts(
             self.settings.private_receipts,
         ));
-        events.send(AccountEvent::Receipts {
-            read: self.settings.read_receipts,
-            delivered: true,
-        });
         events.send(AccountEvent::LoadsHistory(self.settings.loads_history));
         events.send(AccountEvent::VerifiedOnly(self.settings.verified_only));
         account::follow_ignored(&self.client, events.clone());
@@ -2945,7 +2941,7 @@ impl Looks {
 /// built for the moment starts with what the event cache holds, which may be
 /// nothing yet: then it fetches the latest messages first, as a receipt
 /// needs one to go on, and a reply in a thread one to answer.
-async fn mark_notified_read(timeline: &Timeline, receipt: Option<ReceiptType>) -> Result<()> {
+async fn mark_notified_read(timeline: &Timeline, receipt: ReceiptType) -> Result<()> {
     if timeline.latest_event_id().await.is_none() {
         timeline
             .paginate_backwards(NOTIFIED_PAGE)
@@ -2957,10 +2953,8 @@ async fn mark_notified_read(timeline: &Timeline, receipt: Option<ReceiptType>) -
 
 /// Marks all of a timeline read, and the room up to there where it is the
 /// room's: other clients draw their line above what is new from that.
-async fn read_all(timeline: &Timeline, receipt: Option<ReceiptType>) -> Result<()> {
-    if let Some(receipt) = receipt {
-        timeline.mark_as_read(receipt).await.into_anyhow()?;
-    }
+async fn read_all(timeline: &Timeline, receipt: ReceiptType) -> Result<()> {
+    timeline.mark_as_read(receipt).await.into_anyhow()?;
     if !timeline.is_threaded() {
         let marker = timeline.mark_as_read(ReceiptType::FullyRead).await;
         marker.into_anyhow().context("the marker of what is read")?;
