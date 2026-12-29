@@ -21,6 +21,11 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
+        // The Rust libraries are built for arm64 only; without this,
+        // ML Kit's libraries for every other ABI ride along too.
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
     }
 
     buildFeatures {
