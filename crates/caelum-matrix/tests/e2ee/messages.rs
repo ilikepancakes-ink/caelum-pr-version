@@ -819,12 +819,15 @@ async fn the_user_shares_where_they_go() {
     go(52.7).unwrap();
     assert_eq!(place("after the restart", "geo:52.7,13.4").await, beacon);
 
-    anemo
-        .handle
-        .send(MessageCommand::StopLiveLocation(id.clone()));
-    anemo
-        .expect("no more shares", |e| shares(e)?.is_empty().then_some(()))
-        .await;
+    let stop = async || {
+        anemo
+            .handle
+            .send(MessageCommand::StopLiveLocation(id.clone()));
+        anemo
+            .expect("no more shares", |e| shares(e)?.is_empty().then_some(()))
+            .await;
+    };
+    stop().await;
     let ended = async |what: &str| {
         tokio::time::timeout(STEP, async {
             while info().await.live {
@@ -837,9 +840,14 @@ async fn the_user_shares_where_they_go() {
     ended("the share never ended").await;
     assert!(device.lock().unwrap().is_none());
 
-    // Signing out ends one too.
+    // Another can begin, also while the room is being told of the end.
     anemo.handle.send(share());
     anemo.expect("another share", running).await;
+    stop().await;
+    anemo.handle.send(share());
+    anemo.expect("one right after it", running).await;
+
+    // Signing out ends one too.
     assert!(info().await.is_live());
     anemo.handle.send(BackendCommand::Logout);
     ended("signing out left the share").await;

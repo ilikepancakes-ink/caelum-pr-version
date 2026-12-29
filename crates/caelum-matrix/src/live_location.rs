@@ -58,6 +58,11 @@ const FILE: &str = "live-locations.json";
 /// Where the device was, and when.
 type Seen = (Location, i64);
 
+/// Which share a room is told of: its room and the event that began it, `None`
+/// until that is sent. A room can have a new share before it is told that the
+/// last one ended.
+type Which = (OwnedRoomId, Option<OwnedEventId>);
+
 /// A room that is told where the user is.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Share {
@@ -93,6 +98,11 @@ impl Share {
             told: None,
             tried_ms: 0,
         }
+    }
+
+    fn which(&self) -> Which {
+        let event = self.started.as_ref().map(|(event, _)| event.clone());
+        (self.room.clone(), event)
     }
 
     fn until_ms(&self) -> Option<i64> {
@@ -288,7 +298,7 @@ struct Sharing {
     here: Option<Seen>,
     /// The rooms being told something: one round at a time, so that each
     /// hears things in order.
-    telling: Option<JoinHandle<Vec<(OwnedRoomId, Outcome)>>>,
+    telling: Option<JoinHandle<Vec<(Which, Outcome)>>>,
     /// What the UI was last told.
     shown: Vec<LiveShare>,
 }
@@ -410,7 +420,7 @@ impl Sharing {
             let due: Vec<_> = self
                 .shares
                 .iter_mut()
-                .filter_map(|share| Some((share.room.clone(), share.due(here, now)?)))
+                .filter_map(|share| Some((share.which(), share.due(here, now)?)))
                 .collect();
             if !due.is_empty() {
                 self.telling = Some(rt::spawn(tell(self.client.clone(), due)));
@@ -419,9 +429,9 @@ impl Sharing {
         self.show();
     }
 
-    fn settle(&mut self, outcomes: Vec<(OwnedRoomId, Outcome)>) {
-        for (room, outcome) in outcomes {
-            let Some(ix) = self.shares.iter().position(|share| share.room == room) else {
+    fn settle(&mut self, outcomes: Vec<(Which, Outcome)>) {
+        for (which, outcome) in outcomes {
+            let Some(ix) = self.shares.iter().position(|share| share.which() == which) else {
                 continue;
             };
             let share = &mut self.shares[ix];
@@ -474,16 +484,16 @@ impl Sharing {
 }
 
 /// Tells each room what is due there.
-async fn tell(client: Client, due: Vec<(OwnedRoomId, Task)>) -> Vec<(OwnedRoomId, Outcome)> {
-    let told = due.into_iter().map(|(id, task)| {
-        let room = client.get_room(&id);
+async fn tell(client: Client, due: Vec<(Which, Task)>) -> Vec<(Which, Outcome)> {
+    let told = due.into_iter().map(|(which, task)| {
+        let room = client.get_room(&which.0);
         async move {
             let outcome = match room.filter(|room| room.state() == RoomState::Joined) {
                 Some(room) => tell_room(&room, task).await,
                 // Nobody there hears from the user any more.
                 None => Outcome::Ended,
             };
-            (id, outcome)
+            (which, outcome)
         }
     });
     futures_util::future::join_all(told).await
@@ -650,6 +660,17 @@ mod tests {
         assert_eq!(share.due(Some(&here), 1_022_000), None);
         assert!(share.due(None, 1_021_000 + RETRY).is_some());
         assert!(!share.over(4_599_999) && share.over(4_600_000));
+    }
+
+    #[test]
+    fn a_new_share_is_not_the_one_that_ends() {
+        let mut old = running();
+        old.ending = true;
+        let told = old.which();
+        let mut new = Share::new(old.room.clone(), 60_000, 1_020_000);
+        assert_ne!(new.which(), told);
+        new.started = Some((owned_event_id!("$new"), 1_021_000));
+        assert_ne!(new.which(), told);
     }
 
     #[test]
