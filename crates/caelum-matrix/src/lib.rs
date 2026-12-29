@@ -2484,7 +2484,10 @@ impl Session {
 
     /// Tells the UI what notifies the user where a room does not say.
     async fn send_notify_defaults(&self) {
-        let defaults = notify::defaults(&self.notify_settings).await;
+        let Some(own) = self.client.user_id() else {
+            return;
+        };
+        let defaults = notify::defaults(&self.notify_settings, own).await;
         self.ctx.events.send(AccountEvent::NotifyDefaults(defaults));
     }
 

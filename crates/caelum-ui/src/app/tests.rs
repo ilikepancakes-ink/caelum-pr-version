@@ -4534,10 +4534,21 @@ fn keywords_and_notification_defaults_are_set_from_the_settings(cx: &mut TestApp
             alerts: vec![(
                 caelum_core::NotifyAbout::Mention,
                 caelum_core::Alert {
+                    on: true,
                     sound: true,
                     highlight: true,
                 },
             )],
+            people: vec![(
+                "@ana:example.org".into(),
+                caelum_core::NotifyLevel::Mentions,
+            )],
+            others: vec![caelum_core::NotifyRule {
+                id: "override/no stickers".into(),
+                name: "no stickers".into(),
+                meaning: "Does not notify you".into(),
+                on: true,
+            }],
         };
         let defaults = BackendEvent::Account(caelum_core::AccountEvent::NotifyDefaults(defaults));
         chat.add_offline_account(Protocol::Matrix, "@me:example.org", vec![defaults], cx)
@@ -4573,6 +4584,44 @@ fn keywords_and_notification_defaults_are_set_from_the_settings(cx: &mut TestApp
         });
     }
     assert_eq!(keywords(), [("sea anemone".to_owned(), true)]);
+
+    // The rules of people, and those that other apps made.
+    use caelum_core::{AccountCommand, NotifyAbout, NotifyLevel};
+    panel.update_in(&mut cx, |panel, window, cx| {
+        panel.try_person(" @bo:example.org ", window, cx);
+    });
+    press(&mut cx, "settings-page-Notifications");
+    // On a phone the page is as high as the screen: all of it is in sight.
+    cx.simulate_resize(gpui::size(gpui::px(500.), gpui::px(2000.)));
+    let sent = || match rx.try_recv() {
+        Ok(BackendCommand::Account(command)) => command,
+        other => panic!("{other:?}"),
+    };
+    let person = |command| match command {
+        AccountCommand::SetPersonLevel { user, level } => (user, level),
+        other => panic!("{other:?}"),
+    };
+    let ana = "@ana:example.org".to_owned();
+    assert_eq!(person(sent()), ("@bo:example.org".into(), NotifyLevel::All));
+    press(&mut cx, "person-@ana:example.org-All");
+    assert_eq!(person(sent()), (ana.clone(), NotifyLevel::All));
+    press(&mut cx, "person-remove-@ana:example.org");
+    assert_eq!(person(sent()), (ana, NotifyLevel::Default));
+    press(&mut cx, "rule-override/no stickers");
+    assert!(matches!(
+        sent(),
+        AccountCommand::ChangeRule { id, on: Some(false) } if id == "override/no stickers"
+    ));
+    press(&mut cx, "rule-remove-override/no stickers");
+    assert!(matches!(
+        sent(),
+        AccountCommand::ChangeRule { on: None, .. }
+    ));
+    press(&mut cx, "alert-Mention-Notify");
+    assert!(matches!(
+        sent(),
+        AccountCommand::SetAlert { about: NotifyAbout::Mention, alert } if !alert.on && alert.sound
+    ));
 }
 
 #[gpui::test]

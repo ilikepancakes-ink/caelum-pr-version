@@ -6,13 +6,13 @@
 use std::sync::Arc;
 
 use caelum_core::{
-    AccountEvent, Attachment, AttachmentKind, BackendEvent, ContactStatus, Conversation,
+    AccountEvent, Alert, Attachment, AttachmentKind, BackendEvent, ContactStatus, Conversation,
     ConversationId, ConversationKind, ConversationSecurity, DeviceKey, DirectoryNetwork,
     EncryptionEvent, IdentityTrust, Invite, KeyTrust, LinkPreview, LinkPreviewResult, MediaEvent,
-    Message, MessageKind, MessageState, Network, OmemoVersion, OwnPresence, PeerIdentity, Poll,
-    PollAnswer, Presence, Protocol, Reaction, Reader, ReplyPreview, RoomEvent, ServerSupport,
-    SettingsField, SettingsForm, SettingsInput, Space, SpaceChild, SupportContact, SupportRole,
-    TimelineEvent, now_ms,
+    Message, MessageKind, MessageState, Network, NotifyAbout, NotifyDefaults, NotifyLevel,
+    NotifyRule, OmemoVersion, OwnPresence, PeerIdentity, Poll, PollAnswer, Presence, Protocol,
+    Reaction, Reader, ReplyPreview, RoomEvent, ServerSupport, SettingsField, SettingsForm,
+    SettingsInput, Space, SpaceChild, SupportContact, SupportRole, TimelineEvent, now_ms,
 };
 use gpui::{App, Entity};
 
@@ -381,6 +381,37 @@ pub fn space_rooms() -> BackendEvent {
         more: false,
         error: None,
     })
+}
+
+/// What notifies the demo's user.
+pub fn notify_defaults() -> BackendEvent {
+    let alert = |on, sound, highlight| Alert {
+        on,
+        sound,
+        highlight,
+    };
+    BackendEvent::Account(AccountEvent::NotifyDefaults(NotifyDefaults {
+        direct: Some(NotifyLevel::All),
+        groups: Some(NotifyLevel::Mentions),
+        keywords: vec!["anemone".into(), "release".into()],
+        all_off: false,
+        alerts: vec![
+            (NotifyAbout::Direct, alert(true, true, false)),
+            (NotifyAbout::Mention, alert(true, true, true)),
+            (NotifyAbout::Invite, alert(true, false, false)),
+            (NotifyAbout::Bot, alert(false, false, false)),
+        ],
+        people: vec![
+            ("@ana:example.org".into(), NotifyLevel::All),
+            ("@build-status:example.org".into(), NotifyLevel::Mentions),
+        ],
+        others: vec![NotifyRule {
+            id: "override/no stickers".into(),
+            name: "no stickers".into(),
+            meaning: "Does not notify you where type is “m.sticker”".into(),
+            on: true,
+        }],
+    }))
 }
 
 /// The network whose rooms the demo browses.

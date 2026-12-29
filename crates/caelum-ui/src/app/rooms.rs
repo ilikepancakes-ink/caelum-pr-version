@@ -12,7 +12,7 @@ use crate::layout::{Edge as _, chip_row, reach, word_chip_row};
 use crate::zoom::px;
 use caelum_core::{
     ChatLink, Conversation, ConversationId, ConversationTag, Member, Membership, Message,
-    OWNER_POWER, Protocol, ReportTarget, RoomSettings,
+    NotifyLevel, OWNER_POWER, Protocol, ReportTarget, RoomSettings,
 };
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _, IntoElement,
@@ -22,7 +22,7 @@ use gpui::{
 use gpui_base::input::{InputEvent, InputState};
 
 use super::spaces::SpaceChange;
-use super::{CaelumApp, action_chip};
+use super::{CaelumApp, action_chip, choice_chip};
 use crate::icons::{Icon, icon};
 use crate::motion::HoverFadeExt as _;
 use crate::theme::{Palette, Type as _};
@@ -1408,7 +1408,65 @@ impl CaelumApp {
                 );
             }
         }
-        actions
+        actions.children(self.render_member_notify(member, own || ignored, palette, cx))
+    }
+
+    /// What of a member's messages notifies the user, where the account can
+    /// tell people apart.
+    fn render_member_notify(
+        &self,
+        member: &Member,
+        neither: bool,
+        palette: &Palette,
+        cx: &Context<Self>,
+    ) -> Option<gpui::Div> {
+        let account = self.chat.read(cx).active()?;
+        let defaults = account.notify_defaults.as_ref()?;
+        if neither || defaults.all_off {
+            return None;
+        }
+        let now = defaults
+            .people
+            .iter()
+            .find(|(user, _)| *user == member.id)
+            .map_or(NotifyLevel::Default, |(_, level)| *level);
+        let choices = [(NotifyLevel::Default, "As for others")]
+            .into_iter()
+            .chain(crate::settings::PERSON_LEVELS)
+            .map(|(level, name)| {
+                let user = member.id.clone();
+                choice_chip(
+                    format!("member-notify-{level:?}"),
+                    name,
+                    None,
+                    level == now,
+                    palette,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let user = user.clone();
+                    this.chat.update(cx, |chat, _| {
+                        chat.send_active(caelum_core::AccountCommand::SetPersonLevel {
+                            user,
+                            level,
+                        })
+                    });
+                }))
+            });
+        Some(
+            div()
+                .w_full()
+                .px_2()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .t_small()
+                        .text_color(palette.muted_foreground)
+                        .child("Notifications of their messages, in rooms on the default level"),
+                )
+                .child(chip_row().children(choices)),
+        )
     }
 
     /// Over the timeline: that the room was replaced, and its latest pinned

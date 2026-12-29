@@ -67,6 +67,13 @@ impl Session {
                 // The sync brings what it became.
                 notify::set_alert(&self.client, &self.notify_settings, about, alert).await?;
             }
+            AccountCommand::SetPersonLevel { user, level } => {
+                let user = crate::manage::user_id(&user)?;
+                notify::set_person(&self.client, &self.notify_settings, user, level).await?;
+            }
+            AccountCommand::ChangeRule { id, on } => {
+                notify::change_rule(&self.client, &id, on).await?;
+            }
             AccountCommand::SetAllNotificationsOff(off) => {
                 notify::set_all_off(&self.notify_settings, off).await?;
                 self.send_notify_defaults().await;

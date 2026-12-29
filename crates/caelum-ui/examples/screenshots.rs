@@ -1055,7 +1055,7 @@ const SHOTS: &[Shot] = &[
     Shot {
         name: "touch-settings-notifications",
         width: 390.,
-        height: 1200.,
+        height: 1150.,
         dark: true,
         demo: true,
         open: true,
@@ -1533,6 +1533,7 @@ fn open_late(
         Security::Members => view.update(cx, |view, cx| view.demo_members(window, cx)),
         Security::ServerAccount => {
             let user = "@kofi:example.org";
+            event(caelum_ui::demo::notify_defaults(), cx);
             view.update(cx, |view, cx| view.demo_account(user, window, cx))
         }
         Security::SpaceSettings => view.update(cx, |view, cx| view.demo_space_settings(window, cx)),
@@ -1782,37 +1783,7 @@ fn main() -> anyhow::Result<()> {
             {
                 chat.update(cx, |chat, cx| {
                     chat.demo_event(Protocol::Matrix, caelum_ui::demo::devices(), cx);
-                    let defaults = caelum_core::NotifyDefaults {
-                        direct: Some(caelum_core::NotifyLevel::All),
-                        groups: Some(caelum_core::NotifyLevel::Mentions),
-                        keywords: vec!["anemone".into(), "release".into()],
-                        all_off: false,
-                        alerts: vec![
-                            (
-                                caelum_core::NotifyAbout::Direct,
-                                caelum_core::Alert {
-                                    sound: true,
-                                    highlight: false,
-                                },
-                            ),
-                            (
-                                caelum_core::NotifyAbout::Mention,
-                                caelum_core::Alert {
-                                    sound: true,
-                                    highlight: true,
-                                },
-                            ),
-                            (
-                                caelum_core::NotifyAbout::Invite,
-                                caelum_core::Alert {
-                                    sound: false,
-                                    highlight: false,
-                                },
-                            ),
-                        ],
-                    };
-                    let defaults =
-                        BackendEvent::Account(caelum_core::AccountEvent::NotifyDefaults(defaults));
+                    let defaults = caelum_ui::demo::notify_defaults();
                     chat.demo_event(Protocol::Matrix, defaults, cx);
                     let status = EncryptionStatus {
                         device: DeviceTrust::Verified,

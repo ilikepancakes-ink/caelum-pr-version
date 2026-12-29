@@ -8,26 +8,29 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
+use anyhow::Context as _;
 use caelum_core::{
     Alert, ConversationId, EventSink, Notification, NotificationQueue, NotifyAbout, NotifyDefaults,
-    NotifyLevel,
+    NotifyLevel, NotifyRule,
 };
 use matrix_sdk::deserialized_responses::RawAnySyncOrStrippedTimelineEvent;
 use matrix_sdk::notification_settings::{
     IsEncrypted, IsOneToOne, NotificationSettings, RoomNotificationMode,
 };
-use matrix_sdk::ruma::api::client::push::set_pushrule_actions;
+use matrix_sdk::ruma::api::client::push::{
+    delete_pushrule, set_pushrule, set_pushrule_actions, set_pushrule_enabled,
+};
 use matrix_sdk::ruma::events::room::member::MembershipState;
 use matrix_sdk::ruma::events::room::message::Relation;
 use matrix_sdk::ruma::events::{
     AnyStrippedStateEvent, AnySyncMessageLikeEvent, AnySyncTimelineEvent,
 };
 use matrix_sdk::ruma::push::{
-    Action, HighlightTweakValue, PredefinedOverrideRuleId, RuleKind, Ruleset, SoundTweakValue,
-    Tweak,
+    Action, ConditionalPushRule, HighlightTweakValue, NewPushRule, NewSimplePushRule,
+    PredefinedOverrideRuleId, PushCondition, RuleKind, Ruleset, SoundTweakValue, Tweak,
 };
 use matrix_sdk::ruma::serde::Raw;
-use matrix_sdk::ruma::{OwnedEventId, OwnedRoomId, RoomId, UserId};
+use matrix_sdk::ruma::{OwnedEventId, OwnedRoomId, OwnedUserId, RoomId, UserId};
 use matrix_sdk::{Client, Room, RoomState};
 use tokio::sync::watch;
 
@@ -87,7 +90,7 @@ pub async fn set_level(
 }
 
 /// What notifies in rooms without a level of their own, and the keywords.
-pub async fn defaults(settings: &NotificationSettings) -> NotifyDefaults {
+pub async fn defaults(settings: &NotificationSettings, own: &UserId) -> NotifyDefaults {
     let mut levels = [None; 2];
     for (level, one_to_one) in levels.iter_mut().zip([IsOneToOne::Yes, IsOneToOne::No]) {
         let [plain, encrypted] = [IsEncrypted::No, IsEncrypted::Yes]
@@ -102,6 +105,7 @@ pub async fn defaults(settings: &NotificationSettings) -> NotifyDefaults {
     }
     let mut keywords: Vec<String> = settings.enabled_keywords().await.into_iter().collect();
     keywords.sort_by_key(|k| k.to_lowercase());
+    let ruleset = settings.ruleset().await;
     NotifyDefaults {
         direct: levels[0],
         groups: levels[1],
@@ -110,8 +114,137 @@ pub async fn defaults(settings: &NotificationSettings) -> NotifyDefaults {
             .is_push_rule_enabled(RuleKind::Override, PredefinedOverrideRuleId::Master)
             .await
             .unwrap_or(false),
-        alerts: alerts(&settings.ruleset().await),
+        alerts: alerts(&ruleset, own),
+        people: people(&ruleset),
+        others: others(&ruleset),
     }
+}
+
+/// The people whose messages have a rule of their own.
+fn people(ruleset: &Ruleset) -> Vec<(String, NotifyLevel)> {
+    let mut people: Vec<_> = ruleset
+        .sender
+        .iter()
+        .filter(|rule| rule.enabled)
+        .map(|rule| {
+            let level = match rule.actions.iter().any(Action::should_notify) {
+                true => NotifyLevel::All,
+                false => NotifyLevel::Mentions,
+            };
+            (rule.rule_id.to_string(), level)
+        })
+        .collect();
+    people.sort_by(|(a, _), (b, _)| a.cmp(b));
+    people
+}
+
+/// The rules that are neither the server's nor made here. Those about a room
+/// are its level.
+fn others(ruleset: &Ruleset) -> Vec<NotifyRule> {
+    let of_room = |rule: &ConditionalPushRule| {
+        RoomId::parse(&rule.rule_id).is_ok()
+            || rule
+                .conditions
+                .iter()
+                .any(|c| matches!(c, PushCondition::EventMatch(c) if c.key == "room_id"))
+    };
+    let over = ruleset.override_.iter().map(|r| (RuleKind::Override, r));
+    let under = ruleset.underride.iter().map(|r| (RuleKind::Underride, r));
+    over.chain(under)
+        .filter(|(_, rule)| !rule.default && !of_room(rule))
+        .map(|(kind, rule)| NotifyRule {
+            id: format!("{kind}/{}", rule.rule_id),
+            name: rule.rule_id.clone(),
+            meaning: meaning(rule),
+            on: rule.enabled,
+        })
+        .collect()
+}
+
+/// What a rule does, in words.
+fn meaning(rule: &ConditionalPushRule) -> String {
+    let when: Vec<String> = rule
+        .conditions
+        .iter()
+        .map(|condition| match condition {
+            PushCondition::EventMatch(c) => format!("{} is “{}”", c.key, c.pattern),
+            PushCondition::EventPropertyIs(c) => {
+                let value = serde_json::to_string(&c.value).unwrap_or_default();
+                format!("{} is {value}", c.key)
+            }
+            PushCondition::EventPropertyContains(c) => {
+                let value = serde_json::to_string(&c.value).unwrap_or_default();
+                format!("{} has {value} in it", c.key)
+            }
+            other => other.kind().to_owned(),
+        })
+        .collect();
+    let does = match rule.actions.iter().any(Action::should_notify) {
+        true => "Notifies you",
+        false => "Does not notify you",
+    };
+    match when.is_empty() {
+        true => format!("{does} of anything"),
+        false => format!("{does} where {}", when.join(" and ")),
+    }
+}
+
+/// Sets what of someone's messages notifies.
+pub async fn set_person(
+    client: &Client,
+    settings: &NotificationSettings,
+    user: OwnedUserId,
+    level: NotifyLevel,
+) -> anyhow::Result<()> {
+    let ruleset = settings.ruleset().await;
+    let now = ruleset.sender.iter().find(|rule| rule.rule_id == user);
+    let kind = RuleKind::Sender;
+    let actions = match level {
+        NotifyLevel::Default => {
+            if now.is_some() {
+                let gone = delete_pushrule::v3::Request::new(kind, user.into());
+                client.send(gone).await.into_anyhow()?;
+            }
+            return Ok(());
+        }
+        NotifyLevel::All => vec![
+            Action::Notify,
+            Action::SetTweak(Tweak::Sound(SoundTweakValue::Default)),
+        ],
+        _ => Vec::new(),
+    };
+    let rule = NewPushRule::Sender(NewSimplePushRule::new(user.clone(), actions));
+    client
+        .send(set_pushrule::v3::Request::new(rule))
+        .await
+        .into_anyhow()?;
+    // Being set anew does not turn on what another client turned off.
+    if now.is_some_and(|rule| !rule.enabled) {
+        enable(client, kind, user.into(), true).await?;
+    }
+    Ok(())
+}
+
+/// Turns a rule on or off, by its kind and ID, or removes it.
+pub async fn change_rule(client: &Client, id: &str, on: Option<bool>) -> anyhow::Result<()> {
+    let (kind, id) = id.split_once('/').context("this is not a rule")?;
+    let (kind, id) = (RuleKind::from(kind), id.to_owned());
+    match on {
+        Some(on) => enable(client, kind, id, on).await,
+        None => {
+            let gone = delete_pushrule::v3::Request::new(kind, id);
+            client.send(gone).await.into_anyhow()?;
+            Ok(())
+        }
+    }
+}
+
+async fn enable(client: &Client, kind: RuleKind, id: String, on: bool) -> anyhow::Result<()> {
+    client
+        .send(set_pushrule_enabled::v3::Request::new(kind, id, on))
+        .await
+        .into_anyhow()?;
+    Ok(())
 }
 
 /// The push rules that notify about something, by kind and id. Some do so
@@ -138,6 +271,8 @@ fn rules(about: NotifyAbout, rules: &Ruleset) -> Vec<(RuleKind, String)> {
         ],
         NotifyAbout::Invite => &[(Override, ".m.rule.invite_for_me")],
         NotifyAbout::Call => &[(Underride, ".m.rule.call")],
+        // It has them not notify.
+        NotifyAbout::Bot => &[],
         NotifyAbout::Keyword => {
             let words = rules.content.iter().filter(|rule| !rule.default);
             return words.map(|rule| (Content, rule.rule_id.clone())).collect();
@@ -163,16 +298,55 @@ fn notifying(about: NotifyAbout, ruleset: &Ruleset) -> Vec<(RuleKind, String, Ve
         .collect()
 }
 
+/// The rules about something that does not notify, with what they do once
+/// they are turned on.
+fn silent(
+    about: NotifyAbout,
+    ruleset: &Ruleset,
+    own: &UserId,
+) -> Vec<(RuleKind, String, Vec<Action>)> {
+    let usual = Ruleset::server_default(own);
+    rules(about, ruleset)
+        .into_iter()
+        .filter_map(|(kind, id)| {
+            let mut actions = ruleset.get(kind.clone(), &id)?.actions().to_vec();
+            // It may be on, and say to do nothing.
+            if !actions.iter().any(Action::should_notify) {
+                let usual = usual.get(kind.clone(), &id);
+                actions = usual.map_or(vec![Action::Notify], |rule| rule.actions().to_vec());
+            }
+            Some((kind, id, actions))
+        })
+        .collect()
+}
+
+/// The rule that has messages from bots not notify.
+const NO_BOTS: PredefinedOverrideRuleId = PredefinedOverrideRuleId::SuppressNotices;
+
 /// How each kind of message notifies, where all rules about it agree on it:
 /// a sound that only some of them make does not show as one.
-fn alerts(ruleset: &Ruleset) -> Vec<(NotifyAbout, Alert)> {
+fn alerts(ruleset: &Ruleset, own: &UserId) -> Vec<(NotifyAbout, Alert)> {
     NotifyAbout::ALL
         .into_iter()
         .filter_map(|about| {
-            let rules = notifying(about, ruleset);
+            if about == NotifyAbout::Bot {
+                let quiet = ruleset.get(RuleKind::Override, &NO_BOTS)?.enabled();
+                let alert = Alert {
+                    on: !quiet,
+                    sound: false,
+                    highlight: false,
+                };
+                return Some((about, alert));
+            }
+            let mut rules = notifying(about, ruleset);
+            let on = !rules.is_empty();
+            if !on && about.can_turn_off() {
+                rules = silent(about, ruleset, own);
+            }
             let all = |has: fn(&Action) -> bool| rules.iter().all(|(_, _, a)| a.iter().any(has));
             (!rules.is_empty()).then(|| {
                 let alert = Alert {
+                    on,
                     sound: all(|a| a.sound().is_some()),
                     highlight: all(Action::is_highlight),
                 };
@@ -209,7 +383,25 @@ pub async fn set_alert(
     about: NotifyAbout,
     alert: Alert,
 ) -> anyhow::Result<()> {
-    for (kind, id, actions) in notifying(about, &settings.ruleset().await) {
+    let ruleset = settings.ruleset().await;
+    if about == NotifyAbout::Bot {
+        return enable(client, RuleKind::Override, NO_BOTS.to_string(), !alert.on).await;
+    }
+    let mut rules = notifying(about, &ruleset);
+    if about.can_turn_off() && !alert.on {
+        for (kind, id, _) in rules {
+            enable(client, kind, id, false).await?;
+        }
+        return Ok(());
+    }
+    if about.can_turn_off() && rules.is_empty() {
+        let own = client.user_id().context("not signed in")?;
+        rules = silent(about, &ruleset, own);
+        for (kind, id, _) in &rules {
+            enable(client, kind.clone(), id.clone(), true).await?;
+        }
+    }
+    for (kind, id, actions) in rules {
         let changed = with_alert(&actions, alert);
         client
             .send(set_pushrule_actions::v3::Request::new(kind, id, changed))
@@ -584,13 +776,17 @@ mod tests {
         let user = <&UserId>::try_from("@me:example.org").unwrap();
         let mut ruleset = Ruleset::server_default(user);
         let of = |ruleset: &Ruleset, about| {
-            let alerts = alerts(ruleset);
+            let alerts = alerts(ruleset, user);
             alerts
                 .into_iter()
                 .find(|(a, _)| *a == about)
                 .map(|(_, a)| a)
         };
-        let alert = |sound, highlight| Alert { sound, highlight };
+        let alert = |sound, highlight| Alert {
+            on: true,
+            sound,
+            highlight,
+        };
         assert_eq!(of(&ruleset, NotifyAbout::Groups), Some(alert(false, false)));
         assert_eq!(of(&ruleset, NotifyAbout::Mention), Some(alert(true, true)));
         assert_eq!(of(&ruleset, NotifyAbout::Keyword), None);
@@ -611,8 +807,67 @@ mod tests {
             .set_actions(RuleKind::Underride, ".m.rule.encrypted", Vec::new())
             .unwrap();
         assert_eq!(of(&ruleset, NotifyAbout::Groups), None);
+        // What was turned off says what it does once it is on again, also
+        // where another client had it do nothing.
+        let off = Alert { on: false, ..quiet };
+        for (kind, id, _) in notifying(NotifyAbout::Mention, &ruleset) {
+            ruleset.set_enabled(kind, &id, false).unwrap();
+        }
+        assert_eq!(of(&ruleset, NotifyAbout::Mention), Some(off));
+        ruleset
+            .set_actions(RuleKind::Override, ".m.rule.invite_for_me", Vec::new())
+            .unwrap();
+        let invited = silent(NotifyAbout::Invite, &ruleset, user);
+        assert!(invited[0].2.iter().any(Action::should_notify));
+        assert!(!of(&ruleset, NotifyAbout::Invite).unwrap().on);
+        // Bots do not notify before the user has them do so.
+        assert!(!of(&ruleset, NotifyAbout::Bot).unwrap().on);
+        ruleset
+            .set_enabled(RuleKind::Override, &NO_BOTS, false)
+            .unwrap();
+        assert!(of(&ruleset, NotifyAbout::Bot).unwrap().on);
         assert!(Told::by(&[]).sound);
         assert!(!Told::by(&[Action::Notify]).sound);
+    }
+
+    #[test]
+    fn rules_of_people_and_of_other_apps_are_told_apart() {
+        let user = <&UserId>::try_from("@me:example.org").unwrap();
+        let mut ruleset = Ruleset::server_default(user);
+        assert_eq!((people(&ruleset), others(&ruleset)), (vec![], vec![]));
+        let rules = serde_json::json!({
+            "sender": [
+                { "rule_id": "@bot:x", "default": false, "enabled": true, "actions": [] },
+                { "rule_id": "@ana:x", "default": false, "enabled": true, "actions": ["notify"] },
+                { "rule_id": "@off:x", "default": false, "enabled": false, "actions": [] },
+            ],
+            "override": [
+                // How a room is muted.
+                { "rule_id": "!r:x", "default": false, "enabled": true, "actions": [],
+                  "conditions": [{ "kind": "event_match", "key": "room_id", "pattern": "!r:x" }] },
+                { "rule_id": "no stickers", "default": false, "enabled": false, "actions": [],
+                  "conditions": [{ "kind": "event_match", "key": "type", "pattern": "m.sticker" }] },
+            ],
+        });
+        let more: Ruleset = serde_json::from_value(rules).unwrap();
+        ruleset.sender = more.sender;
+        ruleset.override_.extend(more.override_);
+        assert_eq!(
+            people(&ruleset),
+            [
+                ("@ana:x".to_owned(), NotifyLevel::All),
+                ("@bot:x".to_owned(), NotifyLevel::Mentions),
+            ]
+        );
+        assert_eq!(
+            others(&ruleset),
+            [NotifyRule {
+                id: "override/no stickers".into(),
+                name: "no stickers".into(),
+                meaning: "Does not notify you where type is “m.sticker”".into(),
+                on: false,
+            }]
+        );
     }
 
     #[test]

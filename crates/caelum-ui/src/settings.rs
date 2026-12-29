@@ -15,7 +15,7 @@ use crate::zoom::px;
 use caelum_core::{
     AccountCommand, AccountId, Alert, BackendCommand, Device, DeviceTrust, EncryptionCommand,
     InviteFilter, InviteRules, LinkedAddress, MediaPreviews, NotifyAbout, NotifyDefaults,
-    NotifyLevel, OwnPresence, PolicyList, Presence, Protocol, ResetAuth, ServerSupport,
+    NotifyLevel, NotifyRule, OwnPresence, PolicyList, Presence, Protocol, ResetAuth, ServerSupport,
     ShowPictures, Standing, SupportRole,
 };
 use gpui::{
@@ -135,6 +135,8 @@ pub struct SettingsPanel {
     recovery_key: Entity<InputState>,
     /// A word to be notified of.
     keyword: Entity<InputState>,
+    /// Someone whose messages are to notify otherwise than the rest.
+    person: Entity<InputState>,
     /// A person or a server to take no invitations from.
     refused: Entity<InputState>,
     /// One whose invitations always show.
@@ -170,6 +172,36 @@ fn banned_by(list: &PolicyList) -> String {
     }
 }
 
+/// What of someone's messages can notify, apart from the rest.
+pub(crate) const PERSON_LEVELS: [(NotifyLevel, &str); 2] = [
+    (NotifyLevel::All, "All messages"),
+    (NotifyLevel::Mentions, "Mentions only"),
+];
+
+/// A row with a name and what is chosen about it at its end, or under it
+/// where that is not wide enough.
+fn row_of_choices(
+    name: impl Into<gpui::SharedString>,
+    choices: gpui::Div,
+    palette: &Palette,
+) -> gpui::Div {
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_2()
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(130.))
+                .truncate()
+                .t_body()
+                .text_color(palette.foreground)
+                .child(name.into()),
+        )
+        .child(choices.flex_none())
+}
+
 impl SettingsPanel {
     pub fn new(
         chat: Entity<ChatState>,
@@ -192,6 +224,7 @@ impl SettingsPanel {
             InputState::new(window, cx).placeholder("EsTx xxxx xxxx … or your passphrase")
         });
         let keyword = cx.new(|cx| InputState::new(window, cx).placeholder("A word or a name"));
+        let person = cx.new(|cx| InputState::new(window, cx).placeholder("@friend:example.org"));
         let refused = cx.new(|cx| InputState::new(window, cx).placeholder("@someone:example.org"));
         let allowed = cx.new(|cx| InputState::new(window, cx).placeholder("@friend:example.org"));
         let policy_list = cx.new(|cx| InputState::new(window, cx).placeholder("#list:example.org"));
@@ -199,7 +232,14 @@ impl SettingsPanel {
             cx.new(|cx| InputState::new(window, cx).placeholder("you@example.org or +44 …"));
         let address_code = cx.new(|cx| InputState::new(window, cx));
         let address_password = cx.new(|cx| InputState::new(window, cx).masked(true));
-        for input in [&address, &address_code, &refused, &allowed, &policy_list] {
+        for input in [
+            &address,
+            &address_code,
+            &person,
+            &refused,
+            &allowed,
+            &policy_list,
+        ] {
             hooks.bind_input(input, crate::ime::Field::Address, window, cx);
         }
         for input in [&name, &status, &device_name, &keyword] {
@@ -272,6 +312,15 @@ impl SettingsPanel {
                 |this, _, event: &InputEvent, window, cx| {
                     if let InputEvent::PressEnter { .. } = event {
                         this.add_keyword(window, cx);
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &person,
+                window,
+                |this, _, event: &InputEvent, window, cx| {
+                    if let InputEvent::PressEnter { .. } = event {
+                        this.add_person(window, cx);
                     }
                 },
             ),
@@ -384,6 +433,7 @@ impl SettingsPanel {
             keeping_messages: false,
             recovery_key,
             keyword,
+            person,
             refused,
             allowed,
             policy_list,
@@ -433,6 +483,7 @@ impl SettingsPanel {
             &self.repeat_password,
             &self.delete_password,
             &self.keyword,
+            &self.person,
             &self.refused,
             &self.allowed,
             &self.policy_list,
@@ -542,6 +593,18 @@ impl SettingsPanel {
             .update(cx, |input, cx| input.set_value("", window, cx));
     }
 
+    /// Has every message of the person typed notify the user.
+    fn add_person(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let user = self.person.read(cx).value().trim().to_owned();
+        if user.is_empty() {
+            return;
+        }
+        let level = NotifyLevel::All;
+        self.send(AccountCommand::SetPersonLevel { user, level }, cx);
+        self.person
+            .update(cx, |input, cx| input.set_value("", window, cx));
+    }
+
     /// The field for a person or a server to filter the invitations of.
     fn filter_input(&self, filter: InviteFilter) -> &Entity<InputState> {
         match filter {
@@ -642,6 +705,14 @@ impl SettingsPanel {
         self.policy_list
             .update(cx, |input, cx| input.set_value(list, window, cx));
         self.follow_list(window, cx);
+    }
+
+    #[cfg(test)]
+    pub fn try_person(&mut self, user: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let user = user.to_owned();
+        self.person
+            .update(cx, |input, cx| input.set_value(user, window, cx));
+        self.add_person(window, cx);
     }
 
     #[cfg(test)]
@@ -1984,9 +2055,136 @@ impl SettingsPanel {
             .when(!defaults.keywords.is_empty(), |d| {
                 d.child(chip_row().children(keywords))
             })
+            .child(self.render_people(&defaults.people, palette, window, cx))
+            .when(!defaults.others.is_empty(), |d| {
+                let rules = defaults.others.iter();
+                let rules = rules.map(|rule| self.render_rule(rule, palette, cx));
+                d.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(label("Rules of other apps"))
+                        .children(rules),
+                )
+            })
     }
 
-    /// Whether one kind of notification makes a sound, and counts as a
+    /// The people whose messages notify otherwise than the rest, and a field
+    /// to add to them.
+    fn render_people(
+        &self,
+        people: &[(String, NotifyLevel)],
+        palette: &Palette,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> gpui::Div {
+        let rows = people.iter().map(|(user, level)| {
+            let choices = PERSON_LEVELS.map(|(value, name)| {
+                let (on, user) = (value == *level, user.clone());
+                crate::app::choice_chip(format!("person-{user}-{value:?}"), name, None, on, palette)
+                    .accessibility_label(format!("{user}: {name}"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let (user, level) = (user.clone(), value);
+                        this.send(AccountCommand::SetPersonLevel { user, level }, cx);
+                    }))
+            });
+            let gone = user.clone();
+            let choices = div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .children(choices)
+                .child(icon_button(
+                    gpui::ElementId::Name(format!("person-remove-{user}").into()),
+                    Icon::X,
+                    "Notify me of theirs as of all others",
+                    palette,
+                    cx.listener(move |this, _, _, cx| {
+                        let (user, level) = (gone.clone(), NotifyLevel::Default);
+                        this.send(AccountCommand::SetPersonLevel { user, level }, cx);
+                    }),
+                ));
+            row_of_choices(user.clone(), choices, palette)
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .items_end()
+                    .gap_2()
+                    .child(div().flex_1().min_w_0().child(text_field(
+                        "person",
+                        "People with a setting of their own",
+                        &self.person,
+                        palette,
+                        window,
+                        cx,
+                    )))
+                    .child(
+                        button(
+                            "person-submit",
+                            "Add",
+                            ButtonKind::Secondary,
+                            palette,
+                            cx.listener(|this, _, window, cx| this.add_person(window, cx)),
+                        )
+                        .min_w(px(crate::widgets::FIELD_ACTION_WIDTH)),
+                    ),
+            )
+            .children(rows)
+    }
+
+    /// A rule that another app made: what it does, and whether it is on.
+    fn render_rule(&self, rule: &NotifyRule, palette: &Palette, cx: &Context<Self>) -> gpui::Div {
+        let (id, gone, on) = (rule.id.clone(), rule.id.clone(), rule.on);
+        let name = &rule.name;
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .truncate()
+                            .t_body()
+                            .text_color(palette.foreground)
+                            .child(name.clone()),
+                    )
+                    .child(
+                        div()
+                            .t_small()
+                            .text_color(palette.muted_foreground)
+                            .child(rule.meaning.clone()),
+                    ),
+            )
+            .child(
+                crate::app::choice_chip(format!("rule-{id}"), "On", None, on, palette)
+                    .accessibility_label(format!("{name}, {}", if on { "on" } else { "off" }))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let (id, on) = (id.clone(), Some(!on));
+                        this.send(AccountCommand::ChangeRule { id, on }, cx);
+                    })),
+            )
+            .child(icon_button(
+                gpui::ElementId::Name(format!("rule-remove-{gone}").into()),
+                Icon::X,
+                "Remove the rule",
+                palette,
+                cx.listener(move |this, _, _, cx| {
+                    let (id, on) = (gone.clone(), None);
+                    this.send(AccountCommand::ChangeRule { id, on }, cx);
+                }),
+            ))
+    }
+
+    /// Whether one kind of message notifies, makes a sound, and counts as a
     /// mention.
     fn render_alert(
         &self,
@@ -2003,6 +2201,7 @@ impl SettingsPanel {
             NotifyAbout::Keyword => "Your keywords",
             NotifyAbout::Invite => "Invitations",
             NotifyAbout::Call => "Calls",
+            NotifyAbout::Bot => "Messages from bots",
         };
         let choice = |label: &'static str, on: bool, changed: Alert| {
             crate::app::choice_chip(format!("alert-{about:?}-{label}"), label, None, on, palette)
@@ -2015,35 +2214,32 @@ impl SettingsPanel {
                     this.send(AccountCommand::SetAlert { about, alert }, cx);
                 }))
         };
-        div()
+        let on = Alert {
+            on: !alert.on,
+            ..alert
+        };
+        let sound = Alert {
+            sound: !alert.sound,
+            ..alert
+        };
+        let highlight = Alert {
+            highlight: !alert.highlight,
+            ..alert
+        };
+        let choices = div()
             .flex()
-            .items_center()
             .gap_2()
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .t_body()
-                    .text_color(palette.foreground)
-                    .child(name),
-            )
-            .child(choice(
-                "Sound",
-                alert.sound,
-                Alert {
-                    sound: !alert.sound,
-                    ..alert
-                },
-            ))
-            .child(choice(
-                "Highlight",
-                alert.highlight,
-                Alert {
-                    highlight: !alert.highlight,
-                    ..alert
-                },
-            ))
+            .when(about.can_turn_off(), |d| {
+                d.child(choice("Notify", alert.on, on))
+            })
+            .when(alert.on && about != NotifyAbout::Bot, |d| {
+                d.child(choice("Sound", alert.sound, sound)).child(choice(
+                    "Highlight",
+                    alert.highlight,
+                    highlight,
+                ))
+            });
+        row_of_choices(name, choices, palette)
     }
 
     /// Staying connected while the app is closed, for every account on the

@@ -51,6 +51,8 @@ impl Session {
             | AccountCommand::SetMediaPreviews(_)
             | AccountCommand::SetNotifyDefault { .. }
             | AccountCommand::SetKeyword { .. }
+            | AccountCommand::SetPersonLevel { .. }
+            | AccountCommand::ChangeRule { .. }
             | AccountCommand::SetAlert { .. }
             | AccountCommand::SetAllNotificationsOff(_)
             | AccountCommand::FindSupport

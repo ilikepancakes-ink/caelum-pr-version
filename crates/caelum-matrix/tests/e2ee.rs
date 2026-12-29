@@ -4964,6 +4964,7 @@ async fn account_defaults_and_keywords_decide_what_notifies() {
     // How they notify is changed by itself.
     for on in [true, false] {
         let alert = Alert {
+            on: true,
             sound: on,
             highlight: on,
         };
@@ -4977,6 +4978,139 @@ async fn account_defaults_and_keywords_decide_what_notifies() {
         let n = expect_notification(&anemo, "a message", &id, None).await;
         assert_eq!((n.sound, n.mention), (on, on));
     }
+
+    // Carol's messages notify only where they mention someone, Bob's all do.
+    let carol_id = carol_client.user_id().unwrap().to_string();
+    let bob_id = bob_client.user_id().unwrap().to_string();
+    let person = |user: &str, level| {
+        let user = user.to_owned();
+        anemo
+            .handle
+            .send(AccountCommand::SetPersonLevel { user, level })
+    };
+    let bobs = bob_client.get_room(room.room_id()).unwrap();
+    let bob_says = async |content: RoomMessageEventContent| {
+        bobs.send(content).await.unwrap();
+    };
+    person(&carol_id, NotifyLevel::Mentions);
+    defaults("a rule for Carol", &|d| {
+        d.people == [(carol_id.clone(), NotifyLevel::Mentions)]
+    })
+    .await;
+    say("Quiet from Carol").await;
+    bob_says(RoomMessageEventContent::text_plain("Hello from Bob")).await;
+    let n = expect_notification(&anemo, "Bob's message", &id, Some("Quiet from Carol")).await;
+    assert_eq!(n.text, "Hello from Bob");
+    // With the room's default on mentions only, one person can still be heard.
+    anemo.handle.send(AccountCommand::SetNotifyDefault {
+        direct: false,
+        level: NotifyLevel::Mentions,
+    });
+    person(&carol_id, NotifyLevel::All);
+    defaults("Carol heard, others not", &|d| {
+        d.groups == Some(NotifyLevel::Mentions)
+            && d.people == [(carol_id.clone(), NotifyLevel::All)]
+    })
+    .await;
+    bob_says(RoomMessageEventContent::text_plain("Quiet from Bob")).await;
+    say("Hello from Carol").await;
+    let n = expect_notification(&anemo, "Carol's message", &id, Some("Quiet from Bob")).await;
+    assert_eq!(n.text, "Hello from Carol");
+    assert!(n.sound);
+    person(&carol_id, NotifyLevel::Default);
+    person(&bob_id, NotifyLevel::All);
+    defaults("the rule of Carol gone", &|d| {
+        d.people == [(bob_id.clone(), NotifyLevel::All)]
+    })
+    .await;
+
+    // Bots stay quiet until they are let notify.
+    let about = NotifyAbout::Bot;
+    let bots = |on| Alert {
+        on,
+        sound: false,
+        highlight: false,
+    };
+    bob_says(RoomMessageEventContent::notice_plain("Quiet from a bot")).await;
+    bob_says(RoomMessageEventContent::text_plain("By hand")).await;
+    let n = expect_notification(&anemo, "Bob himself", &id, Some("Quiet from a bot")).await;
+    assert_eq!(n.text, "By hand");
+    let alert = bots(true);
+    anemo.handle.send(AccountCommand::SetAlert { about, alert });
+    defaults("bots let through", &|d| d.alerts.contains(&(about, alert))).await;
+    bob_says(RoomMessageEventContent::notice_plain("Hello from a bot")).await;
+    let n = expect_notification(&anemo, "the bot", &id, None).await;
+    assert_eq!(n.text, "Hello from a bot");
+    person(&bob_id, NotifyLevel::Default);
+
+    // Mentions are turned off, and on again as they were.
+    let mention = async |body: &str| {
+        let user = alice_id.as_str().try_into().unwrap();
+        let content = RoomMessageEventContent::text_plain(body);
+        bob_says(content.add_mentions(Mentions::with_user_ids([user]))).await;
+    };
+    let about = NotifyAbout::Mention;
+    let alert = |on| Alert {
+        on,
+        sound: true,
+        highlight: true,
+    };
+    for (on, body) in [(false, "Quiet mention"), (true, "Loud mention")] {
+        let alert = alert(on);
+        anemo.handle.send(AccountCommand::SetAlert { about, alert });
+        defaults("mentions on or off", &|d| {
+            d.alerts.contains(&(about, alert)) && d.people.is_empty()
+        })
+        .await;
+        mention(body).await;
+        // It is judged by the rules of when it came in, so they stay as they
+        // are until it has.
+        let (mut told, mut listed) = (false, false);
+        anemo
+            .expect(body, |e| {
+                match e {
+                    BackendEvent::Notify(n) => {
+                        assert!(on && n.text == body && n.mention && n.sound, "{n:?}");
+                        told = true;
+                    }
+                    BackendEvent::Room(RoomEvent::ConversationsReset(list)) => {
+                        let mut lines = list.iter().filter_map(|c| c.last_message.as_deref());
+                        listed |= lines.any(|line| line.ends_with(body));
+                    }
+                    _ => {}
+                }
+                (listed && told == on).then_some(())
+            })
+            .await;
+    }
+
+    // A rule of another app is turned off and removed.
+    use matrix_sdk::ruma::api::client::push::set_pushrule;
+    use matrix_sdk::ruma::push::{NewConditionalPushRule, NewPushRule};
+    let other = OtherDevice::sign_in(&hs, &alice).await.client;
+    let rule = NewConditionalPushRule::new("no stickers".into(), Vec::new(), Vec::new());
+    other
+        .send(set_pushrule::v3::Request::new(NewPushRule::Override(rule)))
+        .await
+        .unwrap();
+    let rule = "override/no stickers";
+    let change = |on| {
+        anemo.handle.send(AccountCommand::ChangeRule {
+            id: rule.into(),
+            on,
+        })
+    };
+    defaults("the rule", &|d| {
+        d.others.iter().any(|r| r.id == rule && r.on)
+    })
+    .await;
+    change(Some(false));
+    defaults("the rule off", &|d| {
+        d.others.iter().any(|r| r.id == rule && !r.on)
+    })
+    .await;
+    change(None);
+    defaults("no rule", &|d| d.others.is_empty()).await;
     anemo.stop().await;
 }
 

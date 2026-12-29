@@ -577,9 +577,28 @@ pub struct NotifyDefaults {
     pub keywords: Vec<String>,
     /// Nothing notifies, whatever the rest says.
     pub all_off: bool,
-    /// How each kind of message that notifies does so. Kinds that do not
-    /// notify, or that the server has no rules for, are left out.
+    /// How each kind of message notifies. Kinds that the server has no rules
+    /// for are left out, and those that do not notify, unless they
+    /// [can be turned on](NotifyAbout::can_turn_off) again by themselves.
     pub alerts: Vec<(NotifyAbout, Alert)>,
+    /// People whose messages notify otherwise than the rest where a
+    /// conversation has no level of its own, by address: every message, or
+    /// mentions only.
+    pub people: Vec<(String, NotifyLevel)>,
+    /// Rules that other apps made, which can be turned off and removed.
+    pub others: Vec<NotifyRule>,
+}
+
+/// A rule about what notifies the user, as another app made it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NotifyRule {
+    /// What `ChangeRule` takes.
+    pub id: String,
+    /// What the app called it, which need not mean anything to people.
+    pub name: String,
+    /// What it does, in words.
+    pub meaning: String,
+    pub on: bool,
 }
 
 /// What a notification is about, as far as the account's settings tell
@@ -598,10 +617,13 @@ pub enum NotifyAbout {
     Keyword,
     Invite,
     Call,
+    /// A message that says it is from a bot. It notifies as others do, or
+    /// not at all, and has no sound of its own.
+    Bot,
 }
 
 impl NotifyAbout {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Direct,
         Self::Groups,
         Self::Mention,
@@ -609,12 +631,24 @@ impl NotifyAbout {
         Self::Keyword,
         Self::Invite,
         Self::Call,
+        Self::Bot,
     ];
+
+    /// Whether it can be turned off by itself. What messages notify is a
+    /// level of its own, keywords are removed, and calls ring all the same.
+    pub fn can_turn_off(self) -> bool {
+        matches!(
+            self,
+            Self::Mention | Self::RoomMention | Self::Invite | Self::Bot
+        )
+    }
 }
 
 /// How something notifies the user.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Alert {
+    /// It notifies at all.
+    pub on: bool,
     /// With a sound, where the platform lets the app say.
     pub sound: bool,
     /// It counts and shows as a mention.

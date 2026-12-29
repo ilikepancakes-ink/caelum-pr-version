@@ -201,9 +201,11 @@ spec features and MSCs one by one.
   themselves.
 - What notifies you follows the account's push rules, which your other clients
   share. **Settings → Notifications** changes their defaults and the keywords that
-  notify you, whether each kind of message makes a sound and is highlighted
-  (servers start with rooms silent), or turns all of them off. macOS leaves the
-  app no say in the sound.
+  notify you, whether mentions, invitations and bots notify, whether each kind
+  of message makes a sound and is highlighted (servers start with rooms
+  silent), or turns all of them off. All of one person's messages can notify
+  you, or none but mentions; a person's details in a room say so too. macOS
+  leaves the app no say in the sound.
 - Voice messages (MSC3245), with their waveform.
 - Pushes carry only the event's ID.
 

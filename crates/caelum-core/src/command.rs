@@ -902,6 +902,19 @@ pub enum AccountCommand {
         about: crate::NotifyAbout,
         alert: crate::Alert,
     },
+    /// Set what of someone's messages notifies the user where a
+    /// conversation has no level of its own: every message, mentions only,
+    /// or as for everyone (`Default`); answered by `NotifyDefaults`.
+    SetPersonLevel {
+        user: String,
+        level: NotifyLevel,
+    },
+    /// Turn a rule that another app made on or off, or remove it with
+    /// `None`; answered by `NotifyDefaults`.
+    ChangeRule {
+        id: String,
+        on: Option<bool>,
+    },
     /// Have nothing notify the user, or what the settings say again;
     /// answered by `NotifyDefaults`.
     SetAllNotificationsOff(bool),
