@@ -3,7 +3,8 @@
 
 //! What follows once the server ended a session: signing in again as the
 //! same device, which goes on with its keys and messages (soft logout), or
-//! signing out for good.
+//! signing out for good. An account out of a backup signs in here too, as a new
+//! device.
 
 use anyhow::{Context as _, Result, anyhow, bail};
 use caelum_core::{BackendCommand, BackendContext, BackendEvent, LoginRequest, SessionEnd};
@@ -13,7 +14,10 @@ use matrix_sdk::ruma::api::error::UnknownTokenErrorData;
 use matrix_sdk::send_queue::LocalEchoContent;
 
 use crate::error::SdkResult as _;
-use crate::{Cancelled, error, forget, keep_session, open, sign_in, store_passphrase, stored};
+use crate::{
+    Cancelled, clear_stores, error, forget, keep_session, needs_sign_in, open, sign_in,
+    store_passphrase, stored,
+};
 
 /// What is left of a session whose token the server no longer takes.
 pub(crate) fn end(rejected: &UnknownTokenErrorData) -> SessionEnd {
@@ -28,15 +32,21 @@ pub(crate) fn end(rejected: &UnknownTokenErrorData) -> SessionEnd {
 pub(crate) async fn wait(ctx: &BackendContext) -> Option<Client> {
     loop {
         match ctx.next_command().await {
-            Some(BackendCommand::SignInAgain(request)) => match as_before(ctx, &request).await {
-                Ok(client) => return Some(client),
-                Err(e) if e.is::<Cancelled>() => log::info!("signing in again: {e}"),
-                Err(e) => {
-                    log::warn!("signing in again: {e:#}");
-                    ctx.events
-                        .send(BackendEvent::LoginFailed(error::explain(&e)));
+            Some(BackendCommand::SignInAgain(request)) => {
+                let signed_in = match needs_sign_in(ctx) {
+                    true => as_new(ctx, &request).await,
+                    false => as_before(ctx, &request).await,
+                };
+                match signed_in {
+                    Ok(client) => return Some(client),
+                    Err(e) if e.is::<Cancelled>() => log::info!("signing in again: {e}"),
+                    Err(e) => {
+                        log::warn!("signing in again: {e:#}");
+                        ctx.events
+                            .send(BackendEvent::LoginFailed(error::explain(&e)));
+                    }
                 }
-            },
+            }
             Some(BackendCommand::Logout) => {
                 forget(ctx).await;
                 return None;
@@ -45,6 +55,37 @@ pub(crate) async fn wait(ctx: &BackendContext) -> Option<Client> {
             Some(other) => caelum_core::unsupported(caelum_core::Protocol::Matrix, &other),
         }
     }
+}
+
+/// Signs in to an account out of a backup, as a new device with stores and
+/// keys of its own.
+async fn as_new(ctx: &BackendContext, request: &LoginRequest) -> Result<Client> {
+    ctx.events.send(BackendEvent::Status("Signing in…".into()));
+    let accounts = ctx.storage.load_accounts();
+    let account = accounts.into_iter().find(|a| a.id == ctx.account);
+    let account = account.ok_or_else(|| anyhow!("account not found"))?;
+    clear_stores(ctx).await?;
+    let passphrase = store_passphrase(&ctx.storage, ctx)?;
+    let client = open(ctx, &account.server, &passphrase).await?;
+    let request = LoginRequest {
+        user: account.user_id.clone(),
+        ..request.clone()
+    };
+    let signed_in = sign_in(&client, ctx, &request, None).await;
+    // The drafts and settings here are of one user, and the server's page
+    // lets the user choose another.
+    if client.user_id().is_some_and(|id| *id != account.user_id) {
+        if let Err(e) = client.logout().await {
+            log::warn!("ending the session of someone else: {e}");
+        }
+        bail!(
+            "You signed in as someone else. Sign in as {}.",
+            account.user_id
+        );
+    }
+    signed_in?;
+    keep_session(ctx, &client)?;
+    Ok(client)
 }
 
 /// Signs in as the device the account has here.

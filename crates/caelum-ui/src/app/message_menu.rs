@@ -11,6 +11,7 @@ use gpui::{
 
 use super::open::MenuPage;
 use super::{CaelumApp, MenuKind, emoji};
+use crate::i18n::{t, tr};
 use crate::icons::{Icon, icon};
 use crate::motion::HoverFadeExt as _;
 use crate::theme::{Palette, Type as _};
@@ -85,43 +86,6 @@ impl CaelumApp {
         self.close_message_menu(cx);
     }
 
-    /// Translates a message's text on the device, into the language
-    /// the user chose, and shows it under the message; a problem is
-    /// shown as an error. The text goes nowhere else.
-    pub(super) fn translate_message(&mut self, id: String, text: String, cx: &mut Context<Self>) {
-        let Some(translate) = self.hooks.translate.clone() else {
-            return;
-        };
-        let target = self.chat.read(cx).language().code().to_owned();
-        self.translations.insert(id.clone(), None);
-        cx.notify();
-        let done = translate(text, target);
-        cx.spawn(async move |this, cx| {
-            let answer = done.recv().await;
-            let _ = this.update(cx, |this, cx| match answer {
-                Ok(Ok(translated)) => {
-                    this.translations.insert(id, Some(translated));
-                    cx.notify();
-                }
-                Ok(Err(problem)) => {
-                    this.translations.remove(&id);
-                    this.chat.update(cx, |chat, cx| {
-                        chat.error = Some(problem);
-                        cx.notify();
-                    });
-                }
-                Err(_) => {
-                    this.translations.remove(&id);
-                    this.chat.update(cx, |chat, cx| {
-                        chat.error = Some("This message could not be translated.".into());
-                        cx.notify();
-                    });
-                }
-            });
-        })
-        .detach();
-    }
-
     /// The menu of the message [`Self::selected`]: quick reactions, then
     /// what can be done with it; or, once Delete was chosen, whether to.
     pub(super) fn message_menu(&self, cx: &Context<Self>) -> Vec<MenuItem> {
@@ -156,14 +120,14 @@ impl CaelumApp {
                     .py_1()
                     .t_small()
                     .text_color(palette.muted_foreground)
-                    .child("Delete this message for everyone?")
+                    .child(t("menu-delete-ask"))
                     .into_any_element(),
             ));
             let id = message.id.clone();
             items.push(MenuItem::danger(
                 format!("confirm-delete-{}", message.id),
                 Icon::Trash2,
-                "Delete",
+                t("delete"),
                 self.menu_action(cx, move |this, window, cx| {
                     this.delete(id.clone(), window, cx)
                 }),
@@ -171,7 +135,7 @@ impl CaelumApp {
             items.push(MenuItem::action(
                 format!("cancel-delete-{}", message.id),
                 Icon::X,
-                "Cancel",
+                t("cancel"),
                 stay(|this, _| this.open.menu_page = MenuPage::Choices),
             ));
             return items;
@@ -180,7 +144,7 @@ impl CaelumApp {
             items.push(MenuItem::action(
                 format!("reactions-back-{}", message.id),
                 Icon::ChevronLeft,
-                "Back",
+                t("back"),
                 stay(|this, _| this.open.menu_page = MenuPage::Choices),
             ));
             items.push(MenuItem::Separator);
@@ -212,7 +176,7 @@ impl CaelumApp {
             items.push(MenuItem::action(
                 format!("resend-{}", message.id),
                 Icon::RotateCw,
-                "Try again",
+                t("try-again"),
                 self.menu_action(cx, move |this, _, cx| {
                     this.chat
                         .update(cx, |chat, _| chat.resend_message(id.clone()))
@@ -241,7 +205,7 @@ impl CaelumApp {
                 row = row.child(
                     reaction(
                         format!("react-{}-{key}", message.id).into(),
-                        format!("React {key}").into(),
+                        tr!("menu-react", emoji = key).into(),
                     )
                     // layout: the emoji is a picture
                     .text_xl()
@@ -255,7 +219,7 @@ impl CaelumApp {
             row = row.child(
                 reaction(
                     format!("react-more-{}", message.id).into(),
-                    "More reactions".into(),
+                    t("menu-more-reactions").into(),
                 )
                 .on_click(move |_, window, cx| {
                     entity.update(cx, |this, cx| {
@@ -277,7 +241,7 @@ impl CaelumApp {
             items.push(MenuItem::action(
                 format!("reply-{}", message.id),
                 Icon::Reply,
-                "Reply",
+                t("reply"),
                 self.menu_action(cx, move |this, window, cx| {
                     this.reply_to(&message, window, cx)
                 }),
@@ -297,7 +261,7 @@ impl CaelumApp {
             items.push(MenuItem::action(
                 format!("who-reacted-{}", message.id),
                 Icon::Users,
-                "Who reacted",
+                t("menu-who-reacted"),
                 stay(|this, _| this.open.menu_page = MenuPage::Reactions),
             ));
         }
@@ -311,7 +275,7 @@ impl CaelumApp {
             items.push(MenuItem::action(
                 format!("edit-{}", message.id),
                 Icon::Pencil,
-                self.chat.read(cx).t(crate::i18n::Str::Edit),
+                t("menu-edit"),
                 self.menu_action(cx, move |this, window, cx| {
                     this.start_editing(&message, window, cx)
                 }),
@@ -332,14 +296,13 @@ impl CaelumApp {
             items.push(MenuItem::action(
                 format!("copy-{}", message.id),
                 Icon::Copy,
-                self.chat.read(cx).t(crate::i18n::Str::CopyText),
+                t("menu-copy-text"),
                 self.menu_action(cx, move |_, _, cx| {
                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()))
                 }),
             ));
         }
-        // Translating it on the device, where the platform can.
-        if self.hooks.translate.is_some()
+        if super::translation::AVAILABLE
             && !message.body.trim().is_empty()
             && message.poll.is_none()
             && matches!(
@@ -347,14 +310,13 @@ impl CaelumApp {
                 MessageKind::Text | MessageKind::Notice | MessageKind::Emote
             )
         {
-            let text = message.body.clone();
-            let message_id = message.id.clone();
+            let translated = message.clone();
             items.push(MenuItem::action(
                 format!("translate-{}", message.id),
                 Icon::Globe,
-                self.chat.read(cx).t(crate::i18n::Str::Translate),
+                t("menu-translate"),
                 self.menu_action(cx, move |this, _, cx| {
-                    this.translate_message(message_id.clone(), text.clone(), cx)
+                    this.translate_message(&translated, cx)
                 }),
             ));
         }
@@ -367,7 +329,7 @@ impl CaelumApp {
             items.push(MenuItem::action(
                 format!("copy-link-{}", message.id),
                 Icon::Link,
-                "Copy link",
+                t("menu-copy-link"),
                 self.menu_action(cx, move |this, _, cx| this.copy_link(&link, cx)),
             ));
         }
@@ -376,7 +338,7 @@ impl CaelumApp {
             items.push(MenuItem::action(
                 format!("history-{}", message.id),
                 Icon::ClockArrowLeft,
-                "Edit history",
+                t("message-history"),
                 self.menu_action(cx, move |this, _, cx| {
                     this.chat
                         .update(cx, |chat, cx| chat.show_revisions(message.clone(), cx))
@@ -392,9 +354,9 @@ impl CaelumApp {
                 format!("show-emoji-{}", message.id),
                 Icon::Image,
                 if pictures {
-                    "Show pictures"
+                    t("menu-show-pictures")
                 } else {
-                    "Show custom emoji"
+                    t("menu-show-emoji")
                 },
                 self.menu_action(cx, move |this, _, cx| this.show_pictures_of(&message, cx)),
             ));
@@ -416,7 +378,7 @@ impl CaelumApp {
             items.push(MenuItem::action(
                 format!("forward-{}", message.id),
                 Icon::Forward,
-                "Forward",
+                t("menu-forward"),
                 self.menu_action(cx, move |this, window, cx| {
                     this.start_forward(id.clone(), window, cx)
                 }),
@@ -437,7 +399,7 @@ impl CaelumApp {
             items.push(MenuItem::action(
                 format!("add-pack-{}", message.id),
                 Icon::Sticker,
-                "Add sticker pack",
+                t("menu-add-stickers"),
                 self.menu_action(cx, move |this, _, cx| {
                     this.chat.update(cx, |chat, _| {
                         chat.add_sticker_pack(id.clone(), pack.clone())
@@ -458,9 +420,9 @@ impl CaelumApp {
                         format!("Save file {n}")
                     }
                     Some(attachment) if !message.more_files.is_empty() => {
-                        format!("Save {}", attachment.name)
+                        tr!("menu-save-file", name = attachment.name.as_str())
                     }
-                    _ => "Save".to_owned(),
+                    _ => t("save").to_owned(),
                 };
                 items.push(MenuItem::action(
                     format!("save-{}", file.id),
@@ -469,38 +431,6 @@ impl CaelumApp {
                     self.menu_action(cx, move |this, _, cx| this.save(&file, cx)),
                 ));
             }
-        }
-        // A GIF someone linked can be saved to send again from the
-        // GIF tab, as one picked there can.
-        if let Some(link) = message
-            .body
-            .split_whitespace()
-            .find_map(caelum_core::gifs::gif_link)
-            .map(str::to_owned)
-        {
-            let saved = self.chat.read(cx).gif_saved(&link);
-            items.push(MenuItem::action(
-                format!("save-gif-{}", message.id),
-                Icon::Star,
-                if saved {
-                    "Remove from saved GIFs"
-                } else {
-                    "Save GIF"
-                },
-                self.menu_action(cx, move |this, _, cx| {
-                    this.toggle_saved_gif(
-                        caelum_core::gifs::Gif {
-                            slug: String::new(),
-                            title: "GIF from link".into(),
-                            preview_url: link.clone(),
-                            url: link.clone(),
-                            width: 0,
-                            height: 0,
-                        },
-                        cx,
-                    )
-                }),
-            ));
         }
         // Pinning, for those the room lets, reporting others' messages
         // (Matrix), and deleting them for moderators.
@@ -528,7 +458,11 @@ impl CaelumApp {
             items.push(MenuItem::action(
                 format!("pin-{}", message.id),
                 if pinned { Icon::PinOff } else { Icon::Pin },
-                if pinned { "Unpin" } else { "Pin" },
+                if pinned {
+                    t("menu-unpin")
+                } else {
+                    t("menu-pin")
+                },
                 self.menu_action(cx, move |this, _, cx| {
                     let event_id = event_id.clone();
                     this.chat.update(cx, |chat, _| {
@@ -567,7 +501,7 @@ impl CaelumApp {
             items.push(MenuItem::action(
                 format!("report-{}", message.id),
                 Icon::Flag,
-                "Report",
+                t("menu-report"),
                 self.menu_action(cx, move |this, window, cx| {
                     this.start_report(
                         ReportTarget::Message {
@@ -588,7 +522,7 @@ impl CaelumApp {
             items.push(MenuItem::danger(
                 format!("delete-{}", message.id),
                 Icon::Trash2,
-                "Delete…",
+                t("delete-ask"),
                 self.menu_action(cx, move |this, window, cx| {
                     this.start_deleting(&message, window, cx)
                 }),
@@ -597,7 +531,7 @@ impl CaelumApp {
             items.push(MenuItem::danger(
                 format!("delete-{}", message.id),
                 Icon::Trash2,
-                "Delete…",
+                t("delete-ask"),
                 stay(|this, _| this.open.menu_page = MenuPage::Deletion),
             ));
         }

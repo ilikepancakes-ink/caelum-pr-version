@@ -395,27 +395,6 @@ fn wanted(level: NotifyLevel, mention: bool) -> bool {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn public_rooms_notify_mentions_by_default() {
-        assert_eq!(default_level(false, None), NotifyLevel::All);
-        assert_eq!(default_level(true, Some(true)), NotifyLevel::All);
-        assert_eq!(default_level(true, Some(false)), NotifyLevel::Mentions);
-        assert_eq!(default_level(true, None), NotifyLevel::Mentions);
-    }
-
-    #[test]
-    fn levels_filter_messages() {
-        assert!(wanted(NotifyLevel::All, false));
-        assert!(wanted(NotifyLevel::Mentions, true));
-        assert!(!wanted(NotifyLevel::Mentions, false));
-        assert!(!wanted(NotifyLevel::Off, true));
-    }
-}
-
 /// Which receipts go out, as the user chose in the settings. Kept on
 /// this device, per account; both kinds are on until turned off.
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -477,5 +456,26 @@ impl Session {
         self.ctx
             .events
             .send(AccountEvent::Receipts { read, delivered });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn public_rooms_notify_mentions_by_default() {
+        assert_eq!(default_level(false, None), NotifyLevel::All);
+        assert_eq!(default_level(true, Some(true)), NotifyLevel::All);
+        assert_eq!(default_level(true, Some(false)), NotifyLevel::Mentions);
+        assert_eq!(default_level(true, None), NotifyLevel::Mentions);
+    }
+
+    #[test]
+    fn levels_filter_messages() {
+        assert!(wanted(NotifyLevel::All, false));
+        assert!(wanted(NotifyLevel::Mentions, true));
+        assert!(!wanted(NotifyLevel::Mentions, false));
+        assert!(!wanted(NotifyLevel::Off, true));
     }
 }

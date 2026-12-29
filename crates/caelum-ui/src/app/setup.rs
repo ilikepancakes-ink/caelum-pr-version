@@ -60,7 +60,7 @@ impl Fields {
             nick: field("", Field::Prose),
             invite: field("friend@example.org", Field::Address),
             search: field("Words to find", Field::Prose),
-            list_filter: field("Find a conversation", Field::Prose),
+            list_filter: field(crate::i18n::t("list-find"), Field::Prose),
         }
     }
 

@@ -518,8 +518,7 @@ pub enum AccountEvent {
     /// Whether read receipts are private (`m.read.private`): others do not
     /// see how far the user read.
     PrivateReceipts(bool),
-    /// Whether read receipts go out, and delivered receipts where the
-    /// protocol has them.
+    /// Whether read receipts and delivered receipts go out (XMPP).
     Receipts { read: bool, delivered: bool },
     /// Whether the whole history of all rooms loads in the background.
     LoadsHistory(bool),

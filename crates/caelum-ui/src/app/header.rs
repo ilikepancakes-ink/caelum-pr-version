@@ -13,6 +13,7 @@ use gpui::{
 
 use super::open::{Panel, SideTab};
 use super::{CaelumApp, MEMBERS_LAYOUT, MenuKind};
+use crate::i18n::{t, tr};
 use crate::icons::{Icon, icon};
 use crate::motion::HoverFadeExt as _;
 use crate::theme::space;
@@ -42,7 +43,7 @@ impl CaelumApp {
         let pending = !conversation.joined();
         let clickable = !pending && !in_thread;
         let (title, subtitle) = if in_thread {
-            ("Thread".to_owned(), conversation.name.clone())
+            (t("header-thread").to_owned(), conversation.name.clone())
         } else {
             let members = chat.open_members().map(<[_]>::len);
             (
@@ -78,9 +79,9 @@ impl CaelumApp {
                     18.,
                     palette.muted_foreground,
                     if in_thread {
-                        "Back to the conversation"
+                        t("back-to-conversation")
                     } else {
-                        "Back"
+                        t("back")
                     },
                     palette,
                     cx.listener(|this, _, window, cx| this.back(window, cx)),
@@ -129,7 +130,7 @@ impl CaelumApp {
                     Icon::ShieldAlert,
                     18.,
                     palette.destructive,
-                    "Identity changed",
+                    t("header-identity-changed"),
                     palette,
                     cx.listener(|this, _, _, cx| {
                         this.open.toggle_panel(Panel::Security);
@@ -146,7 +147,7 @@ impl CaelumApp {
                         Icon::Phone,
                         18.,
                         palette.muted_foreground,
-                        "Call",
+                        t("header-call"),
                         palette,
                         cx.listener(move |this, _, _, cx| {
                             this.toggle_menu(MenuKind::Call, anchor.bounds(), cx)
@@ -165,7 +166,7 @@ impl CaelumApp {
                     } else {
                         palette.muted_foreground
                     },
-                    "Threads",
+                    t("threads"),
                     palette,
                     cx.listener(|this, _, window, cx| {
                         this.leave_timeline(window, cx);
@@ -184,7 +185,7 @@ impl CaelumApp {
                     Icon::Search,
                     18.,
                     palette.muted_foreground,
-                    "Search this conversation",
+                    t("header-search"),
                     palette,
                     cx.listener(|this, _, window, cx| this.open_search(window, cx)),
                 ))
@@ -196,7 +197,7 @@ impl CaelumApp {
                     Icon::CalendarDays,
                     18.,
                     palette.muted_foreground,
-                    "Go to a day",
+                    t("header-go-to-day"),
                     palette,
                     cx.listener(|this, _, window, cx| match this.open.panel {
                         Some(Panel::Days) => {
@@ -223,9 +224,9 @@ impl CaelumApp {
                             palette.muted_foreground
                         },
                         if followed {
-                            "Stop notifications for this thread"
+                            t("header-unfollow-thread")
                         } else {
-                            "Notify me of replies in this thread"
+                            t("header-follow-thread")
                         },
                         palette,
                         cx.listener(move |this, _, _, cx| {
@@ -242,7 +243,7 @@ impl CaelumApp {
                         Icon::EllipsisVertical,
                         18.,
                         palette.muted_foreground,
-                        "More",
+                        t("header-more"),
                         palette,
                         cx.listener(move |this, _, _, cx| {
                             this.toggle_menu(MenuKind::Room, anchor.bounds(), cx)
@@ -312,9 +313,9 @@ impl CaelumApp {
                 palette.muted_foreground
             },
             if on {
-                "Hide the member list"
+                t("header-hide-members")
             } else {
-                "Show the member list"
+                t("header-show-members")
             },
             palette,
             cx.listener(move |this, _, window, cx| {
@@ -355,7 +356,7 @@ fn subtitle(
     members: Option<usize>,
 ) -> String {
     if conversation.from_server {
-        return "Notices from your server".to_owned();
+        return t("header-server-notices").to_owned();
     }
     if conversation.kind == ConversationKind::Group {
         let topic = details.and_then(|d| match &d.formatted_topic {
@@ -364,14 +365,13 @@ fn subtitle(
         });
         return match (topic, members) {
             (Some(topic), _) => topic,
-            (None, Some(1)) => "1 member".to_owned(),
-            (None, Some(n)) => format!("{n} members"),
+            (None, Some(n)) => tr!("members", count = n),
             (None, None) => String::new(),
         };
     }
     let state = match (conversation.presence, conversation.contact) {
-        (Some(presence), _) => Some(presence.label()),
-        (None, Some(ContactStatus::Requested)) => Some("Contact request sent"),
+        (Some(presence), _) => Some(crate::words::presence(presence)),
+        (None, Some(ContactStatus::Requested)) => Some(t("header-contact-requested")),
         _ => None,
     };
     let state = state.map(str::to_owned);

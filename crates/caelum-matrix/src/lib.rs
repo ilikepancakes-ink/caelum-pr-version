@@ -236,12 +236,25 @@ pub const BACKEND: caelum_core::Backend = caelum_core::Backend {
     live_share_until,
     chat_link: links::chat_link,
     link_to: links::link_to,
+    settings_files: &[account::SETTINGS_FILE],
 };
 
 /// Runs one Matrix account until it logs out, shuts down or the UI goes away.
 pub async fn run(mut ctx: BackendContext) {
     let events = ctx.events.clone();
-    let mut client = match Box::pin(connect(&ctx)).await {
+    // Out of a backup, which has no session in it.
+    let restored = matches!(ctx.mode, StartMode::Restore) && needs_sign_in(&ctx);
+    let connected = match restored {
+        true => {
+            events.send(BackendEvent::SessionEnded(SessionEnd::NotSignedInYet));
+            match Box::pin(again::wait(&ctx)).await {
+                Some(client) => Ok(client),
+                None => return,
+            }
+        }
+        false => Box::pin(connect(&ctx)).await,
+    };
+    let mut client = match connected {
         Ok(client) => client,
         Err(e) => {
             log::error!("matrix login failed: {e:#}");
@@ -292,18 +305,7 @@ async fn connect(ctx: &BackendContext) -> Result<Client> {
 
     if !matches!(ctx.mode, StartMode::Restore) {
         ctx.events.send(BackendEvent::Status("Signing in…".into()));
-        // A failed earlier attempt may have left a store without a session.
-        #[cfg(not(target_family = "wasm"))]
-        if store_dir.exists() {
-            std::fs::remove_dir_all(&store_dir)?;
-        }
-        #[cfg(target_family = "wasm")]
-        {
-            web::delete_stores(&store_dir.to_string_lossy()).await?;
-            let dir = storage.account_dir(&ctx.account)?;
-            let _ = caelum_core::fs::remove_file(search::marker(&dir));
-            let _ = caelum_core::fs::remove_file(history::file(&dir));
-        }
+        clear_stores(ctx).await?;
     }
     let client = match &ctx.mode {
         StartMode::Login(request) => {
@@ -334,6 +336,32 @@ async fn connect(ctx: &BackendContext) -> Result<Client> {
     };
     keep_session(ctx, &client)?;
     Ok(client)
+}
+
+/// Whether the account came from a backup and the user has yet to sign in.
+fn needs_sign_in(ctx: &BackendContext) -> bool {
+    let accounts = ctx.storage.load_accounts();
+    accounts
+        .iter()
+        .any(|a| a.id == ctx.account && a.needs_sign_in)
+}
+
+/// Removes the stores of a sign-in that failed, which has no session to go
+/// with them.
+async fn clear_stores(ctx: &BackendContext) -> Result<()> {
+    let dir = ctx.storage.account_dir(&ctx.account)?;
+    let store_dir = dir.join("matrix");
+    #[cfg(not(target_family = "wasm"))]
+    if store_dir.exists() {
+        std::fs::remove_dir_all(&store_dir)?;
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        web::delete_stores(&store_dir.to_string_lossy()).await?;
+        let _ = caelum_core::fs::remove_file(search::marker(&dir));
+        let _ = caelum_core::fs::remove_file(history::file(&dir));
+    }
+    Ok(())
 }
 
 /// A client for `server` on the account's stores.
@@ -370,6 +398,7 @@ fn keep_session(ctx: &BackendContext, client: &Client) -> Result<()> {
         protocol: Protocol::Matrix,
         user_id: session.user_id().to_string(),
         server: client.homeserver().to_string(),
+        needs_sign_in: false,
     })
 }
 
@@ -1270,10 +1299,6 @@ impl Session {
         events.send(AccountEvent::PrivateReceipts(
             self.settings.private_receipts,
         ));
-        events.send(AccountEvent::Receipts {
-            read: self.settings.read_receipts,
-            delivered: true,
-        });
         events.send(AccountEvent::LoadsHistory(self.settings.loads_history));
         events.send(AccountEvent::VerifiedOnly(self.settings.verified_only));
         account::follow_ignored(&self.client, events.clone());
@@ -2945,7 +2970,7 @@ impl Looks {
 /// built for the moment starts with what the event cache holds, which may be
 /// nothing yet: then it fetches the latest messages first, as a receipt
 /// needs one to go on, and a reply in a thread one to answer.
-async fn mark_notified_read(timeline: &Timeline, receipt: Option<ReceiptType>) -> Result<()> {
+async fn mark_notified_read(timeline: &Timeline, receipt: ReceiptType) -> Result<()> {
     if timeline.latest_event_id().await.is_none() {
         timeline
             .paginate_backwards(NOTIFIED_PAGE)
@@ -2957,10 +2982,8 @@ async fn mark_notified_read(timeline: &Timeline, receipt: Option<ReceiptType>) -
 
 /// Marks all of a timeline read, and the room up to there where it is the
 /// room's: other clients draw their line above what is new from that.
-async fn read_all(timeline: &Timeline, receipt: Option<ReceiptType>) -> Result<()> {
-    if let Some(receipt) = receipt {
-        timeline.mark_as_read(receipt).await.into_anyhow()?;
-    }
+async fn read_all(timeline: &Timeline, receipt: ReceiptType) -> Result<()> {
+    timeline.mark_as_read(receipt).await.into_anyhow()?;
     if !timeline.is_threaded() {
         let marker = timeline.mark_as_read(ReceiptType::FullyRead).await;
         marker.into_anyhow().context("the marker of what is read")?;

@@ -31,6 +31,8 @@ and XEPs one by one, as [`vireo.doap`](vireo.doap) does for machines (XEP-0453).
 - One-to-one chat, with typing notifications (XEP-0085), delivery receipts
   (XEP-0184) and read markers (XEP-0333), which private group chats have too.
   What you read on one device shows as read on your others (XEP-0490).
+  **Settings → Privacy and security** turns off the receipts and markers you
+  send.
 - Group chats (MUC): join by address, accept or decline invitations, and leave
   from the chat's menu. Create them on your server's group chat service,
   private (members only, encrypted) or public, and invite people. In **Group

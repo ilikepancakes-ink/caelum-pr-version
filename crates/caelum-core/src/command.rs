@@ -43,7 +43,8 @@ pub enum BackendCommand {
     /// answering `SignInQr::EnterDigits`. Means nothing once signed in.
     SignInDigits(u8),
     /// Sign in as the device the account has here, after the server ended
-    /// its session but kept the device (`SessionEnd::DeviceKept`).
+    /// its session but kept the device (`SessionEnd::DeviceKept`), or as a
+    /// new one after a backup was restored (`SessionEnd::NotSignedInYet`).
     SignInAgain(LoginRequest),
     /// Stop signing in again. The account waits as it did before.
     CancelSignIn,
@@ -843,9 +844,8 @@ pub enum AccountCommand {
     UsedEmoji(String),
     /// Keep read receipts to the user's own devices, or show them to all.
     SetPrivateReceipts(bool),
-    /// Send read receipts, and delivered receipts where the protocol has
-    /// them, or send neither kind that is turned off; answered by
-    /// `Receipts`.
+    /// Send read receipts and delivered receipts, or not (XMPP); answered
+    /// by `Receipts`.
     SetReceipts {
         read: bool,
         delivered: bool,

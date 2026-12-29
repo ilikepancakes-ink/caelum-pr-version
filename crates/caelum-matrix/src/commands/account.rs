@@ -41,7 +41,12 @@ impl Session {
             }
             AccountCommand::Report { target, reason } => self.report(target, reason).await?,
             AccountCommand::SetPrivateReceipts(private) => self.set_private_receipts(private)?,
-            AccountCommand::SetReceipts { read, .. } => self.set_receipts(read)?,
+            // Without a receipt the server would go on counting messages as
+            // unread, on all of the user's devices. A private one tells
+            // nobody else.
+            command @ AccountCommand::SetReceipts { .. } => {
+                caelum_core::unsupported(caelum_core::Protocol::Matrix, &command)
+            }
             AccountCommand::SetLoadsHistory(on) => self.set_loads_history(on)?,
             AccountCommand::SetVerifiedOnly(on) => self.set_verified_only(on)?,
             AccountCommand::RefuseAllInvites(refuse) => {

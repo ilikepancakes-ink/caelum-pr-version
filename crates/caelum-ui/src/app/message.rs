@@ -20,6 +20,7 @@ use gpui::{
 
 use super::messages::UnreadSight;
 use super::{CaelumApp, action_chip, day, format_day, format_time, media, message_order};
+use crate::i18n::{t, tr};
 use crate::icons::{Icon, icon};
 use crate::layout::{attachment_card, card_tile, reach, row_gap};
 use crate::motion::HoverFadeExt as _;
@@ -490,84 +491,6 @@ impl CaelumApp {
             .children(thread)
     }
 
-    /// A translation asked for, under the message it came from, as
-    /// "(translated from Croatian - Dismiss)"; waiting shows that it
-    /// is translating. Dismissing takes it away.
-    fn render_translation(
-        &self,
-        message: &Message,
-        palette: &Palette,
-        cx: &mut Context<Self>,
-    ) -> Option<gpui::Div> {
-        let asked = self.translations.get(&message.id)?;
-        let muted = palette.muted_foreground;
-        let mut column = div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .mt(px(2.))
-            .debug_selector(|| format!("msg-translation-{}", message.id));
-        match asked {
-            None => {
-                column = column.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .text_color(muted)
-                        .child(icon(Icon::Globe, 14., muted).flex_none())
-                        .child(
-                            div()
-                                .t_body()
-                                .italic()
-                                .child(self.chat.read(cx).t(crate::i18n::Str::Translating)),
-                        ),
-                );
-            }
-            Some((text, source)) => {
-                let id = message.id.clone();
-                column = column
-                    .child(
-                        div()
-                            .flex()
-                            .items_start()
-                            .gap_2()
-                            .text_color(muted)
-                            .child(icon(Icon::Globe, 14., muted).flex_none())
-                            .child(div().min_w_0().t_body().italic().child(text.clone())),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .pl(px(22.))
-                            .t_small()
-                            .italic()
-                            .text_color(muted)
-                            .child(format!("(translated from {source} - "))
-                            .child(
-                                Button::new(gpui::ElementId::Name(
-                                    format!("dismiss-translation-{id}").into(),
-                                ))
-                                .accessibility_label("Dismiss translation")
-                                .cursor_pointer()
-                                .text_color(palette.brand)
-                                .child("Dismiss")
-                                .on_click(cx.listener(
-                                    move |this, _, _, cx| {
-                                        this.translations.remove(&id);
-                                        cx.notify();
-                                    },
-                                )),
-                            )
-                            .child(")"),
-                    );
-            }
-        }
-        Some(column)
-    }
-
     pub(super) fn render_message_text(
         &self,
         message: &Message,
@@ -687,20 +610,14 @@ impl CaelumApp {
             .min_w_0()
             .text_color(palette.muted_foreground)
             .child(icon(Icon::LockKeyhole, 14., palette.muted_foreground).flex_none())
-            .child(
-                div()
-                    .min_w_0()
-                    .t_body()
-                    .italic()
-                    .child("Couldn’t decrypt this message."),
-            );
+            .child(div().min_w_0().t_body().italic().child(t("message-locked")));
 
         let status = if own_verified {
             let past = (target_size(28.) - px(20.)) / 2.;
             let label = if expanded {
-                "Hide decryption help"
+                t("message-locked-help-hide")
             } else {
-                "Show decryption help"
+                t("message-locked-help")
             };
             let toggle = Button::new(gpui::ElementId::Name(format!("decrypt-help-{id}").into()))
                 .accessibility_label(format!("Couldn’t decrypt this message. {label}"))
@@ -743,9 +660,12 @@ impl CaelumApp {
             .max_w(px(420.))
             .child(status)
             .when(expanded && own_verified, |d| {
-                d.child(div().t_small().text_color(palette.muted_foreground).child(
-                    "The key may still arrive. If the message stays locked, ask the sender to send it again."
-                ))
+                d.child(
+                    div()
+                        .t_small()
+                        .text_color(palette.muted_foreground)
+                        .child(t("message-locked-about")),
+                )
             })
             .when_some(
                 account_id.clone().filter(|_| !own_verified),
@@ -753,7 +673,7 @@ impl CaelumApp {
                     d.child(
                         button(
                             gpui::ElementId::Name(format!("utd-{}", message.id).into()),
-                            "Verify this device",
+                            t("message-verify"),
                             ButtonKind::Outline,
                             palette,
                             cx.listener(move |this, _, window, cx| {
@@ -790,7 +710,7 @@ impl CaelumApp {
         let again = (failed && message.own && chat.features().resends).then(|| {
             let id = message.id.clone();
             Button::new(gpui::ElementId::Name(format!("send-again-{id}").into()))
-                .accessibility_label("Not sent. Try again")
+                .accessibility_label(t("message-retry"))
                 .px_1()
                 .rounded(px(4.))
                 .cursor_pointer()
@@ -806,7 +726,7 @@ impl CaelumApp {
                         .update(cx, |chat, _| chat.resend_message(id.clone()));
                     cx.stop_propagation();
                 }))
-                .child("Try again")
+                .child(t("try-again"))
         });
         Some(
             div()
@@ -829,7 +749,7 @@ impl CaelumApp {
                             .items_center()
                             .h(px(20.))
                             .child(icon(Icon::LockOpen, 12., palette.faint))
-                            .map(|d| with_tooltip(d, "Not encrypted")),
+                            .map(|d| with_tooltip(d, t("message-not-encrypted"))),
                     )
                 })
                 .children(message.doubt.map(|doubt| {
@@ -845,7 +765,7 @@ impl CaelumApp {
                 }))
                 .when(message.edited, |d| match chat.has_history(message) {
                     true => d.child(edited_mark(message, palette, cx)),
-                    false => d.child("(edited)"),
+                    false => d.child(t("message-edited-mark")),
                 })
                 .when(failed, |d| {
                     let reason = message.failure.clone();
@@ -855,7 +775,7 @@ impl CaelumApp {
                                 format!("failed-{}", message.id).into(),
                             ))
                             .text_color(palette.destructive)
-                            .child("Not sent")
+                            .child(t("message-not-sent"))
                             .when_some(reason, with_tooltip),
                     )
                 })
@@ -936,7 +856,7 @@ impl CaelumApp {
                         format!("delivered-{}", message.id).into(),
                     ))
                     .child(icon(Icon::Check, 14., palette.faint))
-                    .map(|d| with_tooltip(d, "Delivered"))
+                    .map(|d| with_tooltip(d, t("message-delivered")))
                     .into_any_element()
             });
         }
@@ -999,7 +919,7 @@ impl CaelumApp {
                 .id(gpui::ElementId::Name(format!("read-{}", message.id).into()))
                 .children(pictures)
                 .children(count)
-                .map(|d| with_tooltip(d, format!("Read by {names}")))
+                .map(|d| with_tooltip(d, tr!("message-read-by", names = names)))
                 .into_any_element(),
         )
     }
@@ -1053,10 +973,7 @@ impl CaelumApp {
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let replies = match summary.replies {
-            1 => "1 reply".to_owned(),
-            n => format!("{n} replies"),
-        };
+        let replies = tr!("replies", count = summary.replies);
         div()
             .flex()
             .w_full()
@@ -1065,7 +982,7 @@ impl CaelumApp {
                 Button::new(gpui::ElementId::Name(
                     format!("thread-{}", message.id).into(),
                 ))
-                .accessibility_label(format!("Open the thread, {replies}"))
+                .accessibility_label(tr!("message-open-thread", replies = replies.as_str()))
                 .flex()
                 .items_center()
                 .gap_2()
@@ -1127,7 +1044,7 @@ impl CaelumApp {
                 this.open_thread(root.clone(), window, cx);
             }))
             .child(icon(Icon::MessagesSquare, 14., palette.faint))
-            .child("In a thread")
+            .child(t("message-in-thread"))
             .into_any_element()
     }
 
@@ -1243,9 +1160,7 @@ impl CaelumApp {
                         image
                             .cover_after(attachment.blurhash.clone(), w, h)
                             .id("attachment")
-                            .with_fallback(|| {
-                                div().child("Cannot display image").into_any_element()
-                            })
+                            .with_fallback(|| div().child(t("image-broken")).into_any_element())
                             .rounded(px(8.)),
                     )
                     .when(video, |d| d.children(play_overlay(attachment.duration_ms)))
@@ -1258,10 +1173,11 @@ impl CaelumApp {
                         .children(blurred(attachment, w, h));
                     let sending = message.state == MessageState::Sending;
                     let progress = match self.chat.read(cx).download(&message.id) {
-                        _ if sending => Some("Uploading…".to_owned()),
-                        Some((received, total)) => {
-                            Some(format!("Downloading… {}", media::progress(received, total)))
-                        }
+                        _ if sending => Some(t("message-uploading").to_owned()),
+                        Some((received, total)) => Some(tr!(
+                            "message-downloading",
+                            progress = media::progress(received, total)
+                        )),
                         None => None,
                     };
                     let frame = match progress.filter(|_| has_room_for_words(w, h)) {
@@ -1298,7 +1214,7 @@ impl CaelumApp {
                         .child(
                             action_chip(
                                 format!("load-{}", message.id),
-                                "Load image",
+                                t("image-load"),
                                 None,
                                 palette,
                             )
@@ -1328,9 +1244,9 @@ impl CaelumApp {
                             action_chip(
                                 format!("show-{}", message.id),
                                 if attachment.sticker {
-                                    "Show sticker"
+                                    t("show-sticker")
                                 } else {
-                                    "Show picture"
+                                    t("show-picture")
                                 },
                                 None,
                                 palette,
@@ -1357,7 +1273,7 @@ impl CaelumApp {
                             media::progress(received, total)
                         )),
                         // The blurred picture says as much.
-                        None => blurred.is_none().then(|| "Loading image…".to_owned()),
+                        None => blurred.is_none().then(|| t("image-loading").to_owned()),
                     };
                     let over = blurred.is_some();
                     frame
@@ -1384,7 +1300,10 @@ impl CaelumApp {
         let detail = match (attachment.size, message.state) {
             (_, MessageState::Sending) => self.chat.read(cx).uploading(&message.id),
             _ if let Some((received, total)) = download => {
-                format!("Downloading… {}", media::progress(received, total))
+                tr!(
+                    "message-downloading",
+                    progress = media::progress(received, total)
+                )
             }
             (size, _) => {
                 let duration = attachment.duration_ms.filter(|_| video);
@@ -1478,7 +1397,11 @@ impl CaelumApp {
             .map(|reaction| {
                 let (shown, label) = self.reaction_face(message, reaction, cx);
                 let names = self.names_of_reacted(reaction, cx);
-                let who = format!("{} reacted with {label}", in_short(&names, NAMED));
+                let who = tr!(
+                    "reacted-with",
+                    names = in_short(&names, NAMED),
+                    emoji = label.as_str()
+                );
                 (shown, label, who)
             })
             .collect();
@@ -1582,7 +1505,7 @@ impl CaelumApp {
             Some(peer) if peer.id.0 == person.id => peer.name.clone(),
             _ => person.name.clone(),
         });
-        let you = reaction.own.then(|| "You".to_owned());
+        let you = reaction.own.then(|| t("you").to_owned());
         you.into_iter().chain(others).collect()
     }
 
@@ -1622,10 +1545,12 @@ const NAMED: usize = 10;
 fn in_short(names: &[String], most: usize) -> String {
     if names.len() > most {
         let more = names.len() - most;
-        return format!("{} and {more} more", names[..most].join(", "));
+        return tr!("names-more", names = names[..most].join(", "), count = more);
     }
     match names {
-        [rest @ .., last] if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        [rest @ .., last] if !rest.is_empty() => {
+            tr!("names-and", names = rest.join(", "), last = last.as_str())
+        }
         names => names.concat(),
     }
 }
@@ -1671,7 +1596,7 @@ fn edited_mark(
     let id = gpui::ElementId::Name(format!("edited-{}", message.id).into());
     let message = message.clone();
     let mark = Button::new(id)
-        .accessibility_label("Edited. Show the edit history")
+        .accessibility_label(t("message-edited"))
         .py(reach(20.))
         .my(-reach(20.))
         .rounded(px(4.))
@@ -1683,8 +1608,8 @@ fn edited_mark(
                 .update(cx, |chat, cx| chat.show_revisions(message.clone(), cx));
             cx.stop_propagation();
         }))
-        .child("(edited)");
-    with_tooltip(mark, "Edit history")
+        .child(t("message-edited-mark"));
+    with_tooltip(mark, t("message-history"))
 }
 
 /// Whether a file shows as a picture rather than as a file: a picture, and a
@@ -1793,16 +1718,16 @@ fn render_covered(
     // At least what is in it takes.
     let (w, h) = tile.unwrap_or((w.max(180.), h.max(66. + space::CHIP)));
     let show = match attachment.kind {
-        _ if attachment.sticker => "Show sticker",
-        AttachmentKind::Image => "Show picture",
-        AttachmentKind::Video => "Show video",
-        AttachmentKind::Audio => "Show audio",
-        AttachmentKind::File => "Show file",
+        _ if attachment.sticker => t("show-sticker"),
+        AttachmentKind::Image => t("show-picture"),
+        AttachmentKind::Video => t("show-video"),
+        AttachmentKind::Audio => t("show-audio"),
+        AttachmentKind::File => t("show-file"),
     };
     let reason = attachment.spoiler.as_deref().unwrap_or_default();
     let why = match reason.is_empty() {
-        true => "Spoiler".to_owned(),
-        false => format!("Spoiler: {reason}"),
+        true => t("spoiler").to_owned(),
+        false => tr!("spoiler-because", reason = reason),
     };
     let message = message.clone();
     picture_frame(w, h, palette)
@@ -1875,7 +1800,7 @@ struct Place {
 }
 
 impl Place {
-    /// `marker` says that the "New messages" line stands above it.
+    /// `marker` says that the t("message-new") line stands above it.
     fn of(message: &Message, previous: Option<&Message>, marker: bool) -> Self {
         let change = message.kind == MessageKind::Change;
         let continued = previous.is_some_and(|p| {
@@ -2054,7 +1979,7 @@ fn day_line(message: &Message, palette: &Palette) -> gpui::Div {
         .child(line())
 }
 
-/// "New messages", above the first that was unread. It notes when it is in
+/// t("message-new"), above the first that was unread. It notes when it is in
 /// sight.
 fn unread_line(sight: Rc<UnreadSight>, palette: &Palette) -> gpui::Div {
     let look = gpui::canvas(
@@ -2080,12 +2005,12 @@ fn unread_line(sight: Rc<UnreadSight>, palette: &Palette) -> gpui::Div {
             div()
                 .id("unread-line")
                 .role(gpui::Role::Label)
-                .aria_value("New messages")
+                .aria_value(t("message-new"))
                 .flex_none()
                 .t_meta()
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(palette.brand)
-                .child("New messages"),
+                .child(t("message-new")),
         )
 }
 

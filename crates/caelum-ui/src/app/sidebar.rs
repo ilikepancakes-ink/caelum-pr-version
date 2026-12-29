@@ -8,10 +8,12 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 
+use crate::i18n::{t, tr};
 use crate::theme::space;
 use crate::zoom::px;
 use caelum_core::{
-    AccountId, Conversation, ConversationId, ConversationKind, NotifyLevel, Space, Standing,
+    AccountId, Conversation, ConversationId, ConversationKind, NotifyLevel, SessionEnd, Space,
+    Standing,
 };
 use gpui::{
     AnyElement, Context, Focusable as _, FontWeight, InteractiveElement as _, IntoElement,
@@ -274,17 +276,22 @@ impl CaelumApp {
         // list: it is what is open.
         let visited = account.conversations.items().iter();
         let visited: Vec<&Conversation> = visited.filter(|c| c.visit.is_some()).collect();
-        push(&mut rows, "Not joined", None, visited.iter().collect());
         push(
             &mut rows,
-            "Requests",
+            t("list-not-joined"),
+            None,
+            visited.iter().collect(),
+        );
+        push(
+            &mut rows,
+            t("list-requests"),
             None,
             items.iter().filter(request).collect(),
         );
         let settled = || items.iter().filter(|c| !request(c));
         push(
             &mut rows,
-            "Favourites",
+            t("list-favourites"),
             None,
             settled().filter(|c| c.favourite).collect(),
         );
@@ -302,10 +309,13 @@ impl CaelumApp {
                     .collect();
                 let people_add = (unfiltered || !people.is_empty()).then_some(SectionAdd::Person);
                 let rooms_add = (unfiltered || !rooms.is_empty()).then_some(SectionAdd::Room);
-                push(&mut rows, "Direct messages", people_add, people);
+                push(&mut rows, t("list-direct"), people_add, people);
                 push(
                     &mut rows,
-                    words(account.protocol).capitals,
+                    match account.protocol {
+                        caelum_core::Protocol::Matrix => t("list-rooms"),
+                        caelum_core::Protocol::Xmpp => t("list-group-chats"),
+                    },
                     rooms_add,
                     rooms,
                 );
@@ -319,7 +329,7 @@ impl CaelumApp {
                     .collect();
                 push(
                     &mut rows,
-                    "Rooms",
+                    t("list-rooms"),
                     None,
                     ordinary()
                         .filter(|c| direct.contains(&c.id) && !elsewhere.contains(&c.id))
@@ -354,7 +364,7 @@ impl CaelumApp {
         }
         push(
             &mut rows,
-            "Low priority",
+            t("list-low-priority"),
             None,
             settled()
                 .filter(|c| !c.favourite && c.low_priority)
@@ -407,7 +417,7 @@ impl CaelumApp {
         }
         let mut rail = rail.child(rail_tile(
             "rail-home".into(),
-            "Home".into(),
+            t("list-home").into(),
             top.is_none(),
             home,
             icon(
@@ -588,7 +598,7 @@ impl CaelumApp {
             .is_focused(window);
         let title = match top {
             Some(space) => space.name.clone(),
-            None => "Home".to_owned(),
+            None => t("list-home").to_owned(),
         };
 
         let new_chat = Anchor::default();
@@ -640,7 +650,7 @@ impl CaelumApp {
                     Icon::SquarePen,
                     18.,
                     palette.muted_foreground,
-                    "New conversation",
+                    t("list-new"),
                     palette,
                     cx.listener({
                         let anchor = new_chat.clone();
@@ -654,7 +664,7 @@ impl CaelumApp {
 
         let search = (total > 0 || narrowed || filtering).then(|| {
             InputBase::new("list-filter")
-                .accessibility_label("Find a conversation")
+                .accessibility_label(t("list-find"))
                 .focused(filter_focused)
                 .flex()
                 .items_center()
@@ -686,7 +696,7 @@ impl CaelumApp {
                             Icon::X,
                             14.,
                             palette.muted_foreground,
-                            "Clear the search",
+                            t("list-clear-search"),
                             palette,
                             cx.listener(|this, _, window, cx| {
                                 this.fields
@@ -704,8 +714,8 @@ impl CaelumApp {
             let query = self.fields.list_filter.read(cx).value().trim().to_owned();
             sidebar_empty(
                 Icon::SearchX,
-                "No matches".into(),
-                format!("No conversation here is called “{query}”."),
+                t("list-no-matches").into(),
+                tr!("list-no-matches-about", query = query),
                 Vec::new(),
                 palette,
             )
@@ -713,13 +723,13 @@ impl CaelumApp {
             let (glyph, title, text) = match &chat.list_filter {
                 ListFilter::Unread => (
                     Icon::CheckCheck,
-                    "All read".to_owned(),
-                    "No conversation here has unread messages.".to_owned(),
+                    t("list-all-read").to_owned(),
+                    t("list-all-read-about").to_owned(),
                 ),
                 ListFilter::LowPriority => (
                     Icon::ChevronsDown,
-                    "Nothing in low priority".to_owned(),
-                    "Give a conversation low priority from its menu to find it here.".to_owned(),
+                    t("list-low-empty").to_owned(),
+                    t("list-low-empty-about").to_owned(),
                 ),
                 ListFilter::Tag(tag) => (
                     Icon::Tag,
@@ -741,24 +751,24 @@ impl CaelumApp {
             match account.listing() {
                 Listing::Loading => sidebar_empty(
                     Icon::Loader,
-                    "Loading conversations".into(),
-                    "They show here as the server sends them.".into(),
+                    t("list-loading").into(),
+                    t("list-loading-about").into(),
                     Vec::new(),
                     palette,
                 ),
                 Listing::Offline => sidebar_empty(
                     Icon::CloudOff,
-                    "You are offline".into(),
+                    t("list-offline").into(),
                     match account.ended {
-                        Some(_) => "Sign in again to see your conversations.".into(),
-                        None => "Your conversations show here once you are connected.".into(),
+                        Some(_) => t("list-signed-out-about").into(),
+                        None => t("list-offline-about").into(),
                     },
                     Vec::new(),
                     palette,
                 ),
                 Listing::Known => sidebar_empty(
                     Icon::MessageCircle,
-                    "No conversations yet".into(),
+                    t("list-empty").into(),
                     format!(
                         "Start one with someone, or join a {} by its address.",
                         words(protocol).room
@@ -913,8 +923,14 @@ impl CaelumApp {
         palette: &Palette,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
-        account.ended?;
-        let text = "Your server signed this device out. Sign in again to go on.";
+        let text = match account.ended? {
+            SessionEnd::DeviceKept | SessionEnd::DeviceRemoved => {
+                "Your server signed this device out. Sign in again to go on."
+            }
+            SessionEnd::NotSignedInYet => {
+                "This account came from a backup. Sign in to use it on this device."
+            }
+        };
         let action = self.sign_in_again_button("ended-sign-in", account.id.clone(), palette, cx);
         let actions = vec![action.h(target_size(32.)).px_3().into_any_element()];
         Some(sidebar_question(Icon::UserRound, text, actions, palette).into_any_element())
@@ -1011,9 +1027,14 @@ impl CaelumApp {
         palette: &Palette,
         cx: &Context<Self>,
     ) -> HoverFade<gpui_base::Button> {
+        let ended = self.chat.read(cx).account(&account).and_then(|a| a.ended);
+        let label = match ended {
+            Some(SessionEnd::NotSignedInYet) => "Sign in",
+            _ => t("sign-in-again"),
+        };
         crate::widgets::button(
             id,
-            "Sign in again",
+            label,
             crate::widgets::ButtonKind::Primary,
             palette,
             cx.listener(move |this, _, window, cx| {
@@ -1086,7 +1107,7 @@ impl CaelumApp {
                     .child(
                         button(
                             "sign-out-cancel",
-                            "Cancel",
+                            t("cancel"),
                             ButtonKind::Outline,
                             palette,
                             cx.listener(|this, _, _, cx| {
@@ -1099,7 +1120,7 @@ impl CaelumApp {
                     .child(
                         button(
                             "sign-out-confirm",
-                            "Sign out",
+                            t("sign-out"),
                             ButtonKind::Danger,
                             palette,
                             cx.listener(|this, _, _, cx| {
@@ -1228,7 +1249,7 @@ impl CaelumApp {
                 Icon::Settings,
                 18.,
                 palette.muted_foreground,
-                "Settings",
+                t("settings"),
                 palette,
                 cx.listener(|this, _, window, cx| this.open_settings(window, cx)),
             ))
@@ -1274,12 +1295,10 @@ impl CaelumApp {
             .when_some(add, |d, add| {
                 let matrix = self.chat.read(cx).capabilities().room_settings;
                 let (id, label) = match (add, matrix) {
-                    (SectionAdd::Person, true) => ("section-add-person", "Start a chat"),
-                    (SectionAdd::Person, false) => ("section-add-person", "Add a contact"),
-                    (SectionAdd::Room, true) => ("section-add-room", "Join or create a room"),
-                    (SectionAdd::Room, false) => {
-                        ("section-add-room", "Join or create a group chat")
-                    }
+                    (SectionAdd::Person, true) => ("section-add-person", t("list-start-chat")),
+                    (SectionAdd::Person, false) => ("section-add-person", t("list-add-contact")),
+                    (SectionAdd::Room, true) => ("section-add-room", t("list-join-room")),
+                    (SectionAdd::Room, false) => ("section-add-room", t("list-join-group-chat")),
                 };
                 let anchor = Anchor::default();
                 d.child(
@@ -1430,12 +1449,14 @@ impl CaelumApp {
         let for_you = if muted { 0 } else { for_you };
         let preview = if let Some(invite) = &conversation.invite {
             match (conversation.kind, &invite.inviter) {
-                (ConversationKind::Direct, _) => "Wants to chat with you".to_owned(),
-                (ConversationKind::Group, Some(inviter)) => format!("{inviter} invited you"),
-                (ConversationKind::Group, None) => "You are invited".to_owned(),
+                (ConversationKind::Direct, _) => t("list-wants-chat").to_owned(),
+                (ConversationKind::Group, Some(inviter)) => {
+                    tr!("list-invited-by", name = inviter.as_str())
+                }
+                (ConversationKind::Group, None) => t("list-invited").to_owned(),
             }
         } else if conversation.contact_request {
-            "Wants to add you as a contact".to_owned()
+            t("list-wants-contact").to_owned()
         } else {
             conversation
                 .last_message
@@ -1444,7 +1465,7 @@ impl CaelumApp {
                 .unwrap_or_else(|| match &conversation.peer {
                     Some(peer) => peer.user_id.clone(),
                     None if !conversation.id.0.starts_with('!') => conversation.id.0.clone(),
-                    None => "No messages yet".into(),
+                    None => t("list-no-messages").into(),
                 })
         };
         // Words written here and not sent wait in the composer; the list says
@@ -1541,9 +1562,9 @@ impl CaelumApp {
         let label = if request {
             format!("Review request from {}. {preview}", conversation.name)
         } else if for_you > 0 && !person {
-            format!("{}, mentioned you", conversation.name)
+            tr!("list-mentioned", name = conversation.name.as_str())
         } else if unread {
-            format!("{}, unread", conversation.name)
+            tr!("list-unread", name = conversation.name.as_str())
         } else {
             conversation.name.clone()
         };

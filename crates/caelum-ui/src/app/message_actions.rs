@@ -17,6 +17,7 @@ use gpui::{
 
 use super::CaelumApp;
 use super::emoji::EmojiTarget;
+use crate::i18n::t;
 use crate::icons::{Icon, icon};
 use crate::theme::{Palette, space};
 use crate::widgets::{icon_button_in, target_size};
@@ -94,7 +95,7 @@ impl CaelumApp {
             && (!visits || has_one);
         let label = match visits || message.in_thread.is_some() {
             true => "Open thread",
-            false => "Reply in a thread",
+            false => t("menu-reply-thread"),
         };
         offered.then(|| (super::message::thread_root(message), label))
     }

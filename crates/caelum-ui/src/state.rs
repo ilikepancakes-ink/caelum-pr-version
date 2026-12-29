@@ -316,7 +316,9 @@ impl Account {
     pub fn connection_line(&self) -> String {
         match &self.connection {
             Connection::Connecting if self.status.is_empty() => "Connecting…".to_owned(),
-            Connection::Online if self.status.is_empty() => "Online".to_owned(),
+            Connection::Online if self.status.is_empty() => {
+                crate::i18n::t("presence-online").to_owned()
+            }
             Connection::Connecting | Connection::Online => self.status.clone(),
             Connection::Offline(reason) if reason.is_empty() => "Offline".to_owned(),
             Connection::Offline(reason) => format!("Offline: {reason}"),
@@ -827,11 +829,6 @@ pub struct ChatState {
     link_previews: HashMap<(AccountId, ConversationId, ShownLink), LinkPreview>,
     /// Recent emojis and the skin tone, kept on this device.
     emoji_prefs: EmojiPrefs,
-    /// The GIFs the user saved, newest first, kept on this device.
-    saved_gifs: Vec<caelum_core::gifs::Gif>,
-    /// The user's own KLIPY API key for GIF search, kept on this
-    /// device. Caelum ships no key of its own.
-    klipy_key: Option<String>,
     display: DisplayPrefs,
     pub calls: calls::Calls,
     _pump: Task<()>,
@@ -884,6 +881,39 @@ impl Default for DisplayPrefs {
     }
 }
 
+/// What the app itself keeps on this device, besides its accounts.
+struct Kept {
+    drafts: crate::drafts::Drafts,
+    emoji_prefs: EmojiPrefs,
+    display: DisplayPrefs,
+}
+
+impl Kept {
+    /// Reads it, and has the app look as it says.
+    fn load(storage: &Storage, cx: &mut gpui::App) -> Self {
+        fn read<T: Default + serde::de::DeserializeOwned>(storage: &Storage, name: &str) -> T {
+            caelum_core::fs::read(storage.root().join(name))
+                .ok()
+                .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+                .unwrap_or_default()
+        }
+        let display: DisplayPrefs = read(storage, "display.json");
+        if let Some(factor) = display.zoom {
+            crate::zoom::set_factor(factor);
+        }
+        crate::times::set_twelve_hours(display.twelve_hours);
+        crate::i18n::set_language(crate::i18n::Language::from_code(&display.language));
+        if display.theme != Default::default() {
+            crate::theme::choose(display.theme, cx);
+        }
+        Self {
+            drafts: crate::drafts::Drafts::load(storage.root().join("drafts.json")),
+            emoji_prefs: read(storage, "emoji.json"),
+            display,
+        }
+    }
+}
+
 impl EventEmitter<ChatEvent> for ChatState {}
 
 impl ChatState {
@@ -923,31 +953,11 @@ impl ChatState {
                 }
             }
         });
-        let drafts = crate::drafts::Drafts::load(storage.root().join("drafts.json"));
-        let emoji_prefs = caelum_core::fs::read(storage.root().join("emoji.json"))
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default();
-        let saved_gifs = caelum_core::fs::read(storage.root().join("saved-gifs.json"))
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default();
-        let klipy_key = caelum_core::fs::read(storage.root().join("gif-search.json"))
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<Option<String>>(&bytes).ok())
-            .flatten()
-            .filter(|key| !key.trim().is_empty());
-        let display: DisplayPrefs = caelum_core::fs::read(storage.root().join("display.json"))
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default();
-        if let Some(factor) = display.zoom {
-            crate::zoom::set_factor(factor);
-        }
-        crate::times::set_twelve_hours(display.twelve_hours);
-        if display.theme != Default::default() {
-            crate::theme::choose(display.theme, cx);
-        }
+        let Kept {
+            drafts,
+            emoji_prefs,
+            display,
+        } = Kept::load(&storage, cx);
         let mut state = Self {
             display,
             runtime,
@@ -992,8 +1002,6 @@ impl ChatState {
             background: None,
             link_previews: HashMap::new(),
             emoji_prefs,
-            saved_gifs,
-            klipy_key,
             calls: Default::default(),
             _pump: pump,
         };
@@ -1178,7 +1186,8 @@ impl ChatState {
 
     /// Signs in to an account whose session the server ended: as the same
     /// device if it kept that, and else as a new one, which takes the
-    /// account's place once it is signed in.
+    /// account's place once it is signed in. One out of a backup has no
+    /// device yet, and signs in as it is.
     pub fn sign_in_again(
         &mut self,
         id: &AccountId,
@@ -1189,7 +1198,7 @@ impl ChatState {
             return;
         };
         match account.ended {
-            Some(SessionEnd::DeviceKept) => {
+            Some(SessionEnd::DeviceKept | SessionEnd::NotSignedInYet) => {
                 account.signing_in_again = true;
                 account.send(BackendCommand::SignInAgain(request));
             }
@@ -1236,6 +1245,53 @@ impl ChatState {
         for account in self.accounts.iter().filter(|a| a.signing_in) {
             account.send(BackendCommand::SignInDigits(digits));
         }
+    }
+
+    /// Brings back the accounts of a backup, each as a new device, and starts
+    /// them. Returns what to tell the user.
+    pub fn restore_backup(
+        &mut self,
+        file: &[u8],
+        passphrase: &str,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<String> {
+        let first = self.storage.load_accounts().is_empty();
+        let restored = caelum_core::backup::restore(&self.storage, file, passphrase)?;
+        if first {
+            let kept = Kept::load(&self.storage, cx);
+            self.drafts = kept.drafts;
+            self.emoji_prefs = kept.emoji_prefs;
+            self.display = kept.display;
+        }
+        let mut said = Vec::new();
+        let names = |accounts: Vec<&str>| accounts.join(", ");
+        if !restored.accounts.is_empty() {
+            let users = restored.accounts.iter().map(|a| a.user_id.as_str());
+            said.push(format!("Restored {}.", names(users.collect())));
+        }
+        if !restored.skipped.is_empty() {
+            let users = restored.skipped.iter().map(String::as_str);
+            said.push(format!("Already signed in: {}.", names(users.collect())));
+        }
+        if said.is_empty() {
+            said.push("There are no accounts in that backup.".into());
+        }
+        let opened = restored.accounts.first().map(|a| a.id.clone());
+        for account in restored.accounts {
+            self.start(
+                account.id,
+                account.protocol,
+                account.user_id,
+                StartMode::Restore,
+            );
+        }
+        if let Some(id) = opened {
+            self.close_conversation(cx);
+            self.active_account = Some(id.clone());
+            cx.emit(ChatEvent::LoginSucceeded(id));
+        }
+        cx.notify();
+        Ok(said.join(" "))
     }
 
     /// Stops the sign-in in progress, if any.
@@ -2271,6 +2327,11 @@ impl ChatState {
         cx.notify();
     }
 
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn runtime(&self) -> &Runtime {
+        &self.runtime
+    }
+
     /// The interface language the user picked.
     pub(crate) fn language(&self) -> crate::i18n::Language {
         crate::i18n::Language::from_code(&self.display.language)
@@ -2279,12 +2340,8 @@ impl ChatState {
     pub(crate) fn set_language(&mut self, language: crate::i18n::Language, cx: &mut Context<Self>) {
         self.display.language = language.code().to_owned();
         self.save_display();
+        crate::i18n::set_language(language);
         cx.notify();
-    }
-
-    /// One interface string in the user's language.
-    pub(crate) fn t(&self, key: crate::i18n::Str) -> &'static str {
-        crate::i18n::t(self.language(), key)
     }
 
     pub(crate) fn theme(&self) -> crate::theme::ThemeChoice {
@@ -2383,86 +2440,6 @@ impl ChatState {
             }
             Err(e) => log::warn!("could not encode the emoji choices: {e}"),
         }
-    }
-
-    /// The GIFs the user saved on this device, newest first.
-    pub fn saved_gifs(&self) -> &[caelum_core::gifs::Gif] {
-        &self.saved_gifs
-    }
-
-    /// Whether this GIF is saved.
-    pub fn gif_saved(&self, url: &str) -> bool {
-        self.saved_gifs.iter().any(|gif| gif.url == url)
-    }
-
-    /// Saves a GIF to use again, or takes it out of the saved ones.
-    pub fn toggle_saved_gif(&mut self, gif: caelum_core::gifs::Gif, cx: &mut Context<Self>) {
-        if self.gif_saved(&gif.url) {
-            self.saved_gifs.retain(|saved| saved.url != gif.url);
-        } else {
-            self.saved_gifs.insert(0, gif);
-            self.saved_gifs.truncate(200);
-        }
-        let path = self.storage.root().join("saved-gifs.json");
-        match serde_json::to_vec(&self.saved_gifs) {
-            Ok(bytes) => {
-                if let Err(e) = caelum_core::fs::write(&path, bytes) {
-                    log::warn!("could not save {}: {e}", path.display());
-                }
-            }
-            Err(e) => log::warn!("could not encode the saved GIFs: {e}"),
-        }
-        cx.notify();
-    }
-
-    /// The user's own KLIPY API key, if they added one.
-    pub fn klipy_key(&self) -> Option<&str> {
-        self.klipy_key.as_deref()
-    }
-
-    /// Keeps the user's own KLIPY API key on this device, or removes
-    /// it where `key` is empty.
-    pub fn set_klipy_key(&mut self, key: Option<String>, cx: &mut Context<Self>) {
-        self.klipy_key = key.filter(|key| !key.trim().is_empty());
-        let path = self.storage.root().join("gif-search.json");
-        match serde_json::to_vec(&self.klipy_key) {
-            Ok(bytes) => {
-                if let Err(e) = caelum_core::fs::write(&path, bytes) {
-                    log::warn!("could not save {}: {e}", path.display());
-                }
-            }
-            Err(e) => log::warn!("could not encode the KLIPY key: {e}"),
-        }
-        cx.notify();
-    }
-
-    /// Runs work on the network runtime, for KLIPY and the
-    /// GIFs themselves: the interface's own executor has no reactor
-    /// for the HTTP client on native platforms.
-    pub fn spawn_net<F>(&self, future: F)
-    where
-        F: std::future::Future<Output = ()> + caelum_core::rt::MaybeSend + 'static,
-    {
-        self.runtime.spawn(future);
-    }
-
-    /// Where a downloaded GIF is put before it is sent as an attachment.
-    pub fn gif_path(&self, slug: &str) -> std::io::Result<PathBuf> {
-        let dir = self.staging_dir();
-        caelum_core::fs::create_dir_all(&dir)?;
-        let name: String = slug
-            .chars()
-            .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
-            .take(64)
-            .collect();
-        let stamp = web_time::SystemTime::now()
-            .duration_since(web_time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-        Ok(dir.join(format!(
-            "{}-{stamp}.gif",
-            if name.is_empty() { "gif" } else { &name }
-        )))
     }
 
     /// Sends a file. As a `spoiler` it is hidden until its reader asks for it,

@@ -62,6 +62,19 @@ What both apps do is below. Their READMEs say what each does besides:
 - Files to send show in the composer first, pictures as such. The attach button
   takes several at once, and they can be dropped or pasted there too. A file on
   its way says how much of it is uploaded, except in the browser version.
+- **Translate** a message from its menu, into the language of the app. That
+  happens on the device, except in the browser version, which cannot. The first
+  time, it downloads what a language needs, 15 to 40 MB: the models of
+  [Firefox Translations](https://github.com/mozilla/translations).
+- The list of conversations, the conversations, the message menus and the
+  names in the settings come in 19 languages: **Settings → This app →
+  Language**. The rest is in English for now. The texts are in
+  [`crates/caelum-ui/locales`](crates/caelum-ui/locales/README.md), where
+  corrections are welcome: a language model wrote the translations.
+- **Settings → This app → Backup** saves the accounts, settings and drafts to a
+  file under a passphrase, and restores them, there or on the sign-in page.
+  Encryption keys and sessions are not in it, as two devices with the same ones
+  break encryption: where it is restored becomes a new device of yours.
 - **Forward** a message, its text, file or poll, to another conversation of the
   same account from the message's actions.
 - Keyboard shortcuts to go to a conversation by its name, step through the list,
@@ -437,6 +450,7 @@ crates/
   caelum-camera/    pictures from the camera and of the screen on the desktop
   caelum-image/     decoding pictures, sized for the screen
   caelum-video/     video decoding and playback for the desktop
+  caelum-translate/ translating messages on the device
   caelum-ui/        GPUI views and app state; `--features demo` adds sample data
   caelum-desktop/   what the programs for Linux, macOS and Windows share
   caelum-android/   what the Android libraries share (android_main)
@@ -767,6 +781,13 @@ the crate in `patches/gpui-mobile`, whose changes its `README.caelum.md` lists,
 and the vendored `GpuiInputActivity.java`, `GpuiPathPicker.java` and
 `GpuiClipboard.java`. The changes to `GpuiInputActivity.java` are described in
 the header of that file; the other two are unchanged.
+Messages are translated with the models of
+[Firefox Translations](https://github.com/mozilla/translations) (MPL-2.0), which
+the apps download from Mozilla and check against the hashes in
+`crates/caelum-translate/models.json` (`scripts/translation-models.py` renews
+them). The language of a message is told by
+[fastText's model](https://fasttext.cc/docs/en/language-identification.html)
+(CC BY-SA 3.0), which is in the desktop and Android builds.
 Icons are from [Lucide](https://lucide.dev) (ISC licence), embedded through
 [gpui-icons](https://github.com/karyalabs/gpui-icons) (MIT).
 All builds bundle [Inter 4.1](https://github.com/rsms/inter/releases/tag/v4.1)

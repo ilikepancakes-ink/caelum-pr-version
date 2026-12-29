@@ -97,6 +97,10 @@ pub struct Backend {
     /// The link that leads there, for others to open in the app they use, if
     /// the protocol has such links.
     pub link_to: fn(&ChatLink) -> Option<String>,
+    /// Which files in an account's directory hold only what the user chose
+    /// in the settings, and nothing of its session or its keys: what a
+    /// [`backup`](crate::backup) takes along.
+    pub settings_files: &'static [&'static str],
 }
 
 /// What a link between users of a protocol leads to.
@@ -158,6 +162,7 @@ impl Backend {
                 }
             })
         },
+        settings_files: &[],
     };
 }
 
@@ -209,4 +214,9 @@ pub fn chat_link(url: &str) -> Option<ChatLink> {
 /// See [`Backend::link_to`].
 pub fn link_to(to: &ChatLink) -> Option<String> {
     (backend().link_to)(to)
+}
+
+/// See [`Backend::settings_files`].
+pub(crate) fn settings_files() -> &'static [&'static str] {
+    backend().settings_files
 }

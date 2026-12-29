@@ -8,6 +8,7 @@
 
 use std::rc::Rc;
 
+use crate::i18n::t;
 use crate::layout::{Edge as _, header, word_chip_row};
 use crate::theme::space;
 use crate::zoom::px;
@@ -431,8 +432,13 @@ impl CaelumApp {
                     .flex_1()
                     .h_full()
                     .gap_1()
-                    .child(tab("side-info", SideTab::Info, "Info", None))
-                    .child(tab("side-members", SideTab::Members, "Members", members)),
+                    .child(tab("side-info", SideTab::Info, t("side-info"), None))
+                    .child(tab(
+                        "side-members",
+                        SideTab::Members,
+                        t("side-members"),
+                        members,
+                    )),
                 false => div()
                     .flex_1()
                     .when(narrow, |d| d.px_2())
