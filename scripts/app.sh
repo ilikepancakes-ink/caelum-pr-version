@@ -5,7 +5,7 @@ app="${1:-}"
 case "$app" in
     anemo)
         name=Anemo protocol=Matrix id=im.caelum.Anemo
-        accent_light='#0b7a69' accent_dark='#17c3a6'
+        accent_light='#007a77' accent_dark='#1cc4bf'
         ;;
     vireo)
         name=Vireo protocol=XMPP id=im.caelum.Vireo

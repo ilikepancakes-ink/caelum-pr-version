@@ -53,7 +53,7 @@ pub static ANEMO: AppInfo = AppInfo {
     former_id: Some("im.anemo.Anemo"),
     protocol: Protocol::Matrix,
     scheme: Some("matrix"),
-    accent: (0x0B7A69, 0x17C3A6),
+    accent: (0x007A77, 0x1CC4BF),
     logo: artwork!("anemo", "icon.svg"),
     icons: [
         artwork!("anemo", "icon-32.png"),
