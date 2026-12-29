@@ -4396,6 +4396,194 @@ fn own_sticker_packs_are_added_sent_and_removed(cx: &mut TestAppContext) {
     draw(&mut cx);
 }
 
+/// A pack in the conversation "!a:example.org", with one custom emoji.
+fn emoji_pack(id: &str, name: &str, shortcode: &str) -> caelum_core::ImagePack {
+    caelum_core::ImagePack {
+        id: id.into(),
+        name: name.into(),
+        avatar: None,
+        own_avatar: false,
+        usage: None,
+        images: vec![caelum_core::PackImage {
+            shortcode: shortcode.into(),
+            body: shortcode.into(),
+            key: format!("mxc://example.org/{shortcode}"),
+            emoticon: true,
+            sticker: true,
+        }],
+        can_edit: true,
+        everywhere: None,
+    }
+}
+
+fn packs_listed(packs: Vec<caelum_core::ImagePack>) -> BackendEvent {
+    BackendEvent::Media(MediaEvent::ImagePacks {
+        conversation: ConversationId("!a:example.org".into()),
+        packs,
+        can_create: true,
+    })
+}
+
+/// While a new pack is on its way no second one is made, a name typed for an
+/// emoji stays until a picture is picked, and a failure lets the user retry.
+#[gpui::test]
+fn a_new_pack_is_made_once_and_then_added_to(cx: &mut TestAppContext) {
+    let (mut cx, app, chat, rx, dir, id) = chat_fixture(cx);
+    let picked = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let pick: crate::FilePicker = {
+        let picked = picked.clone();
+        std::sync::Arc::new(move |_| {
+            let (tx, rx) = async_channel::bounded(1);
+            *picked.lock().unwrap() = Some(tx);
+            rx
+        })
+    };
+    app.update(&mut cx, |app, _| app.hooks.pick_file = Some(pick));
+    let picture = dir.path().join("cat.png");
+    // What the user does with the dialog that is open.
+    let choose = |cx: &mut VisualTestContext, files: Vec<PathBuf>| {
+        let tx = picked.lock().unwrap().take().expect("a dialog");
+        tx.try_send(Ok(files)).unwrap();
+        cx.run_until_parked();
+        draw(cx);
+    };
+    let sent = || {
+        let commands = std::iter::from_fn(|| rx.try_recv().ok());
+        let media = commands.filter_map(|command| match command {
+            BackendCommand::Media(MediaCommand::CreatePack { name, pictures, .. }) => {
+                Some((name, pictures[0].name.clone()))
+            }
+            BackendCommand::Media(MediaCommand::ChangePack {
+                pack,
+                change: PackChange::AddPictures(pictures),
+                ..
+            }) => Some((pack, pictures[0].name.clone())),
+            _ => None,
+        });
+        media.collect::<Vec<_>>()
+    };
+    let type_name = |cx: &mut VisualTestContext, name: &str| {
+        app.update_in(cx, |app, window, cx| {
+            let field = app.picker.editor.as_ref().unwrap().picture_name.clone();
+            field.update(cx, |field, cx| field.set_value(name.to_owned(), window, cx));
+        });
+        draw(cx);
+    };
+    let typed = |cx: &VisualTestContext| {
+        app.read_with(cx, |app, cx| {
+            let editor = app.picker.editor.as_ref().unwrap();
+            editor.picture_name.read(cx).value().to_string()
+        })
+    };
+    let press = |cx: &mut VisualTestContext| {
+        let at = cx.debug_bounds("pack-add").expect("the button").center();
+        cx.simulate_click(at, gpui::Modifiers::default());
+        draw(cx);
+        picked.lock().unwrap().is_some()
+    };
+
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(900.)));
+    app.update_in(&mut cx, |app, window, cx| {
+        app.toggle_emoji(super::emoji::EmojiTarget::Composer, window, cx)
+    });
+    let event = packs_listed(Vec::new());
+    chat.update(&mut cx, |chat, cx| {
+        chat.apply_test_event(id.clone(), event, cx)
+    });
+    app.update_in(&mut cx, |app, window, cx| {
+        app.edit_pack(None, window, cx);
+        let name = app.picker.editor.as_ref().unwrap().name.clone();
+        name.update(cx, |field, cx| field.set_value("Cats", window, cx));
+    });
+    type_name(&mut cx, "nap");
+    assert!(press(&mut cx));
+    choose(&mut cx, Vec::new());
+    assert_eq!(typed(&cx), "nap", "the dialog was closed");
+    assert!(sent().is_empty());
+
+    // Refused, it can be tried again.
+    let nap = [("Cats".to_owned(), Some("nap".to_owned()))];
+    assert!(press(&mut cx));
+    choose(&mut cx, vec![picture.clone()]);
+    assert_eq!(sent(), nap);
+    assert_eq!(typed(&cx), "");
+    let failed = BackendEvent::Media(MediaEvent::PackFailed("no".into()));
+    chat.update(&mut cx, |chat, cx| {
+        chat.apply_test_event(id.clone(), failed, cx)
+    });
+    type_name(&mut cx, "nap");
+    assert!(press(&mut cx));
+    choose(&mut cx, vec![picture.clone()]);
+    assert_eq!(sent(), nap);
+
+    // Until it is there, there is nothing to add to.
+    type_name(&mut cx, "wave");
+    assert!(!press(&mut cx), "a second pack would be made");
+    let event = packs_listed(vec![emoji_pack("p", "Cats", "nap")]);
+    chat.update(&mut cx, |chat, cx| chat.apply_test_event(id, event, cx));
+    draw(&mut cx);
+    assert!(press(&mut cx));
+    choose(&mut cx, vec![picture]);
+    assert_eq!(sent(), [("p".to_owned(), Some("wave".to_owned()))]);
+}
+
+/// Enter sends a smiley as it was typed, code keeps its shortcodes, and a
+/// custom emoji wins over Unicode's, also in a message being corrected.
+#[gpui::test]
+fn shortcodes_become_emoji_only_where_they_are_meant(cx: &mut TestAppContext) {
+    let (mut cx, app, chat, rx, _dir, id) = chat_fixture(cx);
+    cx.update(|_, cx| bind_keys(cx));
+    let asked = || {
+        std::iter::from_fn(|| rx.try_recv().ok())
+            .filter(|c| matches!(c, BackendCommand::Media(MediaCommand::ListImagePacks(_))))
+            .count()
+    };
+    let mut own = Message::text("m1", "@me:example.org", "helo :sob: there", 1);
+    own.own = true;
+    app.update_in(&mut cx, |app, window, cx| {
+        app.start_editing(&own, window, cx);
+    });
+    draw(&mut cx);
+    assert_eq!(asked(), 1, "what :sob: is has to be known");
+    let event = packs_listed(vec![emoji_pack("p", "Cats", "sob")]);
+    chat.update(&mut cx, |chat, cx| chat.apply_test_event(id, event, cx));
+    let sent = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        std::iter::from_fn(|| rx.try_recv().ok()).find_map(|command| match command {
+            BackendCommand::Message(
+                MessageCommand::SendText { body, .. } | MessageCommand::EditMessage { body, .. },
+            ) => Some(body),
+            _ => None,
+        })
+    };
+    app.update_in(&mut cx, |app, window, cx| {
+        app.set_composer("hello :sob: :wave:".into(), window, cx);
+        app.send(window, cx);
+    });
+    assert_eq!(sent(&mut cx).as_deref(), Some("hello :sob: 👋"));
+
+    let write = |cx: &mut VisualTestContext, text: &str| {
+        app.update_in(cx, |app, window, cx| {
+            app.set_composer(String::new(), window, cx);
+            app.composer.update(cx, |s, cx| s.focus(window, cx));
+        });
+        draw(cx);
+        cx.simulate_input(text);
+        draw(cx);
+        app.read_with(cx, |app, cx| app.composer.read(cx).value().to_string())
+    };
+    assert_eq!(write(&mut cx, "`:wave:` :wave:"), "`:wave:` 👋");
+    assert_eq!(write(&mut cx, ":sob:"), ":sob:");
+    write(&mut cx, "nice :D");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(sent(&mut cx).as_deref(), Some("nice :D"));
+    write(&mut cx, "nice :wav");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(sent(&mut cx), None);
+    let text = app.read_with(&cx, |app, cx| app.composer.read(cx).value().to_string());
+    assert!(text.starts_with("nice 👋"), "{text}");
+}
+
 #[gpui::test]
 fn a_passphrase_locks_the_accounts_from_the_settings(cx: &mut TestAppContext) {
     cx.update(gpui_base::init);

@@ -39,8 +39,8 @@ use caelum_core::{
     ContactStatus, Conversation, ConversationCommand, ConversationDetails, ConversationId,
     ConversationSecurity, EncryptionCommand, EncryptionEvent, ImagePack, KeyTrust, LoginRequest,
     MediaCommand, MediaEvent, Message, MessageCommand, MessageKind, MessageState, Notification,
-    NotifyLevel, PackChange, Presence, Protocol, PushEndpoint, PushKeys, RoomCommand, RoomEvent,
-    SettingsForm, SettingsInput, StartMode, Storage, ThreadCommand, TimelineEvent,
+    NotifyLevel, PackChange, PackUsage, Presence, Protocol, PushEndpoint, PushKeys, RoomCommand,
+    RoomEvent, SettingsForm, SettingsInput, StartMode, Storage, ThreadCommand, TimelineEvent,
     account_channels,
 };
 
@@ -1847,7 +1847,11 @@ async fn sticker_packs_are_made_sent_and_passed_on() {
     alice.send(MediaCommand::CreatePack {
         conversation: conversation(&bob_jid),
         name: "Drawn".into(),
-        pictures: vec![picture("cat_wave.png", b""), picture("tea.png", b"2")],
+        pictures: vec![
+            picture("cat_wave.png", b"").into(),
+            picture("tea.png", b"2").into(),
+        ],
+        usage: PackUsage::Emoji,
     });
     let first = sticker_packs(&alice, "two stickers", |p| {
         p.iter().any(|p| p.images.len() == 2)
@@ -1857,7 +1861,10 @@ async fn sticker_packs_are_made_sent_and_passed_on() {
     // though all name the pack as it was.
     let first = first[0].id.clone();
     for change_to in [
-        PackChange::AddPictures(vec![picture("rain.png", b"3"), picture("x.png", b"4")]),
+        PackChange::AddPictures(vec![
+            picture("rain.png", b"3").into(),
+            picture("x.png", b"4").into(),
+        ]),
         PackChange::Rename("Mine".into()),
         PackChange::RemovePicture("x".into()),
     ] {
@@ -1869,10 +1876,10 @@ async fn sticker_packs_are_made_sent_and_passed_on() {
     .await;
     let pack = packs[0].clone();
     assert_ne!(pack.id, first);
-    assert!(pack.images.iter().all(|i| i.sticker && !i.emoticon));
+    assert!(pack.images.iter().all(|i| i.sticker && i.emoticon));
 
     let mut added = Vec::new();
-    for (encrypted, shortcode) in [(true, "cat wave"), (false, "rain")] {
+    for (encrypted, shortcode) in [(true, "cat_wave"), (false, "rain")] {
         alice.send(EncryptionCommand::SetEncryption {
             conversation: conversation(&bob_jid),
             enabled: encrypted,
@@ -1942,9 +1949,76 @@ async fn sticker_packs_are_made_sent_and_passed_on() {
         })
         .await;
 
-    // The server has the one pack, until it is removed.
+    // In a text they are custom emoji, whatever is beside them, though the
+    // packs were not asked for since the app started.
     let alice = alice.restart().await;
     alice.open(&bob_jid);
+    let mut images = pack.images.iter();
+    let cat = images.find(|i| i.shortcode == "cat_wave").unwrap();
+    for encrypted in [true, false] {
+        alice.send(EncryptionCommand::SetEncryption {
+            conversation: conversation(&bob_jid),
+            enabled: encrypted,
+        });
+        // Once she hears from Bob, her server has answered.
+        let hello = format!("Encrypted: {encrypted}");
+        bob.say(&alice_jid, &hello);
+        alice
+            .message("Bob's text", &bob_jid, |m| !m.own && m.body == hello)
+            .await;
+        let shows = |m: &Message, body: &str| {
+            let keys = m.formatted.iter().flat_map(|rich| rich.emoticon_keys());
+            m.body == body && keys.eq([&cat.key])
+        };
+        alice.say(&bob_jid, "helo:cat_wave:👋 `:tea:`");
+        let sent = alice
+            .message("her own text", &bob_jid, |m| {
+                m.own && shows(m, "helo:cat_wave:👋 `:tea:`")
+            })
+            .await;
+        let got = bob
+            .message("the custom emoji", &alice_jid, |m| {
+                shows(m, "helo:cat_wave:👋 `:tea:`")
+            })
+            .await;
+        assert!(got.attachment.is_none());
+        assert_eq!(got.encrypted, encrypted);
+        alice.send(MessageCommand::EditMessage {
+            conversation: conversation(&bob_jid),
+            message_id: sent.id,
+            body: "hello :cat_wave:".into(),
+        });
+        bob.message("the correction", &alice_jid, |m| {
+            m.id == got.id && m.edited && shows(m, "hello :cat_wave:")
+        })
+        .await;
+    }
+
+    // A device that has just signed in for the first time sends them too,
+    // though the server is yet to list the packs, and in the order written.
+    let phone = Vireo::sign_in(&server, &alice_jid);
+    phone.online().await;
+    phone.send(EncryptionCommand::SetEncryption {
+        conversation: conversation(&bob_jid),
+        enabled: false,
+    });
+    phone.say(&bob_jid, "first :cat_wave:");
+    phone.say(&bob_jid, "second");
+    let mut before = Vec::new();
+    let got = bob
+        .message("the first device's texts", &alice_jid, |m| {
+            before.push(m.body.clone());
+            m.body == "first :cat_wave:"
+        })
+        .await;
+    assert!(!before.iter().any(|body| body == "second"), "{before:?}");
+    let keys = got.formatted.iter().flat_map(|rich| rich.emoticon_keys());
+    assert!(keys.eq([&cat.key]), "{got:?}");
+    bob.message("the text after it", &alice_jid, |m| m.body == "second")
+        .await;
+    phone.shutdown().await;
+
+    // The server has the one pack, until it is removed.
     alice.send(MediaCommand::ListImagePacks(conversation(&bob_jid)));
     let kept = sticker_packs(&alice, "the pack kept", |_| true).await;
     assert_eq!(kept, packs);
@@ -1952,7 +2026,8 @@ async fn sticker_packs_are_made_sent_and_passed_on() {
     alice.send(MediaCommand::CreatePack {
         conversation: conversation(&bob_jid),
         name: "Later".into(),
-        pictures: vec![picture("sun.png", b"5")],
+        pictures: vec![picture("sun.png", b"5").into()],
+        usage: PackUsage::Both,
     });
     let two = sticker_packs(&alice, "two packs", |p| p.len() == 2).await;
     assert_eq!(two[1].name, "Later");

@@ -238,7 +238,8 @@ impl LoginView {
                     | ChatEvent::PushKey(..)
                     | ChatEvent::Arriving(..)
                     | ChatEvent::Saved(..)
-                    | ChatEvent::SaveFailed(..) => {}
+                    | ChatEvent::SaveFailed(..)
+                    | ChatEvent::PackFailed(..) => {}
                 }),
             ];
         subscriptions.push(cx.observe(&chat, |this, _, cx| {

@@ -93,15 +93,22 @@ public class GpuiInputActivity extends NativeActivity {
 
     private long keyboardSession;
     private boolean keyboardRequested;
+    private Runnable pendingHide;
 
     // gpui-mobile only reports transitions between zero and one focused
     // inputs. Caelum also reports direct field switches and app-side edits.
     public void gpuiShowKeyboard(int keyboardType, long session) {
         runOnUiThread(() -> {
+            cancelPendingHide();
             keyboardSession = session;
             keyboardRequested = true;
             if (input != null && input.editor != 0) showKeyboard();
         });
+    }
+
+    private void cancelPendingHide() {
+        if (pendingHide != null && input != null) input.removeCallbacks(pendingHide);
+        pendingHide = null;
     }
 
     private void showKeyboard() {
@@ -124,6 +131,16 @@ public class GpuiInputActivity extends NativeActivity {
                 input.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
                 addContentView(input, new ViewGroup.LayoutParams(1, 1));
             }
+            // A field connecting right after another lost focus is a switch
+            // to it, not the keyboard going away: the hide that the old
+            // field asked for must not take the new field's keyboard (and
+            // its editor) with it, which left fields opened from another
+            // field, such as a new pack's name over the emoji search,
+            // impossible to type in.
+            if (editor != 0 && pendingHide != null) {
+                cancelPendingHide();
+                keyboardRequested = true;
+            }
             input.reset(editor, text, anchor, caret, kind, multiline);
             if (keyboardRequested) showKeyboard();
         });
@@ -132,16 +149,28 @@ public class GpuiInputActivity extends NativeActivity {
     public void gpuiHideKeyboard(long session) {
         runOnUiThread(() -> {
             keyboardSession = session;
-            keyboardRequested = false;
-            // The field may be gone, and with it whoever would close its menu.
-            if (editMenu != null) editMenu.finish();
-            if (input == null) return;
-            getSystemService(InputMethodManager.class).hideSoftInputFromWindow(input.getWindowToken(), 0);
-            // clearFocus() would give the focus back to the only view that takes it. The
-            // keyboard then stays with the proxy, or opens again as reset() changes what the
-            // proxy is for, and what is typed goes nowhere.
-            input.setFocusable(false);
-            input.reset(0, "", 0, 0, 2, false);
+            if (input == null) {
+                keyboardRequested = false;
+                return;
+            }
+            // Focus can move straight to another field, whose show and
+            // editor arrive after this hide: give them a moment to cancel
+            // it before the keyboard and the proxy are taken away.
+            cancelPendingHide();
+            pendingHide = () -> {
+                pendingHide = null;
+                keyboardRequested = false;
+                // The field may be gone, and with it whoever would close its menu.
+                if (editMenu != null) editMenu.finish();
+                getSystemService(InputMethodManager.class)
+                        .hideSoftInputFromWindow(input.getWindowToken(), 0);
+                // clearFocus() would give the focus back to the only view that takes it. The
+                // keyboard then stays with the proxy, or opens again as reset() changes what the
+                // proxy is for, and what is typed goes nowhere.
+                input.setFocusable(false);
+                input.reset(0, "", 0, 0, 2, false);
+            };
+            input.postDelayed(pendingHide, 90);
         });
     }
 
@@ -357,6 +386,30 @@ public class GpuiInputActivity extends NativeActivity {
         private int depth;
         private boolean multiline;
         private boolean enterPending;
+        // The delete key being held, and the key event that pressed it.
+        private int repeatingKey;
+        private KeyEvent repeatingEvent;
+        private final Runnable repeatDelete = this::repeatDeleteOnce;
+
+        private void repeatDeleteOnce() {
+            if (repeatingKey == 0 || editor == 0) return;
+            deleteOnce(repeatingKey, repeatingEvent);
+            // A letter at a time, steadily: a word at once surprises.
+            postDelayed(repeatDelete, 45);
+        }
+
+        private boolean deleteOnce(int keyCode, KeyEvent event) {
+            depth++;
+            try {
+                return onKeyDown(keyCode, event);
+            } finally { endEdit(); }
+        }
+
+        private void stopRepeatingDelete() {
+            repeatingKey = 0;
+            repeatingEvent = null;
+            removeCallbacks(repeatDelete);
+        }
 
         InputProxy() {
             super(GpuiInputActivity.this);
@@ -383,6 +436,7 @@ public class GpuiInputActivity extends NativeActivity {
 
         void reset(long id, String text, int anchor, int caret, int kind, boolean multiline) {
             removeCallbacks(update);
+            stopRepeatingDelete();
             editor = 0;
             depth = 0;
             enterPending = false;
@@ -510,11 +564,26 @@ public class GpuiInputActivity extends NativeActivity {
                     // and that ends a Backspace being held after one character.
                     if (event.getKeyCode() == KeyEvent.KEYCODE_DEL
                             || event.getKeyCode() == KeyEvent.KEYCODE_FORWARD_DEL) {
+                        if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                            // Some keyboards send one press and leave repeating
+                            // to the field, others repeat the press themselves:
+                            // repeat here either way, and take their repeats as
+                            // the same hold rather than more letters.
+                            if (event.getRepeatCount() > 0
+                                    && repeatingKey == event.getKeyCode()) {
+                                return true;
+                            }
+                            stopRepeatingDelete();
+                            boolean deleted = deleteOnce(event.getKeyCode(), event);
+                            repeatingKey = event.getKeyCode();
+                            repeatingEvent = event;
+                            postDelayed(repeatDelete, 400);
+                            return deleted;
+                        }
+                        stopRepeatingDelete();
                         depth++;
                         try {
-                            return event.getAction() == KeyEvent.ACTION_DOWN
-                                    ? onKeyDown(event.getKeyCode(), event)
-                                    : onKeyUp(event.getKeyCode(), event);
+                            return onKeyUp(event.getKeyCode(), event);
                         } finally { endEdit(); }
                     }
                     return super.sendKeyEvent(event);

@@ -405,10 +405,21 @@ pub fn attached(payloads: &[Element]) -> Option<(String, Option<String>, Remote)
 
 /// The files a message shares.
 pub fn received(payloads: &[Element], body: &str) -> Option<Received> {
+    received_except(payloads, body, &std::collections::HashSet::new())
+}
+
+/// The files a message shares, but for the payloads at these places: the
+/// pictures of its custom emoji, which are not attachments.
+pub fn received_except(
+    payloads: &[Element],
+    body: &str,
+    except: &std::collections::HashSet<usize>,
+) -> Option<Received> {
     let mut files = payloads
         .iter()
-        .filter(|p| p.is("file-sharing", NS_SHARING))
-        .filter_map(shared);
+        .enumerate()
+        .filter(|(at, p)| !except.contains(at) && p.is("file-sharing", NS_SHARING))
+        .filter_map(|(_, p)| shared(p));
     let first = files.next()?;
     let more: Vec<Further> = files.collect();
     let urls: Vec<&str> = std::iter::once(&first)
@@ -529,9 +540,10 @@ fn usable(source: &Element, hashed: bool) -> Option<(String, Option<FileKey>)> {
     Some((url, Some(key)))
 }
 
-/// The body without what stands in for the files at `urls`.
-fn besides(payloads: &[Element], body: &str, urls: &[&str]) -> String {
-    let ranges: Vec<(usize, usize)> = payloads
+/// The ranges of the body, in code points, that stand in for the files a
+/// message shares (XEP-0428).
+pub fn fallback_body_ranges(payloads: &[Element]) -> Vec<(usize, usize)> {
+    payloads
         .iter()
         .filter(|p| is_fallback(p))
         .flat_map(|p| p.children().filter(|c| c.name() == "body"))
@@ -539,7 +551,12 @@ fn besides(payloads: &[Element], body: &str, urls: &[&str]) -> String {
             let at = |name: &str| range.attr(name).and_then(|n| n.parse().ok());
             (at("start").unwrap_or(0), at("end").unwrap_or(usize::MAX))
         })
-        .collect();
+        .collect()
+}
+
+/// The body without what stands in for the files at `urls`.
+fn besides(payloads: &[Element], body: &str, urls: &[&str]) -> String {
+    let ranges = fallback_body_ranges(payloads);
     let rest = cut_fallback(body, &ranges).0;
     let lone = rest.trim();
     let link = lone.is_empty()

@@ -58,7 +58,15 @@ impl Session {
                 conversation,
                 name,
                 pictures,
-            } => self.edit_packs(conversation, packs::Edit::Create { name, pictures })?,
+                usage,
+            } => self.edit_packs(
+                conversation,
+                packs::Edit::Create {
+                    name,
+                    pictures,
+                    usage,
+                },
+            )?,
             MediaCommand::ChangePack {
                 conversation,
                 pack,

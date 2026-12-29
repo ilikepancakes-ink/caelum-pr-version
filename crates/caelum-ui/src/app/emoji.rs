@@ -29,7 +29,7 @@ use crate::icons::{Icon, icon};
 use crate::ime::Field;
 use crate::motion::HoverFadeExt as _;
 use crate::theme::{Palette, Type as _};
-use crate::widgets::{icon_button_in, with_tooltip};
+use crate::widgets::{ButtonKind, button, icon_button_in, with_tooltip};
 
 /// Emojis in a row of the picker.
 pub(super) const MAX_COLUMNS: usize = 8;
@@ -134,7 +134,11 @@ fn group_glyph(group: emojis::Group) -> &'static str {
 
 /// `emoji` in the skin tone chosen, 1 the lightest to 5 the darkest, when
 /// it comes in tones that the device draws.
-fn toned(emoji: &'static emojis::Emoji, tone: Option<u8>, missing: &Missing) -> &'static str {
+pub(super) fn toned(
+    emoji: &'static emojis::Emoji,
+    tone: Option<u8>,
+    missing: &Missing,
+) -> &'static str {
     let tone = match tone {
         Some(1) => emojis::SkinTone::Light,
         Some(2) => emojis::SkinTone::MediumLight,
@@ -153,6 +157,8 @@ fn toned(emoji: &'static emojis::Emoji, tone: Option<u8>, missing: &Missing) -> 
 /// The rows for what the user typed: those used lately, the custom emoji
 /// of each pack and every group, or what matches. Of the emojis, those that
 /// the device draws. With `stickers`, the stickers of each pack instead.
+/// Without `custom_emoji`, no custom emoji: an XMPP reaction cannot be one.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn emoji_rows(
     query: &str,
     recent: &[String],
@@ -161,6 +167,7 @@ pub(super) fn emoji_rows(
     columns: usize,
     packs: &[ImagePack],
     stickers: bool,
+    custom_emoji: bool,
 ) -> Vec<EmojiRow> {
     let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
     let mut rows = Vec::new();
@@ -175,8 +182,8 @@ pub(super) fn emoji_rows(
                 (if stickers {
                     image.sticker
                 } else {
-                    image.emoticon
-                }) && matches(image, &words)
+                    image.emoticon && custom_emoji
+                }) && matches(image, &found.name, &words)
             })
             .map(|(image, _)| Custom { pack, image })
             .collect::<Vec<_>>();
@@ -241,13 +248,20 @@ pub(super) fn emoji_rows(
     rows
 }
 
-/// Whether a custom emoji or sticker has every word in its shortcode or
-/// in what it shows.
-fn matches(image: &PackImage, words: &[String]) -> bool {
-    let (shortcode, body) = (image.shortcode.to_lowercase(), image.body.to_lowercase());
-    words
-        .iter()
-        .all(|word| shortcode.contains(word.as_str()) || body.contains(word.as_str()))
+/// Whether a custom emoji or sticker has every word in its name, in
+/// what it shows, or in its pack's name: searching the pack finds its
+/// emoji, as searching an emoji's own name does.
+fn matches(image: &PackImage, pack: &str, words: &[String]) -> bool {
+    let (shortcode, body, pack) = (
+        image.shortcode.to_lowercase(),
+        image.body.to_lowercase(),
+        pack.to_lowercase(),
+    );
+    words.iter().all(|word| {
+        shortcode.contains(word.as_str())
+            || body.contains(word.as_str())
+            || pack.contains(word.as_str())
+    })
 }
 
 /// The picker's search field and what it lists.
@@ -345,6 +359,9 @@ impl CaelumApp {
             self.picker.columns,
             &self.picker.packs,
             self.picker.stickers,
+            // An XMPP reaction is an emoji of Unicode's, never a picture.
+            !(matches!(self.open.emoji, Some(EmojiTarget::Reaction(_)))
+                && chat.capabilities().own_stickers),
         ));
     }
 
@@ -615,21 +632,25 @@ impl CaelumApp {
                                 .child(crate::widgets::touch_handles(&self.picker.input, palette)),
                         ),
                 )
-                .when(can_create, |d| {
-                    d.child(
-                        icon_button_in(
-                            "pack-new",
-                            Icon::Plus,
-                            18.,
-                            palette.muted_foreground,
-                            "New pack",
-                            palette,
-                            cx.listener(|this, _, window, cx| this.edit_pack(None, window, cx)),
+                .when(
+                    can_create
+                        && (self.picker.stickers || self.open.emoji != Some(EmojiTarget::Composer)),
+                    |d| {
+                        d.child(
+                            icon_button_in(
+                                "pack-new",
+                                Icon::Plus,
+                                18.,
+                                palette.muted_foreground,
+                                "New pack",
+                                palette,
+                                cx.listener(|this, _, window, cx| this.edit_pack(None, window, cx)),
+                            )
+                            .size(crate::widgets::target_size(36.))
+                            .rounded(px(10.)),
                         )
-                        .size(crate::widgets::target_size(36.))
-                        .rounded(px(10.)),
-                    )
-                })
+                    },
+                )
                 .when(self.offers_stickers(cx), |d| {
                     let (glyph, tip) = if self.picker.stickers {
                         (Icon::FaceSlightlySmiling, "Emoji")
@@ -698,6 +719,28 @@ impl CaelumApp {
             .shadow_lg()
             .occlude()
             .children(bar)
+            .when(
+                can_create
+                    && !self.picker.stickers
+                    && self.picker.editor.is_none()
+                    && self.open.emoji == Some(EmojiTarget::Composer),
+                |d| {
+                    // Making actual emoji, from the emoji tab itself:
+                    // a pack of them, each named and searched by name.
+                    d.child(
+                        div().flex().px_2().pb_2().child(
+                            button(
+                                "emoji-add-own",
+                                "Add your own emoji",
+                                ButtonKind::Outline,
+                                palette,
+                                cx.listener(|this, _, window, cx| this.edit_pack(None, window, cx)),
+                            )
+                            .flex_1(),
+                        ),
+                    )
+                },
+            )
             .children(tabs)
             .child(if let Some(editor) = &self.picker.editor {
                 self.render_pack_editor(editor, palette, window, cx)
@@ -993,7 +1036,9 @@ mod tests {
         stickers: bool,
     ) -> Vec<EmojiRow> {
         let missing = Missing::all_newer_but(&[]);
-        emoji_rows(query, recent, tone, &missing, columns, packs, stickers)
+        emoji_rows(
+            query, recent, tone, &missing, columns, packs, stickers, true,
+        )
     }
 
     /// The custom emoji, or with `stickers` the stickers, in `rows`, by
@@ -1102,6 +1147,12 @@ mod tests {
         let rows = listed("wave picture", &[], None, MAX_COLUMNS, &packs, true);
         assert_eq!(custom_in(&rows, &packs, true), [vec!["blobwave"]]);
         assert!(!rows.iter().any(|r| matches!(r, EmojiRow::Heading(_))));
+        // Searching a pack's name finds the emoji in it.
+        let rows = listed("blobs", &[], None, MAX_COLUMNS, &packs, false);
+        assert_eq!(
+            custom_in(&rows, &packs, false),
+            [vec!["blob", "blobcat", "blobwave"]]
+        );
     }
 
     #[test]
@@ -1149,7 +1200,7 @@ mod tests {
     fn newer_emojis_show_where_the_device_draws_them() {
         let recent = ["🫨".to_owned(), "🫩".to_owned(), "🎉".to_owned()];
         let rows = |missing: &Missing, query, tone| {
-            emoji_rows(query, &recent, tone, missing, MAX_COLUMNS, &[], false)
+            emoji_rows(query, &recent, tone, missing, MAX_COLUMNS, &[], false, true)
         };
         let lately = |missing| match rows(missing, "", None).into_iter().nth(1) {
             Some(EmojiRow::Emojis(emojis)) => emojis,

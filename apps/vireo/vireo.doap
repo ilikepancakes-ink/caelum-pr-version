@@ -717,7 +717,7 @@
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0394.html"/>
         <xmpp:status>partial</xmpp:status>
         <xmpp:since>0.1.0</xmpp:since>
-        <xmpp:note xml:lang="en">Only to carry mentions (XEP-0513)</xmpp:note>
+        <xmpp:note xml:lang="en">Only to carry mentions (XEP-0513) and custom emoji (XEP-0514)</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
     <implements>
@@ -1254,7 +1254,9 @@
     <implements>
       <xmpp:SupportedXep>
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0514.html"/>
-        <xmpp:status>planned</xmpp:status>
+        <xmpp:status>complete</xmpp:status>
+        <xmpp:since>0.1.0</xmpp:since>
+        <xmpp:note xml:lang="en">Shows and sends custom emoji; the pictures of sticker packs (XEP-0449) are custom emoji too</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
     <implements>

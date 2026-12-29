@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Additional permission under AGPLv3 section 7: see LICENSE-EXCEPTION.md.
 
-//! Writing messages: the composer's text and drafts, replies, edits and
-//! mentions.
+//! Writing messages: the composer's text and drafts, replies, edits,
+//! mentions and emoji shortcodes.
 
 use gpui::{
     AnyElement, Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -32,7 +32,31 @@ use gpui_base::input;
 use super::content::host_of;
 use super::files::{Attached, TILE};
 use super::{CaelumApp, MenuKind, TYPING_IDLE};
-use crate::mention;
+use crate::{mention, shortcode};
+
+/// What a ":name" being typed may mean, as the composer offers it.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum ShortcodeChoice {
+    /// An emoji of Unicode's, by the shortcode that found it.
+    Emoji {
+        emoji: &'static str,
+        code: String,
+        name: String,
+    },
+    /// A custom emoji of a pack, written as its ":shortcode:".
+    Custom {
+        pack_name: String,
+        shortcode: String,
+        key: String,
+    },
+    /// A sticker of a pack, sent on its own.
+    Sticker {
+        pack: String,
+        pack_name: String,
+        shortcode: String,
+        key: String,
+    },
+}
 
 impl CaelumApp {
     pub(super) fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -40,6 +64,11 @@ impl CaelumApp {
         if body.is_empty() && (self.along.attached.is_empty() || self.open.editing.is_some()) {
             return;
         }
+        // A ":sob:" pasted in, or finished where it was not turned into
+        // its emoji as it was typed, goes as the emoji. A custom emoji
+        // keeps its shortcode, for the backend to send as its picture.
+        let body = shortcode::expand(&body, &self.custom_emoji_names(cx));
+        self.open.shortcode_at = None;
         if let Some(id) = self.open.editing.take() {
             let unchanged = self
                 .messages
@@ -94,6 +123,7 @@ impl CaelumApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.ask_for_packs(&text, cx);
         let end = text.len();
         self.composer.update(cx, |s, cx| {
             s.set_value(text, window, cx);
@@ -134,6 +164,8 @@ impl CaelumApp {
         self.open.location = None;
         self.editing_draft = None;
         self.open.mention_at = None;
+        self.open.shortcode_at = None;
+        self.open.asked_packs = false;
         let along = std::mem::take(&mut self.along);
         let from = self.composer_target.take();
         self.along = self.set_aside.swap(along, from, target.as_ref());
@@ -188,6 +220,8 @@ impl CaelumApp {
             MessageKind::Emote => format!("/me {}", message.source()),
             _ => message.source(),
         };
+        // Setting the text does not count as typing it.
+        self.ask_for_packs(&body, cx);
         self.composer
             .update(cx, |s, cx| s.set_value(body, window, cx));
         self.close_message_menu(cx);
@@ -202,9 +236,10 @@ impl CaelumApp {
         cx.notify();
     }
 
-    /// Reports typing while the composer has text, until a pause, and in
-    /// group chats looks up the members an "@name" may mean.
-    pub(super) fn composer_changed(&mut self, cx: &mut Context<Self>) {
+    /// Reports typing while the composer has text, until a pause, in
+    /// group chats looks up the members an "@name" may mean, and offers
+    /// the emoji and stickers a ":name" may mean.
+    pub(super) fn composer_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (text, cursor) = {
             let composer = self.composer.read(cx);
             (composer.value().to_string(), composer.cursor())
@@ -233,6 +268,7 @@ impl CaelumApp {
             self.chat.update(cx, |chat, _| chat.find_members(query));
         }
         self.open.mention_at = found;
+        self.follow_shortcode(&text, cursor, window, cx);
         cx.notify();
         let typing = !text.trim().is_empty();
         self.chat.update(cx, |chat, _| chat.set_typing(typing));
@@ -306,6 +342,272 @@ impl CaelumApp {
         });
         if !self.along.mentions.iter().any(|m| m.id == member.id) {
             self.along.mentions.push(member);
+        }
+        cx.notify();
+    }
+
+    /// The names of the custom emoji the open conversation can use.
+    fn custom_emoji_names(&self, cx: &gpui::App) -> Vec<String> {
+        self.chat
+            .read(cx)
+            .image_packs()
+            .iter()
+            .flat_map(|pack| &pack.images)
+            .filter(|image| image.emoticon)
+            .map(|image| image.shortcode.clone())
+            .collect()
+    }
+
+    /// Asks for the conversation's packs, once, when `text` has a ":name:" or
+    /// one being typed: whether that is a custom emoji of theirs has to be
+    /// known as it is sent.
+    fn ask_for_packs(&mut self, text: &str, cx: &mut Context<Self>) {
+        if self.open.asked_packs || self.chat.read(cx).image_packs_listed() {
+            return;
+        }
+        let named = !caelum_core::shortcode::finished(text, |_, _| Some(())).is_empty();
+        if named || shortcode::query_at(text, text.len()).is_some() {
+            self.open.asked_packs = true;
+            self.chat.update(cx, |chat, _| chat.list_image_packs());
+        }
+    }
+
+    /// Follows the ":name" being typed: offers what it may mean, and
+    /// turns a finished ":name:" for an emoji of Unicode's into it.
+    fn follow_shortcode(
+        &mut self,
+        text: &str,
+        cursor: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.ask_for_packs(text, cx);
+        let found = shortcode::query_at(text, cursor);
+        let at = found.as_ref().map(|(range, _)| range.start);
+        if self.open.shortcode_dismissed.is_some() && self.open.shortcode_dismissed != at {
+            self.open.shortcode_dismissed = None;
+        }
+        let found = found.filter(|_| self.open.shortcode_dismissed.is_none());
+        if found.is_some() {
+            if self.picker.missing.is_none() {
+                let draws = self.hooks.draws_emoji.as_deref();
+                self.picker.missing = Some(crate::emoji_fonts::Missing::find(draws, window, cx));
+            }
+            if self.open.shortcode_at.as_ref().map(|(_, q)| q) != found.as_ref().map(|(_, q)| q) {
+                self.open.shortcode_chosen = 0;
+            }
+        }
+        self.open.shortcode_at = found;
+        // The closing ":" of a ":name:" turns it into its emoji, unless a
+        // custom emoji has that name. While the packs are still loading
+        // that is not known yet, so it stays as typed and sending decides.
+        // After this change has settled, as writing in the composer from
+        // its own change would come back here.
+        let packs_known = self.chat.read(cx).image_packs_listed()
+            || !self.chat.read(cx).capabilities().image_packs;
+        if packs_known
+            && let Some((range, name)) = shortcode::finished_at(text, cursor)
+            && let Some(emoji) = shortcode::unicode(&name)
+            && !shortcode::is_custom(&name, &self.custom_emoji_names(cx))
+        {
+            let this = cx.entity();
+            window.defer(cx, move |window, cx| {
+                this.update(cx, |this, cx| {
+                    this.turn_shortcode_into(range, &name, emoji, window, cx)
+                });
+            });
+        }
+    }
+
+    /// Puts `emoji` where ":name:" stands in the composer, if it still
+    /// does.
+    fn turn_shortcode_into(
+        &mut self,
+        range: std::ops::Range<usize>,
+        name: &str,
+        emoji: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let text = self.composer.read(cx).value().to_string();
+        if text.get(range.clone()) != Some(format!(":{name}:").as_str()) {
+            return;
+        }
+        let cursor = self.composer.read(cx).cursor();
+        self.composer.update(cx, |composer, cx| {
+            composer.set_selected_range(range.clone(), cx);
+            composer.replace(emoji, window, cx);
+            if cursor > range.end {
+                let at = cursor - (range.end - range.start) + emoji.len();
+                composer.set_selected_range(at..at, cx);
+            }
+            composer.focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    /// The emoji and stickers the ":name" being typed may mean, each as
+    /// Discord lists them: emoji first, stickers after.
+    pub(super) fn shortcode_choices(
+        &self,
+        cx: &gpui::App,
+    ) -> (Vec<ShortcodeChoice>, Vec<ShortcodeChoice>) {
+        let Some((_, query)) = &self.open.shortcode_at else {
+            return (Vec::new(), Vec::new());
+        };
+        let query = query.to_lowercase();
+        // How well a name fits: exact, then as it starts, then within it,
+        // then in what the picture shows.
+        let score = |code: &str, body: &str| -> Option<usize> {
+            let code = code.to_lowercase();
+            let body = body.to_lowercase();
+            if code == query {
+                Some(0)
+            } else if code.starts_with(&query) {
+                Some(1)
+            } else if code.contains(&query)
+                || code
+                    .split(['_', '-', ' '])
+                    .any(|word| word.starts_with(&query))
+            {
+                Some(2)
+            } else if body.contains(&query) {
+                Some(3)
+            } else {
+                None
+            }
+        };
+        let chat = self.chat.read(cx);
+        let mut emoji: Vec<(usize, usize, ShortcodeChoice)> = Vec::new();
+        let mut stickers: Vec<(usize, usize, ShortcodeChoice)> = Vec::new();
+        for pack in chat.image_packs() {
+            for image in &pack.images {
+                let Some(at) = score(&image.shortcode, &image.body) else {
+                    continue;
+                };
+                if image.emoticon {
+                    emoji.push((
+                        at,
+                        0,
+                        ShortcodeChoice::Custom {
+                            pack_name: pack.name.clone(),
+                            shortcode: image.shortcode.clone(),
+                            key: image.key.clone(),
+                        },
+                    ));
+                }
+                if image.sticker {
+                    stickers.push((
+                        at,
+                        0,
+                        ShortcodeChoice::Sticker {
+                            pack: pack.id.clone(),
+                            pack_name: pack.name.clone(),
+                            shortcode: image.shortcode.clone(),
+                            key: image.key.clone(),
+                        },
+                    ));
+                }
+            }
+        }
+        let drawn = crate::emoji_fonts::Missing::default();
+        let missing = self.picker.missing.as_ref().unwrap_or(&drawn);
+        for found in emojis::iter().filter(|e| missing.draws(e)) {
+            let code = found
+                .shortcodes()
+                .filter_map(|code| score(code, found.name()).map(|at| (at, code)))
+                .min();
+            if let Some((at, code)) = code {
+                emoji.push((
+                    at,
+                    1,
+                    ShortcodeChoice::Emoji {
+                        emoji: emoji::toned(found, chat.skin_tone(), missing),
+                        code: code.to_owned(),
+                        name: found.name().to_owned(),
+                    },
+                ));
+            }
+        }
+        let take = |mut found: Vec<(usize, usize, ShortcodeChoice)>, most: usize| {
+            found.sort_by_key(|(at, kind, _)| (*at, *kind));
+            found.truncate(most);
+            found.into_iter().map(|(_, _, choice)| choice).collect()
+        };
+        (take(emoji, 6), take(stickers, 4))
+    }
+
+    /// The one of them that Enter and Tab pick.
+    pub(super) fn chosen_shortcode(&self, cx: &gpui::App) -> Option<ShortcodeChoice> {
+        let (emoji, stickers) = self.shortcode_choices(cx);
+        let choices: Vec<_> = emoji.into_iter().chain(stickers).collect();
+        let last = choices.len().checked_sub(1)?;
+        choices
+            .into_iter()
+            .nth(self.open.shortcode_chosen.min(last))
+    }
+
+    /// Chooses the emoji or sticker below the chosen one, or above it.
+    /// Returns whether any show.
+    fn step_shortcode(&mut self, down: bool, cx: &mut Context<Self>) -> bool {
+        let (emoji, stickers) = self.shortcode_choices(cx);
+        let count = emoji.len() + stickers.len();
+        if count == 0 {
+            return false;
+        }
+        let at = self.open.shortcode_chosen.min(count - 1);
+        let by = if down { 1 } else { count - 1 };
+        self.open.shortcode_chosen = (at + by) % count;
+        cx.notify();
+        true
+    }
+
+    /// Closes the list of emoji until another ":name" is typed. Returns
+    /// whether it was open.
+    fn dismiss_shortcodes(&mut self, cx: &mut Context<Self>) -> bool {
+        let (emoji, stickers) = self.shortcode_choices(cx);
+        if emoji.is_empty() && stickers.is_empty() {
+            return false;
+        }
+        self.open.shortcode_dismissed = self.open.shortcode_at.take().map(|(range, _)| range.start);
+        cx.notify();
+        true
+    }
+
+    /// Puts the chosen emoji in place of the ":name" being typed, or
+    /// sends the chosen sticker.
+    pub(super) fn pick_shortcode(
+        &mut self,
+        choice: ShortcodeChoice,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((range, _)) = self.open.shortcode_at.take() else {
+            return;
+        };
+        let at_end = range.end == self.composer.read(cx).value().len();
+        let written = match &choice {
+            ShortcodeChoice::Emoji { emoji, .. } => Some((*emoji).to_owned()),
+            ShortcodeChoice::Custom { shortcode, .. } => Some(format!(":{shortcode}:")),
+            ShortcodeChoice::Sticker { .. } => None,
+        };
+        self.composer.update(cx, |composer, cx| {
+            composer.set_selected_range(range, cx);
+            // A sticker goes on its own; what was typed around it stays.
+            let text = match &written {
+                Some(text) if at_end => format!("{text} "),
+                Some(text) => text.clone(),
+                None => String::new(),
+            };
+            composer.replace(text, window, cx);
+            composer.focus(window, cx);
+        });
+        if let ShortcodeChoice::Sticker {
+            pack, shortcode, ..
+        } = choice
+        {
+            self.chat
+                .update(cx, |chat, _| chat.send_sticker(pack, shortcode));
         }
         cx.notify();
     }
@@ -401,6 +703,7 @@ impl CaelumApp {
             .pt_1()
             .pb(px(16. + handles + keyboard))
             .children(self.render_mentions(palette, cx))
+            .children(self.render_shortcodes(palette, cx))
             .child(
                 div()
                     .relative()
@@ -487,13 +790,13 @@ impl CaelumApp {
                             cx.stop_propagation();
                         }
                     }))
-                    // With members to mention showing, the arrows choose
-                    // one, Tab picks it and Esc closes the list. Otherwise
-                    // Up in an empty composer edits the last message the
-                    // user sent.
+                    // With members to mention or emoji showing, the arrows
+                    // choose one, Tab picks it and Esc closes the list.
+                    // Otherwise Up in an empty composer edits the last
+                    // message the user sent.
                     .capture_action(cx.listener(move |this, _: &input::MoveUp, window, cx| {
                         let empty = this.composer.read(cx).value().is_empty();
-                        if this.step_mention(false, cx) {
+                        if this.step_shortcode(false, cx) || this.step_mention(false, cx) {
                             cx.stop_propagation();
                         } else if empty
                             && this.open.editing.is_none()
@@ -504,18 +807,21 @@ impl CaelumApp {
                         }
                     }))
                     .capture_action(cx.listener(|this, _: &input::MoveDown, _, cx| {
-                        if this.step_mention(true, cx) {
+                        if this.step_shortcode(true, cx) || this.step_mention(true, cx) {
                             cx.stop_propagation();
                         }
                     }))
                     .capture_action(cx.listener(|this, _: &input::IndentInline, window, cx| {
-                        if let Some(member) = this.chosen_mention(cx) {
+                        if let Some(choice) = this.chosen_shortcode(cx) {
+                            this.pick_shortcode(choice, window, cx);
+                            cx.stop_propagation();
+                        } else if let Some(member) = this.chosen_mention(cx) {
                             this.pick_mention(member, window, cx);
                             cx.stop_propagation();
                         }
                     }))
                     .capture_action(cx.listener(|this, _: &input::Escape, _, cx| {
-                        if this.dismiss_mentions(cx) {
+                        if this.dismiss_shortcodes(cx) || this.dismiss_mentions(cx) {
                             cx.stop_propagation();
                         }
                     }))
@@ -658,6 +964,151 @@ impl CaelumApp {
                         this.pick_mention(member.clone(), window, cx)
                     }))
             }));
+        Some(
+            div()
+                .p_1()
+                .rounded(px(10.))
+                .border_1()
+                .border_color(palette.border)
+                .bg(palette.elevated)
+                .shadow(palette.popover_shadow())
+                .child(list),
+        )
+    }
+
+    /// The emoji and stickers that fit the ":name" being typed, as
+    /// Discord lists them over the composer.
+    fn render_shortcodes(&self, palette: &Palette, cx: &Context<Self>) -> Option<gpui::Div> {
+        let (_, query) = self.open.shortcode_at.as_ref()?;
+        let (emoji, stickers) = self.shortcode_choices(cx);
+        if emoji.is_empty() && stickers.is_empty() {
+            return None;
+        }
+        let chosen = self
+            .open
+            .shortcode_chosen
+            .min(emoji.len() + stickers.len() - 1);
+        let account = self.chat.read(cx).active();
+        let heading = |text: String| {
+            div()
+                .px_2()
+                .pt_1()
+                .t_meta()
+                .text_color(palette.muted_foreground)
+                .child(text)
+        };
+        let row = |ix: usize, choice: ShortcodeChoice| {
+            let (shown, code, beside) = match &choice {
+                ShortcodeChoice::Emoji { emoji, code, name } => (
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(28.))
+                        // layout: the emoji is a picture
+                        .text_xl()
+                        .child(*emoji)
+                        .into_any_element(),
+                    format!(":{code}:"),
+                    name.clone(),
+                ),
+                ShortcodeChoice::Custom {
+                    pack_name,
+                    shortcode,
+                    key,
+                }
+                | ShortcodeChoice::Sticker {
+                    pack_name,
+                    shortcode,
+                    key,
+                    ..
+                } => {
+                    let side = if matches!(choice, ShortcodeChoice::Sticker { .. }) {
+                        36.
+                    } else {
+                        28.
+                    };
+                    let shown = match account.and_then(|a| a.avatar_image(Some(key))) {
+                        Some(picture) => div()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .size(px(36.))
+                            .child(picture.contain(side, side))
+                            .into_any_element(),
+                        None => div()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .size(px(36.))
+                            .child(icon(Icon::Sticker, 18., palette.muted_foreground))
+                            .into_any_element(),
+                    };
+                    (shown, format!(":{shortcode}:"), pack_name.clone())
+                }
+            };
+            let rest = match ix == chosen {
+                true => palette.fill_selected,
+                false => gpui::transparent_black(),
+            };
+            Button::new(("shortcode", ix))
+                .debug_selector(move || format!("shortcode-{ix}"))
+                .accessibility_label(code.clone())
+                .selected(ix == chosen)
+                .flex()
+                .items_center()
+                .justify_start()
+                .gap_2()
+                .w_full()
+                .px_2()
+                .py(px(4.))
+                .min_h(target_size(space::FIELD))
+                .rounded(px(6.))
+                .cursor_pointer()
+                .hover_fade(rest, palette.fill_hover)
+                .child(shown)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .t_name()
+                        .text_color(palette.foreground)
+                        .child(code),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .max_w(px(160.))
+                        .truncate()
+                        .t_meta()
+                        .text_color(palette.muted_foreground)
+                        .child(beside),
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.pick_shortcode(choice.clone(), window, cx)
+                }))
+        };
+        let emoji_count = emoji.len();
+        let mut list = div().flex().flex_col();
+        if !emoji.is_empty() {
+            list = list.child(heading(format!("Emoji matching :{query}")));
+            list = list.children(
+                emoji
+                    .into_iter()
+                    .enumerate()
+                    .map(|(ix, choice)| row(ix, choice)),
+            );
+        }
+        if !stickers.is_empty() {
+            list = list.child(heading(format!("Stickers matching {query}")));
+            list = list.children(
+                stickers
+                    .into_iter()
+                    .enumerate()
+                    .map(|(ix, choice)| row(emoji_count + ix, choice)),
+            );
+        }
         Some(
             div()
                 .p_1()

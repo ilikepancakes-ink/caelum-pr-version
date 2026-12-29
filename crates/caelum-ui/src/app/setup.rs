@@ -471,14 +471,18 @@ impl CaelumApp {
             |this, _, event: &InputEvent, window, cx| match event {
                 // gpui-base also reports the Enter that inserted a newline.
                 InputEvent::PressEnter { shift: false, .. } if ENTER_SENDS => {
-                    // With members to mention showing, Enter picks the
-                    // chosen one.
-                    match this.chosen_mention(cx) {
-                        Some(member) => this.pick_mention(member, window, cx),
-                        None => this.send(window, cx),
+                    // With emoji or members to mention showing, Enter picks
+                    // the chosen one.
+                    if let Some(choice) = this.chosen_shortcode(cx) {
+                        this.pick_shortcode(choice, window, cx);
+                    } else {
+                        match this.chosen_mention(cx) {
+                            Some(member) => this.pick_mention(member, window, cx),
+                            None => this.send(window, cx),
+                        }
                     }
                 }
-                InputEvent::Change => this.composer_changed(cx),
+                InputEvent::Change => this.composer_changed(window, cx),
                 _ => {}
             },
         )
@@ -564,6 +568,11 @@ impl CaelumApp {
             ChatEvent::ConversationReady(account) => {
                 if self.asked == super::add::Asked::Waiting(account.clone()) {
                     self.finish_add_box(window, cx);
+                }
+            }
+            ChatEvent::PackFailed(account) => {
+                if self.chat.read(cx).active_account.as_ref() == Some(account) {
+                    self.pack_failed(cx);
                 }
             }
             ChatEvent::NotReady(account, why) => self.not_ready(account, why, cx),

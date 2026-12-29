@@ -6,7 +6,7 @@
 
 use std::path::PathBuf;
 
-use caelum_core::{ImagePack, PackChange, PackImage, PackUsage};
+use caelum_core::{ImagePack, PackChange, PackImage, PackPicture, PackUsage};
 use gpui::{
     AnyElement, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
     SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
@@ -33,6 +33,15 @@ pub(super) struct PackEditor {
     /// The id of the pack, or `None` for a new one.
     pub pack: Option<String>,
     pub name: Entity<InputState>,
+    /// It was opened from the emoji tab: its pictures are emoji, named
+    /// one by one and searched by those names, rather than stickers.
+    pub emoji: bool,
+    /// The name for the next picture added, if the user gives one.
+    pub picture_name: Entity<InputState>,
+    /// A new pack being made, by its name and the packs there were
+    /// before it, so the editor can stay with it once it arrives and
+    /// more emoji can be added to it.
+    awaiting: Option<(String, Vec<String>)>,
     /// The picture being renamed, by its shortcode, and its new one.
     pub renaming: Option<(String, Entity<InputState>)>,
     /// It asks to confirm removing the pack.
@@ -49,11 +58,38 @@ impl CaelumApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let name = new_field("", Field::Prose, &self.hooks, window, cx);
+        let emoji = !self.picker.stickers;
+        let name = new_field(
+            if emoji {
+                "Name of the emoji pack"
+            } else {
+                "Name of the pack"
+            },
+            Field::Prose,
+            &self.hooks,
+            window,
+            cx,
+        );
+        let picture_name = new_field(
+            if emoji {
+                "Name of the emoji"
+            } else {
+                "Name of the picture"
+            },
+            Field::Prose,
+            &self.hooks,
+            window,
+            cx,
+        );
         name.update(cx, |field, cx| {
             if let Some(pack) = pack {
                 field.set_value(pack.name.clone(), window, cx);
-            } else {
+            } else if !cfg!(target_os = "android") {
+                // On a phone the keyboard would cover the pack being made,
+                // and a field focused before it is shown cannot be tapped
+                // to bring the keyboard back: it is focused already, so
+                // nothing asks for the keyboard again. Tapping the field
+                // focuses it then, as with the picker's search.
                 field.focus(window, cx);
             }
         });
@@ -61,9 +97,17 @@ impl CaelumApp {
             pack: pack.map(|pack| pack.id.clone()),
             renaming: None,
             confirming: false,
-            _name_entered: on_enter(&name, |this, _, cx| this.name_pack(cx), window, cx),
+            _name_entered: on_enter(
+                &name,
+                |this, window, cx| this.name_pack(window, cx),
+                window,
+                cx,
+            ),
             rename_entered: None,
             name,
+            emoji,
+            picture_name,
+            awaiting: None,
         });
         cx.notify();
     }
@@ -79,6 +123,21 @@ impl CaelumApp {
         let Some(editor) = &mut self.picker.editor else {
             return;
         };
+        if editor.pack.is_none() {
+            // The pack just made has arrived: stay with it, so the next
+            // emoji goes into it too.
+            if let Some((name, known)) = &editor.awaiting
+                && let Some(pack) = self
+                    .picker
+                    .packs
+                    .iter()
+                    .find(|pack| pack.name == *name && !known.contains(&pack.id))
+            {
+                editor.pack = Some(pack.id.clone());
+                editor.awaiting = None;
+            }
+            return;
+        }
         let Some(id) = &mut editor.pack else {
             return;
         };
@@ -111,53 +170,111 @@ impl CaelumApp {
 
     /// Gives the pack the name typed. A new one goes on to its first
     /// picture, as there is no pack without any.
-    fn name_pack(&mut self, cx: &mut Context<Self>) {
+    fn name_pack(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(name) = self.new_pack_name(cx) else {
             return;
         };
         if self.edited_pack().is_some() {
             self.change_edited_pack(PackChange::Rename(name), cx);
         } else {
-            self.pick_pack_picture(cx);
+            self.pick_pack_picture(window, cx);
         }
     }
 
     /// Lets the user pick a picture to add to the pack, or to make a new
-    /// pack of.
-    fn pick_pack_picture(&mut self, cx: &mut Context<Self>) {
+    /// pack of, under the name typed for it if there is one.
+    fn pick_pack_picture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let pack = self.edited_pack().map(|pack| pack.id.clone());
         let name = self.new_pack_name(cx);
-        self.pick_for_pack("Add", cx, move |this, path, cx| {
-            this.chat.update(cx, |chat, cx| {
-                match (pack, name) {
-                    (Some(pack), _) => {
-                        chat.change_pack(pack, PackChange::AddPictures(vec![path]));
-                        chat.set_notice("Adding the picture…".into(), cx);
-                    }
-                    (None, Some(name)) => {
-                        chat.create_pack(name, vec![path]);
-                        chat.set_notice("Making the pack…".into(), cx);
-                    }
-                    (None, None) => {}
-                };
-            });
-            if this
+        let Some(editor) = &self.picker.editor else {
+            return;
+        };
+        if editor.awaiting.is_some() {
+            return;
+        }
+        let emoji = editor.emoji;
+        let field = editor.picture_name.clone();
+        let picture_name = field.read(cx).value().trim().to_owned();
+        self.pick_for_pack("Add", window, cx, move |this, path, window, cx| {
+            // The editor may have closed meanwhile, or gone on with a pack
+            // made of another picture.
+            let still = this
                 .picker
                 .editor
                 .as_ref()
-                .is_some_and(|e| e.pack.is_none())
-            {
-                this.close_pack_editor(cx);
+                .filter(|editor| editor.picture_name == field);
+            if still.is_some_and(|editor| editor.awaiting.is_some()) {
+                return this.chat.update(cx, |chat, cx| {
+                    chat.error = Some(
+                        "The pack is still being made. Add the picture once it is there.".into(),
+                    );
+                    cx.notify();
+                });
             }
+            let made = still.and(this.edited_pack()).map(|pack| pack.id.clone());
+            let change = made.or(pack);
+            // Ready for the next one's name.
+            field.update(cx, |field, cx| {
+                if field.value().trim() == picture_name {
+                    field.set_value("", window, cx);
+                }
+            });
+            let picture = PackPicture::named(path, Some(picture_name));
+            match (change, name) {
+                (Some(pack), _) => this.chat.update(cx, |chat, cx| {
+                    chat.change_pack(pack, PackChange::AddPictures(vec![picture]));
+                    chat.set_notice(
+                        if emoji {
+                            "Adding the emoji…".into()
+                        } else {
+                            "Adding the picture…".into()
+                        },
+                        cx,
+                    );
+                }),
+                (None, Some(name)) => {
+                    // Stay open: once the new pack arrives the editor follows
+                    // it, and more emoji can be named and added to it.
+                    let known = this.picker.packs.iter().map(|p| p.id.clone()).collect();
+                    if let Some(editor) = &mut this.picker.editor
+                        && editor.picture_name == field
+                    {
+                        editor.awaiting = Some((name.clone(), known));
+                    }
+                    // From the emoji tab it is a pack of emoji; from the
+                    // stickers tab, of both. On XMPP either is both, as its
+                    // packs cannot say.
+                    let usage = if emoji {
+                        PackUsage::Emoji
+                    } else {
+                        PackUsage::Both
+                    };
+                    this.chat.update(cx, |chat, cx| {
+                        chat.create_pack(name, vec![picture], usage);
+                        chat.set_notice("Making the pack…".into(), cx);
+                    });
+                }
+                (None, None) => {}
+            }
+            cx.notify();
         });
     }
 
+    /// A change to a pack failed: the one being made may never come, so the
+    /// editor lets the user try again.
+    pub(super) fn pack_failed(&mut self, cx: &mut Context<Self>) {
+        if let Some(editor) = &mut self.picker.editor {
+            editor.awaiting = None;
+            cx.notify();
+        }
+    }
+
     /// Lets the user pick what the pack itself shows as.
-    fn pick_pack_avatar(&mut self, cx: &mut Context<Self>) {
+    fn pick_pack_avatar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(pack) = self.edited_pack().map(|pack| pack.id.clone()) else {
             return;
         };
-        self.pick_for_pack("Use as picture", cx, move |this, path, cx| {
+        self.pick_for_pack("Use as picture", window, cx, move |this, path, _, cx| {
             this.chat.update(cx, |chat, cx| {
                 chat.change_pack(pack, PackChange::SetAvatar(Some(path)));
                 chat.set_notice("Changing the picture…".into(), cx);
@@ -170,8 +287,9 @@ impl CaelumApp {
     fn pick_for_pack(
         &mut self,
         verb: &'static str,
+        window: &mut Window,
         cx: &mut Context<Self>,
-        done: impl FnOnce(&mut Self, PathBuf, &mut Context<Self>) + 'static,
+        done: impl FnOnce(&mut Self, PathBuf, &mut Window, &mut Context<Self>) + 'static,
     ) {
         let chat = self.chat.read(cx);
         let open = (
@@ -179,9 +297,9 @@ impl CaelumApp {
             chat.active_conversation.clone(),
         );
         let picked = crate::pick_file(&self.hooks, verb, cx);
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let picked = picked.await;
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
                 let path = match picked {
                     Ok(Some(path)) => path,
                     Ok(None) => return,
@@ -195,7 +313,7 @@ impl CaelumApp {
                 let chat = this.chat.read(cx);
                 let now = (&chat.active_account, &chat.active_conversation);
                 if now == (&open.0, &open.1) {
-                    done(this, path, cx);
+                    done(this, path, window, cx);
                 }
             });
         })
@@ -248,6 +366,7 @@ impl CaelumApp {
         let pack = self.edited_pack();
         let arranges = self.chat.read(cx).capabilities().own_stickers;
         let can_name = self.new_pack_name(cx).is_some();
+        let awaiting = editor.awaiting.is_some();
         let save = (pack.is_some() && can_name).then(|| {
             icon_button_in(
                 "pack-rename",
@@ -256,7 +375,7 @@ impl CaelumApp {
                 palette.primary,
                 "Save name",
                 palette,
-                cx.listener(|this, _, _, cx| this.name_pack(cx)),
+                cx.listener(|this, _, window, cx| this.name_pack(window, cx)),
             )
             .into_any_element()
         });
@@ -282,10 +401,11 @@ impl CaelumApp {
                     .flex_1()
                     .t_name()
                     .text_color(palette.foreground)
-                    .child(if pack.is_some() {
-                        "Change pack"
-                    } else {
-                        "New pack"
+                    .child(match (pack.is_some(), editor.emoji) {
+                        (true, true) => "Change emoji pack",
+                        (true, false) => "Change pack",
+                        (false, true) => "New emoji pack",
+                        (false, false) => "New pack",
                     }),
             )
             .child(
@@ -308,8 +428,13 @@ impl CaelumApp {
             div()
                 .t_small()
                 .text_color(palette.muted_foreground)
-                .child(if arranges {
-                    "Name the pack, then pick the first sticker for it. You can add more after."
+                .child(if editor.emoji {
+                    "Name the pack, name the emoji, then pick its picture. The name is \
+                     what you search for in the emoji tab and type between colons, as \
+                     :cat_wave:. Add as many as you like."
+                } else if arranges {
+                    "Name the pack, then pick the first picture for it. You can add more \
+                     after, and use them as emoji in text or send them as stickers."
                 } else {
                     "Name the pack, then pick the first picture for it. You can add more after. \
                      Everyone in this room can use them."
@@ -323,17 +448,35 @@ impl CaelumApp {
         });
         let add = button(
             "pack-add",
-            if pack.is_some() {
-                "Add a picture"
-            } else {
-                "Pick a picture"
+            match (pack.is_some(), editor.emoji) {
+                _ if awaiting => "Making the pack…",
+                (true, true) => "Add an emoji",
+                (true, false) => "Add a picture",
+                (false, true) => "Pick the emoji picture",
+                (false, false) => "Pick a picture",
             },
             ButtonKind::Outline,
             palette,
-            cx.listener(|this, _, _, cx| this.pick_pack_picture(cx)),
+            cx.listener(|this, _, window, cx| this.pick_pack_picture(window, cx)),
         )
-        .disabled(pack.is_none() && !can_name)
+        .disabled(awaiting || pack.is_none() && !can_name)
         .flex_none();
+        // The name for the next emoji or picture added: searched by, and
+        // written between colons. Without one, its file's name is used.
+        let naming = text_field_with(
+            "pack-picture-name",
+            if editor.emoji {
+                "Emoji name"
+            } else {
+                "Picture name"
+            },
+            &editor.picture_name,
+            None,
+            false,
+            palette,
+            window,
+            cx,
+        );
         let first =
             pack.is_some() && pack.map(|p| &p.id) == self.picker.packs.first().map(|p| &p.id);
         let actions = div()
@@ -439,6 +582,7 @@ impl CaelumApp {
             ))
             .children(hint)
             .children(pack.and_then(|pack| self.render_pack_look(pack, palette, cx)))
+            .child(naming)
             .child(actions)
             .children(confirm)
             .child(div().flex().flex_col().gap_1().children(pictures))
@@ -487,7 +631,7 @@ impl CaelumApp {
                     },
                     ButtonKind::Outline,
                     palette,
-                    cx.listener(|this, _, _, cx| this.pick_pack_avatar(cx)),
+                    cx.listener(|this, _, window, cx| this.pick_pack_avatar(window, cx)),
                 )
                 .flex_none(),
             )

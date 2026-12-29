@@ -277,8 +277,7 @@ fn summary(
 }
 
 /// The custom emoji of `block` to show as pictures: those whose picture has
-/// come and whose text is a `:shortcode:` that the emoticon font makes room
-/// for. The others stay words.
+/// come and whose text is a `:shortcode:`. The others stay words.
 fn emoticons(block: &Block, pictures: &Pictures) -> Vec<(Range<usize>, Picture)> {
     if block.kind == BlockKind::Code {
         return Vec::new();
@@ -295,7 +294,8 @@ fn emoticons(block: &Block, pictures: &Pictures) -> Vec<(Range<usize>, Picture)>
                 .get(span.range.clone())?
                 .strip_prefix(':')?
                 .strip_suffix(':')?;
-            if name.is_empty() || !name.bytes().all(|b| b.is_ascii_graphic() && b != b':') {
+            let part = |c: char| c != ':' && !c.is_whitespace() && !c.is_control();
+            if name.is_empty() || !name.chars().all(part) {
                 return None;
             }
             Some((span.range.clone(), pictures.get(key)?.clone()))
@@ -363,18 +363,33 @@ fn shown_size(wanted: &TextPicture, picture: &Picture, most: (f32, f32)) -> Opti
     Some((width * scale, height * scale))
 }
 
+/// Whether the emoticon font makes room for a `:shortcode:`.
+fn in_emoticon_font(shortcode: &str) -> bool {
+    shortcode.bytes().all(|b| b.is_ascii_graphic())
+}
+
 /// What shows among the words of `block`, and the text to lay out, which
 /// makes room for it where that takes more than a font.
 fn insets(block: &Block, colors: RichColors, pictures: &Pictures) -> (Vec<Inset>, String) {
     let mut laid_out = block.text.clone();
-    let mut found: Vec<_> = emoticons(block, pictures)
-        .into_iter()
-        .map(|(range, picture)| Inset {
+    let mut found = Vec::new();
+    for (range, picture) in emoticons(block, pictures) {
+        // Its colons take the room, 0.7 em each. The emoticon font has no
+        // letters but ASCII's: others are laid out as other pictures' text.
+        let mut taken = 2. * 0.7;
+        if !in_emoticon_font(&block.text[range.clone()]) {
+            let Some((filler, wide)) = room(&block.text[range.clone()], taken) else {
+                continue;
+            };
+            laid_out.replace_range(range.clone(), &filler);
+            taken = wide;
+        }
+        found.push(Inset {
             range,
             shows: Shows::Emoticon(picture),
-            room: 2. * 0.7,
-        })
-        .collect();
+            room: taken,
+        });
+    }
     if block.kind == BlockKind::Code {
         return (found, laid_out);
     }
@@ -646,7 +661,10 @@ impl LinkText {
             }
         }
         let family = |inset: &Inset| match inset.shows {
-            Shows::Emoticon(_) => EMOTICON_FAMILY,
+            Shows::Emoticon(_) if in_emoticon_font(&block.text[inset.range.clone()]) => {
+                EMOTICON_FAMILY
+            }
+            Shows::Emoticon(_) => ROOM_FAMILY,
             Shows::Picture(..) | Shows::Formula(..) => ROOM_FAMILY,
         };
         let fonts: Vec<_> = insets
@@ -1405,6 +1423,26 @@ mod tests {
         assert!(!clicked.get());
     }
 
+    #[test]
+    fn an_emoji_named_in_any_script_shows_as_its_picture() {
+        for text in ["a :кот: b", "a :猫: b", "a :caf\u{e9}-2: b", "a :cat: b"] {
+            let mut block = Block::new(BlockKind::Paragraph, text);
+            let range = 2..text.len() - 2;
+            block.spans.push(Span {
+                range: range.clone(),
+                style: Style::Emoticon(WAVE.into()),
+            });
+            let colors = colors();
+            let pictures = Pictures::from([(WAVE.to_owned(), picture())]);
+            let (insets, laid_out) = insets(&block, colors, &pictures);
+            assert_eq!(insets[0].range, range);
+            assert!((insets[0].room - 1.4).abs() < 0.05, "{}", insets[0].room);
+            // Selections and clicks are by the places of its characters.
+            let places = |text: &str| text.char_indices().map(|(i, _)| i).collect::<Vec<_>>();
+            assert_eq!(places(&laid_out), places(text));
+        }
+    }
+
     /// Messages as the timeline shows them: each under its sender's name.
     struct Timeline(Vec<(&'static str, Rich)>, Pictures);
 
@@ -1668,7 +1706,7 @@ mod tests {
             .into_iter()
             .map(|(range, _)| &text[range])
             .collect();
-        assert_eq!(found, [":ok:", ":wave:"]);
+        assert_eq!(found, [":ok:", ":wave:", ":ünï:"]);
         // Code shows its text as it is.
         block.kind = BlockKind::Code;
         assert!(emoticons(&block, &pictures).is_empty());

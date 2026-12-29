@@ -128,6 +128,10 @@ const ENCRYPTED_MIME: &str = "application/octet-stream";
 const CAPS_NODE: &str = "https://caelum.im/vireo";
 /// How long a send may wait for the transport before it counts as failed.
 const SEND_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// How long a message waits for the server to say what the custom emoji in
+/// it are, before it goes with their names alone.
+const PACKS_WAIT: Duration = Duration::from_secs(10);
 /// A "composing" chat state older than this is treated as stale: senders
 /// switch to "paused" after 30 s (XEP-0085 §5.2), unless they went away.
 const TYPING_EXPIRY: Duration = Duration::from_secs(40);
@@ -315,7 +319,7 @@ enum Internal {
         caption: String,
     },
     /// A picture for the user's own sticker pack was uploaded.
-    StickerUploaded(Result<Box<Share>>),
+    StickerUploaded(Result<Box<(Share, Option<String>)>>),
 }
 
 struct Session {
@@ -365,6 +369,10 @@ struct Session {
     awaiting_items: bool,
     /// Files to send once the server's upload service is known.
     waiting_files: Vec<(BareJid, Outgoing)>,
+    /// What the user sent that names a custom emoji not known yet, and
+    /// until when it waits for the packs. No other command is taken
+    /// meanwhile, so that all of them keep their order.
+    held: Option<(BackendCommand, Instant)>,
     /// Attachments the UI asked for whose address the sender has yet to
     /// send: the message, and whether as a thumbnail.
     waiting_media: Vec<(ConversationId, String, bool)>,
@@ -515,6 +523,7 @@ impl Session {
             upload_probes: HashSet::new(),
             awaiting_items: false,
             waiting_files: Vec::new(),
+            held: None,
             waiting_media: Vec::new(),
             slots: HashMap::new(),
             uploads: HashMap::new(),
@@ -570,6 +579,8 @@ impl Session {
         self.load_vcard_photo();
         self.load_nicknames();
         self.load_pack_order();
+        self.load_packs();
+        self.load_emoji_pictures();
         self.load_follows();
         if matches!(self.ctx.mode, StartMode::Restore) {
             self.open_omemo_early();
@@ -578,6 +589,14 @@ impl Session {
         let mut tick = caelum_core::rt::time::interval(Duration::from_secs(5));
         let mut look = caelum_core::rt::time::interval(Duration::from_secs(1));
         loop {
+            if self
+                .held
+                .as_ref()
+                .is_some_and(|(_, until)| !self.stickers.awaited() || Instant::now() >= *until)
+                && let Some((command, _)) = self.held.take()
+            {
+                self.obey(command).await;
+            }
             tokio::select! {
                 _ = tick.tick() => {
                     self.expire_typing();
@@ -589,9 +608,14 @@ impl Session {
                     }
                     self.save_omemo_history();
                     self.save_messages();
+                    self.save_emoji_pictures();
                     self.save_seen();
                 }
-                _ = look.tick(), if self.calls.are_any() => self.follow_network(),
+                _ = look.tick(), if self.calls.are_any() || self.held.is_some() => {
+                    if self.calls.are_any() {
+                        self.follow_network();
+                    }
+                }
                 event = self.client.next() => {
                     let Some(event) = event else { break };
                     match self.handle_event(event).await {
@@ -615,7 +639,7 @@ impl Session {
                         return;
                     }
                 }
-                command = self.ctx.commands.recv() => {
+                command = self.ctx.commands.recv(), if self.held.is_none() => {
                     let Ok(command) = command else { break };
                     match command {
                         BackendCommand::Logout => {
@@ -624,16 +648,10 @@ impl Session {
                             return;
                         }
                         BackendCommand::Shutdown => break,
-                        other => {
-                            let asks = other.asks_for_conversation();
-                            if let Err(e) = self.handle(other).await {
-                                let why = format!("{e:#}");
-                                match asks {
-                                    true => self.ctx.events.send(RoomEvent::NotReady(why)),
-                                    false => self.ctx.events.error(why),
-                                };
-                            }
+                        other if self.needs_packs(&other) => {
+                            self.held = Some((other, Instant::now() + PACKS_WAIT));
                         }
+                        other => self.obey(other).await,
                     }
                 }
             }
@@ -641,6 +659,7 @@ impl Session {
         self.finish_calls().await;
         self.save_omemo_history();
         self.save_messages();
+        self.save_emoji_pictures();
         self.save_seen();
         if self.should_hibernate() {
             // Pushes wake the app for what arrives; the next run resumes.
@@ -649,6 +668,18 @@ impl Session {
         } else {
             self.forget_session();
             self.client.send_end().await;
+        }
+    }
+
+    /// Does what the user asked for, or tells them why it did not work.
+    async fn obey(&mut self, command: BackendCommand) {
+        let asks = command.asks_for_conversation();
+        if let Err(e) = self.handle(command).await {
+            let why = format!("{e:#}");
+            match asks {
+                true => self.ctx.events.send(RoomEvent::NotReady(why)),
+                false => self.ctx.events.error(why),
+            };
         }
     }
 
@@ -790,7 +821,9 @@ impl Session {
             }
         }
         self.sent_states.clear();
-        self.stickers.stream_started();
+        if self.stickers.stream_started() {
+            self.pack_failed("the connection was lost before the server had it".to_owned());
+        }
         self.forget_pages();
         self.fail_unanswered();
     }
@@ -884,6 +917,7 @@ impl Session {
         self.rooms_stream_started().await?;
         self.mds_stream_started().await?;
         self.contact_notify_stream_started().await?;
+        self.request_stickers().await?;
         self.omemo_stream_started().await
     }
 
@@ -918,6 +952,7 @@ impl Session {
         }
         self.mds_stream_started().await?;
         self.contact_notify_stream_started().await?;
+        self.request_stickers().await?;
         self.omemo_stream_started().await
     }
 
@@ -1190,6 +1225,9 @@ impl Session {
 
     /// Records a message or an action on one, and shows what changed.
     fn apply(&mut self, mut parsed: Parsed) {
+        if !parsed.emoji_pictures.is_empty() {
+            self.remember_emoji_pictures(&parsed.emoji_pictures);
+        }
         if parsed.message.sender_avatar.is_none() {
             parsed.message.sender_avatar = self.sender_avatar(&parsed);
         }
@@ -1365,12 +1403,21 @@ impl Session {
             }
             .into(),
         );
+        let mut written = Written::new(body);
+        let (emoji, spans, files) = self.emoji_elements(&written.wire, 0);
+        let shown_emoji: Vec<_> = emoji
+            .iter()
+            .map(|u| (u.range.clone(), u.key.clone()))
+            .collect();
+        written.showing_emoji(&shown_emoji);
         let Written {
             wire,
             spoiler,
             shown,
-        } = Written::new(body);
+        } = written;
         stanza.payloads.extend(spoiler);
+        stanza.payloads.extend(mention::markup(spans));
+        stanza.payloads.extend(files);
         if self.encryption_enabled(&to) {
             self.apply_own(&to, Action::Correction { target }, Some(shown));
             return self
@@ -2913,12 +2960,8 @@ impl Session {
         mentions: &[Member],
     ) -> Result<(Draft, Text, Option<ReplyRef>)> {
         let mut stanza = self.stanza_with_id(to, id);
-        let Written {
-            wire,
-            spoiler,
-            shown,
-        } = Written::new(text);
-        let mut body = wire;
+        let mut written = Written::new(text);
+        let mut body = written.wire.clone();
         let in_thread = thread.map(|root| self.in_thread(to, &root)).transpose()?;
         let answers = in_thread.as_ref().and_then(|t| t.answers.clone());
         stanza.thread = in_thread.map(|t| t.thread);
@@ -2955,13 +2998,26 @@ impl Session {
             }
             None => None,
         };
-        stanza.payloads.extend(spoiler);
+        stanza.payloads.extend(written.spoiler.take());
+        // Whom it mentions and the custom emoji in it share one markup
+        // element; the emoji's pictures go beside it (XEP-0514).
+        let (emoji, mut spans, files) = self.emoji_elements(&written.wire, quote_length);
+        let shown_emoji: Vec<_> = emoji
+            .iter()
+            .map(|u| (u.range.clone(), u.key.clone()))
+            .collect();
+        written.showing_emoji(&shown_emoji);
+        let mut references = Vec::new();
         if let Some(room) = self.rooms.get(to) {
-            stanza
-                .payloads
-                .extend(mention::elements(&body, quote_length, mentions, &room.ids));
+            let (mention_spans, mention_references) =
+                mention::spans(&body, quote_length, mentions, &room.ids);
+            spans.extend(mention_spans);
+            references = mention_references;
         }
-        Ok((Draft { stanza, body }, shown, reply))
+        stanza.payloads.extend(mention::markup(spans));
+        stanza.payloads.extend(references);
+        stanza.payloads.extend(files);
+        Ok((Draft { stanza, body }, written.shown, reply))
     }
 
     async fn send_text(
@@ -3425,6 +3481,7 @@ fn disco_info(node: Option<String>) -> DiscoInfoResult {
             sharing::NS_SHARING,
             sharing::NS_ENCRYPTED,
             stickers::NS_STICKERS,
+            stickers::NS_EMOJI,
             spoiler::NS_SPOILER,
             mention::NS_MENTIONS,
             mention::NS_MENTIONS_CHANNEL,

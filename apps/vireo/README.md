@@ -78,6 +78,9 @@ and XEPs one by one, as [`vireo.doap`](vireo.doap) does for machines (XEP-0453).
   + makes a pack of your pictures, the pencil beside a pack names it, adds and
   removes stickers or moves it up, and **Add sticker pack** on a sticker
   someone sent you adds the pack it is from.
+- Custom emoji (XEP-0514): the pictures of your sticker packs also go in text,
+  picked from the emoji picker or written as `:name:`. Typing `:` and a name
+  offers them along with other emoji. Pictures of the same name get a number.
 - OMEMO end-to-end encryption in one-to-one chats and private group chats
   (members-only rooms that show members' addresses): OMEMO 2 with devices that
   speak it, and legacy OMEMO, as Conversations, Dino, Gajim and Monal use it,

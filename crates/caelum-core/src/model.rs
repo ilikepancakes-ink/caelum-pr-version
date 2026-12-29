@@ -1843,8 +1843,8 @@ pub struct ImagePack {
     /// That picture is its own, and not that of the room it is from.
     pub own_avatar: bool,
     pub images: Vec<PackImage>,
-    /// What its pictures are for; `None` where they can only be stickers
-    /// (XMPP).
+    /// What its pictures are for; `None` where that is not chosen and
+    /// they are both custom emoji and stickers (XMPP).
     pub usage: Option<PackUsage>,
     /// The user may change what is in it.
     pub can_edit: bool,
@@ -1863,11 +1863,35 @@ pub enum PackUsage {
     Stickers,
 }
 
+/// A picture being put in an [`ImagePack`], with the name the user gave
+/// it: what it is written as between colons, and searched by. Without a
+/// name, its file's name is used.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PackPicture {
+    pub path: std::path::PathBuf,
+    pub name: Option<String>,
+}
+
+impl PackPicture {
+    pub fn named(path: std::path::PathBuf, name: Option<String>) -> Self {
+        Self {
+            path,
+            name: name.filter(|name| !name.trim().is_empty()),
+        }
+    }
+}
+
+impl From<std::path::PathBuf> for PackPicture {
+    fn from(path: std::path::PathBuf) -> Self {
+        Self { path, name: None }
+    }
+}
+
 /// A change to an [`ImagePack`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PackChange {
     Rename(String),
-    AddPictures(Vec<std::path::PathBuf>),
+    AddPictures(Vec<PackPicture>),
     /// Take a picture out, by its shortcode. A pack goes with its last one.
     RemovePicture(String),
     /// Give a picture another shortcode.

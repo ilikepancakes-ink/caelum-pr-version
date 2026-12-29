@@ -165,6 +165,15 @@ pub(super) struct OpenConversation {
     pub mention_chosen: usize,
     /// Where the "@" is whose members the user closed the list of.
     pub mention_dismissed: Option<usize>,
+    /// The ":name" being typed in the composer: its byte range and the
+    /// name so far, which emoji and stickers are offered for.
+    pub shortcode_at: Option<(Range<usize>, String)>,
+    /// Which of those offered is chosen.
+    pub shortcode_chosen: usize,
+    /// Where the ":" is whose emoji the user closed the list of.
+    pub shortcode_dismissed: Option<usize>,
+    /// The packs were asked for, as what is written may name a custom emoji.
+    pub asked_packs: bool,
     /// The Send button was pressed while the composer was typed in, which
     /// goes on after.
     pub sending_from_field: bool,

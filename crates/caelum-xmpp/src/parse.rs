@@ -160,6 +160,8 @@ pub struct Parsed {
     pub more: Vec<(Option<Remote>, Described)>,
     /// The pack of a sticker, if it names one.
     pub pack: Option<PackRef>,
+    /// Where the pictures of its custom emoji can be loaded from, by key.
+    pub emoji_pictures: Vec<(String, Remote)>,
     /// Whom it says it mentions; empty when it does not say.
     pub mentions: Vec<crate::mention::Target>,
 }
@@ -182,6 +184,7 @@ impl Parsed {
             file: None,
             more: Vec::new(),
             pack: None,
+            emoji_pictures: Vec::new(),
             mentions: Vec::new(),
         }
     }
@@ -266,42 +269,67 @@ pub fn parse(unwrapped: Unwrapped, cx: &ParseContext<'_>) -> Option<Parsed> {
         (_, None) if attached.is_some() || sharing::shares(&message.payloads) => String::new(),
         (_, None) => return None,
     };
-    let (body, reply) = match reply(&message.payloads) {
-        Some((id, ranges)) if action == Action::New => {
-            let (body, quote) = cut_fallback(&body, &ranges);
-            (body, Some(ReplyRef { id, quote }))
+    // The custom emoji in the body as sent (XEP-0514), before the quote
+    // and the file's stand-in are cut from it; their ranges follow.
+    let (emoji, emoji_files) = match action {
+        Action::New | Action::Correction { .. } if !tombstone && called.is_none() => {
+            stickers::emoji_received(&message.payloads, &body)
         }
-        _ => (body, None),
+        _ => (Vec::new(), std::collections::HashSet::new()),
+    };
+    let (body, reply, emoji) = match reply(&message.payloads) {
+        Some((id, ranges)) if action == Action::New => {
+            let (cut, quote) = cut_fallback(&body, &ranges);
+            let emoji = remap_emoji(&body, &ranges, emoji);
+            (cut, Some(ReplyRef { id, quote }), emoji)
+        }
+        _ => (body, None, emoji),
     };
     // A file, described (XEP-0447) or shared by URL alone (XEP-0066), as
     // HTTP File Upload senders do: the body repeats the URL for clients
-    // that cannot show the file.
+    // that cannot show the file. The pictures of custom emoji are not
+    // files of the message.
     let mut shared = (action == Action::New)
         .then(|| {
-            sharing::received(&message.payloads, &body).or_else(|| media(&message.payloads, &body))
+            sharing::received_except(&message.payloads, &body, &emoji_files)
+                .or_else(|| media(&message.payloads, &body))
         })
         .flatten();
     let pack = shared
         .as_mut()
         .and_then(|file| stickers::received(&message.payloads, file));
-    let (body, media, attachment, file, more) = match shared {
-        Some(file) => (
-            file.caption,
-            file.remote,
-            Some(file.attachment),
-            Some(file.described),
-            file.more,
-        ),
-        None => (body, None, None, None, Vec::new()),
+    let (body, media, attachment, file, more, emoji) = match shared {
+        Some(file) => {
+            // The caption is the body without what stands in for the
+            // file, or nothing where the body was only that.
+            let emoji = if file.caption.is_empty() {
+                Vec::new()
+            } else {
+                remap_emoji(
+                    &body,
+                    &sharing::fallback_body_ranges(&message.payloads),
+                    emoji,
+                )
+            };
+            (
+                file.caption,
+                file.remote,
+                Some(file.attachment),
+                Some(file.described),
+                file.more,
+                emoji,
+            )
+        }
+        None => (body, None, None, None, Vec::new(), emoji),
     };
     let more_files = more.iter().map(|file| file.attachment.clone()).collect();
-    let (body, media, attachment) = match attached {
+    let (body, media, attachment, emoji) = match attached {
         Some((target, file, remote)) => {
             action = Action::Source { target, file };
             let attachment = attachment.unwrap_or_else(|| linked(&remote.url));
-            (String::new(), Some(remote), Some(attachment))
+            (String::new(), Some(remote), Some(attachment), Vec::new())
         }
-        None => (body, media, attachment),
+        None => (body, media, attachment, emoji),
     };
     // An action, "/me waves" (XEP-0245), shows as one. A correction keeps
     // the command, for the message it changes to tell.
@@ -320,7 +348,13 @@ pub fn parse(unwrapped: Unwrapped, cx: &ParseContext<'_>) -> Option<Parsed> {
             body,
             formatted: None,
         },
-        Action::New | Action::Correction { .. } => Text::received(&message.payloads, body),
+        Action::New | Action::Correction { .. } => {
+            let shown: Vec<_> = emoji
+                .iter()
+                .map(|u| (u.range.clone(), u.key.clone()))
+                .collect();
+            Text::received_with_emoji(&message.payloads, body, &shown)
+        }
         _ => Text {
             kind: MessageKind::Text,
             body,
@@ -462,6 +496,12 @@ pub fn parse(unwrapped: Unwrapped, cx: &ParseContext<'_>) -> Option<Parsed> {
             .map(|file| (file.remote, file.described))
             .collect(),
         pack,
+        emoji_pictures: emoji
+            .into_iter()
+            .map(|u| (u.key, u.remote))
+            .collect::<std::collections::HashMap<_, _>>()
+            .into_iter()
+            .collect(),
         mentions,
         message: Message {
             id,
@@ -720,6 +760,71 @@ pub fn cut_fallback(body: &str, ranges: &[(usize, usize)]) -> (String, Option<St
     )
 }
 
+/// The custom emoji of `body` at their ranges in what [`cut_fallback`]
+/// leaves of it, dropping those the cut or the trim takes away. With no
+/// ranges to cut, the body and the emoji stand as they are.
+fn remap_emoji(
+    body: &str,
+    ranges: &[(usize, usize)],
+    emoji: Vec<stickers::EmojiUse>,
+) -> Vec<stickers::EmojiUse> {
+    if ranges.is_empty() || emoji.is_empty() {
+        return emoji;
+    }
+    let chars: Vec<(usize, char)> = body.char_indices().collect();
+    let cut = |at: usize| ranges.iter().any(|&(start, end)| at >= start && at < end);
+    let kept: Vec<usize> = (0..chars.len()).filter(|&at| !cut(at)).collect();
+    let kept_text: String = kept.iter().map(|&at| chars[at].1).collect();
+    let lead = kept_text.len() - kept_text.trim_start().len();
+    let trail = kept_text.len() - kept_text.trim_end().len();
+    // Where each kept character stands in the trimmed text, by byte.
+    let mut stands: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+    let mut at = 0;
+    for &index in &kept {
+        let len = chars[index].1.len_utf8();
+        if at >= lead && at + len <= kept_text.len() - trail {
+            stands.insert(index, at - lead);
+        }
+        at += len;
+    }
+    let trimmed_len = kept_text.trim().len();
+    let char_at = |byte: usize| -> Option<usize> {
+        if byte == body.len() {
+            return Some(chars.len());
+        }
+        chars.iter().position(|(at, _)| *at == byte)
+    };
+    emoji
+        .into_iter()
+        .filter_map(|mut use_| {
+            let start = char_at(use_.range.start)?;
+            let end = char_at(use_.range.end)?;
+            use_.range = if start == end {
+                if ranges.iter().any(|&(from, to)| start > from && start < to) {
+                    return None;
+                }
+                let at = stands
+                    .iter()
+                    .filter(|(index, _)| **index < start)
+                    .map(|(index, at)| at + chars[*index].1.len_utf8())
+                    .max()
+                    .unwrap_or(0)
+                    .min(trimmed_len);
+                at..at
+            } else {
+                let from = *stands.get(&start)?;
+                let last = *stands.get(&(end - 1))?;
+                // Nothing cut from inside it.
+                if (start..end).any(|index| !stands.contains_key(&index)) {
+                    return None;
+                }
+                from..last + chars[end - 1].1.len_utf8()
+            };
+            Some(use_)
+        })
+        .collect()
+}
+
 /// The id a room gives an occupant (XEP-0421).
 pub fn occupant_id(payloads: &[Element]) -> Option<&str> {
     payloads
@@ -924,6 +1029,45 @@ mod tests {
         )
         .unwrap();
         assert!(!other.message.own);
+    }
+
+    #[test]
+    fn a_custom_emoji_shows_in_the_text_and_is_no_attachment() {
+        let parsed = run(
+            "<message xmlns='jabber:client' type='chat' from='friend@example.org/a' id='m1'>
+               <body>hi :cat: !</body>
+               <markup xmlns='urn:xmpp:markup:0'>
+                 <span start='3' end='8'>
+                   <emoji xmlns='urn:xmpp:markup:emoji:0' name='cat'>
+                     <hash xmlns='urn:xmpp:hashes:2' algo='sha-256'>AQID</hash>
+                   </emoji>
+                 </span>
+               </markup>
+               <file-sharing xmlns='urn:xmpp:sfs:0' disposition='inline'>
+                 <file xmlns='urn:xmpp:file:metadata:0'>
+                   <media-type>image/png</media-type><name>cat.png</name><size>3</size>
+                   <hash xmlns='urn:xmpp:hashes:2' algo='sha-256'>AQID</hash>
+                 </file>
+                 <sources xmlns='urn:xmpp:sfs:0'>
+                   <url-data xmlns='http://jabber.org/protocol/url-data'
+                             target='https://up.example.org/cat.png'/>
+                 </sources>
+               </file-sharing>
+             </message>",
+        )
+        .unwrap();
+        assert_eq!(parsed.message.body, "hi :cat: !");
+        assert!(parsed.message.attachment.is_none());
+        let formatted = parsed.message.formatted.unwrap();
+        assert_eq!(
+            formatted.emoticon_keys().collect::<Vec<_>>(),
+            ["sticker-010203"]
+        );
+        assert_eq!(parsed.emoji_pictures.len(), 1);
+        assert_eq!(
+            parsed.emoji_pictures[0].1.url,
+            "https://up.example.org/cat.png"
+        );
     }
 
     #[test]
