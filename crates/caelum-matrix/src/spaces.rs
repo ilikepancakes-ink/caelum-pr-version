@@ -388,7 +388,12 @@ impl Session {
         });
     }
 
-    pub(crate) async fn join(&mut self, target: String, via: &[String]) -> Result<()> {
+    pub(crate) async fn join(
+        &mut self,
+        target: String,
+        via: &[String],
+        reason: Option<String>,
+    ) -> Result<()> {
         let target = <&RoomOrAliasId>::try_from(target.trim())
             .map_err(|_| anyhow!("not a room ID or alias: {target}"))?;
         // A room listed in a space joins through the servers the
@@ -401,7 +406,7 @@ impl Session {
             // requests refuses that too, and the join's error says
             // why.
             Err(e) if e.client_api_error_kind() == Some(&ErrorKind::Forbidden) => {
-                match self.client.knock(target.to_owned(), None, via).await {
+                match self.client.knock(target.to_owned(), reason, via).await {
                     Ok(room) => {
                         self.ctx.events.send(BackendEvent::Done(
                             "Asked to join. You can read and write there once a \

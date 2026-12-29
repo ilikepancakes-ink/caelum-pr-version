@@ -79,13 +79,16 @@ impl Session {
                 let jid = BareJid::new(&conversation.0)?;
                 self.answer_notification(jid, Some(body)).await?;
             }
-            ConversationCommand::LeaveConversation(id) => {
-                let room = BareJid::new(&id.0)?;
+            ConversationCommand::LeaveConversation {
+                conversation,
+                reason,
+            } => {
+                let room = BareJid::new(&conversation.0)?;
                 if self.is_invitation(&room) {
                     return self.answer_invitation(room, false).await;
                 }
                 self.require_room(&room)?;
-                self.leave_room(room.clone()).await?;
+                self.leave_room(room.clone(), reason).await?;
                 self.forget_messages(&room);
             }
             ConversationCommand::SetNotify {

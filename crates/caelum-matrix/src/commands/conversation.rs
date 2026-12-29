@@ -67,7 +67,10 @@ impl Session {
                 conversation,
                 accept,
             } => self.answer_invite(conversation, accept).await?,
-            ConversationCommand::LeaveConversation(id) => self.leave_conversation(id).await?,
+            ConversationCommand::LeaveConversation {
+                conversation,
+                reason,
+            } => self.leave_conversation(conversation, reason).await?,
             ConversationCommand::Search {
                 conversation,
                 query,
@@ -165,14 +168,18 @@ impl Session {
         Ok(())
     }
 
-    async fn leave_conversation(&mut self, id: ConversationId) -> Result<()> {
+    async fn leave_conversation(
+        &mut self,
+        id: ConversationId,
+        reason: Option<String>,
+    ) -> Result<()> {
         let room = self.room(&id)?;
         // The rooms it was upgraded from are left with it.
         let joined = with_predecessors(&room)
             .filter(|room| room.state() == RoomState::Joined)
             .collect::<Vec<_>>();
         // A rejected leave must keep the current subscriptions alive.
-        room.leave()
+        room.leave_with_reason(reason)
             .await
             .into_anyhow()
             .context("leaving the room")?;

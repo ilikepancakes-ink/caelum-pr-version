@@ -11,10 +11,11 @@ use gpui::{
 };
 
 use super::CaelumApp;
+use super::rooms::typed_reason;
 use crate::dialog::dialog;
 use crate::icons::{Icon, icon};
 use crate::theme::{Palette, Type as _};
-use crate::widgets::{ButtonKind, Face, avatar_or_image, button, selectable};
+use crate::widgets::{ButtonKind, Face, avatar_or_image, button, selectable, text_field};
 use crate::zoom::px;
 
 /// Who may join a room, to someone who is not in it.
@@ -36,6 +37,7 @@ impl CaelumApp {
     pub(super) fn render_room_preview(
         &self,
         palette: &Palette,
+        window: &Window,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         let chat = self.chat.read(cx);
@@ -162,6 +164,17 @@ impl CaelumApp {
         let joined = found
             .filter(|p| account.is_in(p))
             .map(|p| p.room.id.clone());
+        // Its members see why the user would like to join, if they decide.
+        let rule = found.and_then(|p| p.join_rule).filter(|_| joined.is_none());
+        let reason = match rule {
+            Some(JoinRule::Knock) => Some("Reason"),
+            Some(JoinRule::KnockRestricted) => Some("Reason, if you have to ask"),
+            _ => None,
+        };
+        let body = body.children(reason.map(|label| {
+            let input = &self.rooms.join_reason;
+            text_field("preview-reason", label, input, palette, window, cx)
+        }));
         let action = match (&joined, found) {
             (Some(_), _) => "Open",
             (None, Some(p)) if p.join_rule == Some(JoinRule::Knock) => "Ask to join",
@@ -179,7 +192,9 @@ impl CaelumApp {
                     this.open_known(id, window, cx);
                 }
                 None => {
-                    this.chat.update(cx, |chat, cx| chat.join_previewed(cx));
+                    let reason = typed_reason(&this.rooms.join_reason, cx);
+                    this.chat
+                        .update(cx, |chat, cx| chat.join_previewed(reason, cx));
                     this.wait_for_conversation(cx);
                 }
             }),

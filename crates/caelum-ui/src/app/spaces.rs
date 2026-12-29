@@ -17,7 +17,7 @@ use gpui_base::input::InputState;
 use super::add::AddBox;
 use super::info::render_topic;
 use super::page::{RoomsPage, member_count};
-use super::rooms::field_row;
+use super::rooms::{field_row, typed_reason};
 use super::{CaelumApp, choice_chip};
 use crate::icons::{Icon, icon};
 use crate::layout::{Edge as _, chip_row, row_gap};
@@ -357,22 +357,30 @@ impl CaelumApp {
             SpaceEdit::Order => {
                 hint("Everyone in the space sees this order. The star suggests a room to them.")
             }
-            SpaceEdit::Invite => field_row(
-                "space-invite",
-                "User ID",
-                &self.rooms.space_invite,
-                "Invite",
-                palette,
-                window,
-                cx,
-                |this, _, cx| this.submit_space_change(SpaceChange::Invite, cx),
-            )
-            .into_any_element(),
+            SpaceEdit::Invite => {
+                let input = &self.rooms.space_invite;
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(field_row(
+                        "space-invite",
+                        "User ID",
+                        input,
+                        "Invite",
+                        palette,
+                        window,
+                        cx,
+                        |this, _, cx| this.submit_space_change(SpaceChange::Invite, cx),
+                    ))
+                    .children(self.render_invite_reason(input, palette, window, cx))
+                    .into_any_element()
+            }
             SpaceEdit::Settings => self
                 .render_space_settings(space, palette, window, cx)
                 .into_any_element(),
             SpaceEdit::Leave => self
-                .render_leave_space(space, palette, cx)
+                .render_leave_space(space, palette, window, cx)
                 .into_any_element(),
         });
         let nothing = space.topic.is_none() && chips.is_empty() && form.is_none();
@@ -445,6 +453,7 @@ impl CaelumApp {
         &self,
         space: &Space,
         palette: &Palette,
+        window: &Window,
         cx: &Context<Self>,
     ) -> gpui::Div {
         div()
@@ -457,6 +466,7 @@ impl CaelumApp {
                     .text_color(palette.foreground)
                     .child(format!("Leave {}? You stay in its rooms.", space.name)),
             )
+            .child(self.render_leave_reason(palette, window, cx))
             .child(
                 div()
                     .flex()
@@ -619,8 +629,12 @@ impl CaelumApp {
                 fill(&self.rooms.space_name, name, false);
                 fill(&self.rooms.space_topic, topic, false);
             }
-            SpaceEdit::Invite => fill(&self.rooms.space_invite, String::new(), true),
-            SpaceEdit::Rooms | SpaceEdit::Order | SpaceEdit::Leave => {}
+            SpaceEdit::Invite => {
+                fill(&self.rooms.invite_reason, String::new(), false);
+                fill(&self.rooms.space_invite, String::new(), true);
+            }
+            SpaceEdit::Leave => fill(&self.rooms.leave_reason, String::new(), false),
+            SpaceEdit::Rooms | SpaceEdit::Order => {}
         }
         self.chat
             .update(cx, |chat, cx| chat.toggle_space_edit(edit, cx));
@@ -662,10 +676,15 @@ impl CaelumApp {
                 RoomCommand::Invite {
                     conversation,
                     address,
+                    reason: typed_reason(&self.rooms.invite_reason, cx),
                 }
                 .into()
             }
-            SpaceChange::Leave => ConversationCommand::LeaveConversation(conversation).into(),
+            SpaceChange::Leave => ConversationCommand::LeaveConversation {
+                conversation,
+                reason: typed_reason(&self.rooms.leave_reason, cx),
+            }
+            .into(),
         };
         // The settings stay, for what else is typed there.
         let done = matches!(change, SpaceChange::Invite | SpaceChange::Leave);

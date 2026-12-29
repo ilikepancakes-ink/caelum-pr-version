@@ -37,6 +37,8 @@ The changes to the code, marked "Caelum patch" in the source:
 - Sliding sync asks for message retention (MSC1763) as `m.room.retention` too,
   the only name Synapse has for it. Upstream only asks for
   `org.matrix.msc1763.retention`, so it misses what a room set long ago.
+- `Room::leave_with_reason` and `Room::invite_user_by_id_with_reason` say why
+  the user leaves or invites someone.
 
 The integration tests are left out, and with them their entry in `Cargo.toml`.
 

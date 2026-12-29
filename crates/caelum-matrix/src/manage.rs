@@ -169,10 +169,15 @@ impl Session {
         Ok(())
     }
 
-    pub(crate) async fn invite(&self, conversation: &ConversationId, address: &str) -> Result<()> {
+    pub(crate) async fn invite(
+        &self,
+        conversation: &ConversationId,
+        address: &str,
+        reason: Option<String>,
+    ) -> Result<()> {
         let room = self.room(conversation)?;
         let user = user_id(address)?;
-        room.invite_user_by_id(&user)
+        room.invite_user_by_id_with_reason(&user, reason)
             .await
             .into_anyhow()
             .with_context(|| format!("inviting {user}"))?;

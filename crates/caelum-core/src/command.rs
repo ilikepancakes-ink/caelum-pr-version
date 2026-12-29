@@ -220,7 +220,11 @@ pub enum ConversationCommand {
     /// Leave a group conversation, and stop joining it on other devices
     /// (XMPP bookmarks). The server need not keep it for the user (where
     /// [`Capabilities::forgets_left_rooms`](crate::Capabilities::forgets_left_rooms)).
-    LeaveConversation(ConversationId),
+    LeaveConversation {
+        conversation: ConversationId,
+        /// What those who stay are told.
+        reason: Option<String>,
+    },
     /// Join a conversation the user was invited to, or decline.
     AnswerInvite {
         conversation: ConversationId,
@@ -482,6 +486,8 @@ pub enum RoomCommand {
         target: String,
         /// Servers to reach it through (Matrix).
         via: Vec<String>,
+        /// What its members are told if it takes requests to join (Matrix).
+        reason: Option<String>,
     },
     /// What there is to know about a room before joining it, by its id or
     /// alias; answered by `RoomPreview`. Only where
@@ -569,6 +575,8 @@ pub enum RoomCommand {
     Invite {
         conversation: ConversationId,
         address: String,
+        /// What they are told along with it.
+        reason: Option<String>,
     },
     /// Rename a room, or a contact in the roster (XMPP).
     Rename {

@@ -445,7 +445,7 @@
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0249.html"/>
         <xmpp:status>partial</xmpp:status>
         <xmpp:since>0.1.0</xmpp:since>
-        <xmpp:note xml:lang="en">Received invitations can be accepted or declined; sent when inviting people to rooms</xmpp:note>
+        <xmpp:note xml:lang="en">Received invitations can be accepted or declined; sent when inviting people to rooms; with a reason</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
     <implements>

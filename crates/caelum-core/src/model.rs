@@ -879,6 +879,8 @@ pub struct Member {
     /// The room says that they are there to serve it, as bots and bridges
     /// are, rather than to talk (Matrix, MSC4171).
     pub serves: bool,
+    /// Why they ask to join, or were banned, as [`given_reason`] (Matrix).
+    pub reason: Option<String>,
 }
 
 impl Member {
@@ -952,6 +954,23 @@ pub struct Invite {
     pub inviter: Option<String>,
     /// The sender's address (Matrix user ID or JID), when known.
     pub inviter_address: Option<String>,
+    /// What they wrote along with it, as [`given_reason`]. Anyone can write
+    /// anything there, so it shows only once the user asks for it.
+    pub reason: Option<String>,
+}
+
+/// The most characters of a reason that are kept.
+const LONGEST_REASON: usize = 500;
+
+/// A reason that someone typed or sent, if it says anything: without the
+/// space around it, and cut where it is very long.
+pub fn given_reason(text: &str) -> Option<String> {
+    let text = text.trim();
+    match text.char_indices().nth(LONGEST_REASON) {
+        _ if text.is_empty() => None,
+        Some((cut, _)) => Some(format!("{}…", text[..cut].trim_end())),
+        None => Some(text.to_owned()),
+    }
 }
 
 impl Conversation {
@@ -2558,6 +2577,15 @@ impl VerificationStage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reasons_say_something_and_end() {
+        assert_eq!(given_reason(" \n "), None);
+        assert_eq!(given_reason(" Too loud\n").as_deref(), Some("Too loud"));
+        let long = given_reason(&"ä".repeat(LONGEST_REASON + 1)).unwrap();
+        assert_eq!(long.chars().count(), LONGEST_REASON + 1);
+        assert!(long.ends_with("ä…"));
+    }
 
     #[test]
     fn members_matching_the_start_of_their_name_come_first() {

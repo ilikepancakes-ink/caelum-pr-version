@@ -21,9 +21,10 @@ impl Session {
             RoomCommand::Invite {
                 conversation,
                 address,
+                reason,
             } => {
                 let room = BareJid::new(&conversation.0)?;
-                self.invite_to_room(&room, &address).await?
+                self.invite_to_room(&room, &address, reason).await?
             }
             RoomCommand::Rename { conversation, name } => {
                 self.rename(&BareJid::new(&conversation.0)?, &name).await?

@@ -152,6 +152,12 @@ fn member(m: &matrix_sdk::room::RoomMember, serving: &BTreeSet<OwnedUserId>) -> 
         },
         only_reads: false,
         serves: serving.contains(m.user_id()),
+        reason: match m.membership() {
+            MembershipState::Ban | MembershipState::Knock => {
+                m.event().reason().and_then(caelum_core::given_reason)
+            }
+            _ => None,
+        },
     }
 }
 

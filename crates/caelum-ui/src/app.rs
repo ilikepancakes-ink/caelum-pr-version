@@ -494,14 +494,17 @@ impl CaelumApp {
         if value.is_empty() && detail != Detail::Topic {
             return;
         }
+        let reason = rooms::typed_reason(&self.rooms.invite_reason, cx);
         self.chat.update(cx, |chat, _| match detail {
             Detail::Name => chat.rename(value),
             Detail::Nickname => chat.set_nickname(value),
             Detail::Topic => chat.set_topic(value),
-            Detail::Invite => chat.invite(value),
+            Detail::Invite => chat.invite(value, reason),
         });
         if detail == Detail::Invite {
-            input.update(cx, |s, cx| s.set_value("", window, cx));
+            for input in [&input, &self.rooms.invite_reason] {
+                input.update(cx, |s, cx| s.set_value("", window, cx));
+            }
         }
         cx.notify();
     }
@@ -830,7 +833,7 @@ impl CaelumApp {
                     .children(room_settings)
                     .children(self.render_why_dialog(&palette, window, cx))
                     .children(self.render_room_form(&palette, window, cx))
-                    .children(self.render_room_preview(&palette, cx))
+                    .children(self.render_room_preview(&palette, window, cx))
                     .children(self.render_person_preview(&palette, cx))
                     .children(self.render_revisions(&palette, cx))
                     .children(self.render_add_box(&palette, window, cx))

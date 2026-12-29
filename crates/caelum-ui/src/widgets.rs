@@ -1299,8 +1299,11 @@ pub fn bare_text_field(
     } else {
         palette.ring
     };
+    let id = id.into();
+    let name = id.to_string();
     div()
         .relative()
+        .debug_selector(|| name)
         .when(focused, |d| d.child(note_focused_field()))
         .child(
             InputBase::new(id)

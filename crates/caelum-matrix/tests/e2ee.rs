@@ -740,6 +740,7 @@ async fn reactions_replies_typing_and_read_receipts() {
     anemo.handle.send(RoomCommand::Join {
         target: id.0.clone(),
         via: Vec::new(),
+        reason: None,
     });
     expect_listed(&anemo, "joined", &id, Some(&|c| c.invite.is_none())).await;
     room.send(RoomMessageEventContent::text_plain("hello"))
@@ -938,6 +939,7 @@ async fn a_room_shows_its_messages_from_a_day_on() {
     anemo.handle.send(RoomCommand::Join {
         target: id.0.clone(),
         via: Vec::new(),
+        reason: None,
     });
     let joined = |c: &caelum_core::Conversation| c.invite.is_none();
     expect_listed(&anemo, "the room", &id, Some(&joined)).await;
@@ -1377,6 +1379,7 @@ async fn a_public_room_is_read_without_joining_it() {
     anemo.handle.send(RoomCommand::Join {
         target: id.0.clone(),
         via: Vec::new(),
+        reason: None,
     });
     assert_eq!(anemo.ready("joined").await, id);
     let joined = |c: &caelum_core::Conversation| c.joined();
@@ -1444,6 +1447,7 @@ async fn threads_keep_their_replies_apart() {
     anemo.handle.send(RoomCommand::Join {
         target: id.0.clone(),
         via: Vec::new(),
+        reason: None,
     });
     expect_listed(&anemo, "joined", &id, Some(&|c| c.invite.is_none())).await;
     let root_event = room
@@ -1667,6 +1671,7 @@ async fn edit_and_delete_own_messages() {
     anemo.handle.send(RoomCommand::Join {
         target: id.0.clone(),
         via: Vec::new(),
+        reason: None,
     });
     expect_listed(&anemo, "joined", &id, Some(&|c| c.invite.is_none())).await;
     anemo
@@ -1805,6 +1810,7 @@ async fn the_room_list_shows_each_rooms_latest_message() {
     anemo.handle.send(RoomCommand::Join {
         target: id.0.clone(),
         via: Vec::new(),
+        reason: None,
     });
     expect_preview(&anemo, &id, &me, " joined").await;
 
@@ -1912,6 +1918,7 @@ async fn rooms_shared_with_someone_are_listed() {
     anemo.handle.send(RoomCommand::Join {
         target: room_id.0.clone(),
         via: Vec::new(),
+        reason: None,
     });
     assert_eq!(anemo.ready("joined the garden").await, room_id);
 
@@ -2005,6 +2012,7 @@ async fn custom_emoji_and_stickers_from_the_rooms_pack() {
     anemo.handle.send(RoomCommand::Join {
         target: id.0.clone(),
         via: Vec::new(),
+        reason: None,
     });
     assert_eq!(anemo.ready("joined the room").await, id);
     anemo
@@ -2223,6 +2231,7 @@ async fn places_are_shared() {
     anemo.handle.send(RoomCommand::Join {
         target: id.0.clone(),
         via: Vec::new(),
+        reason: None,
     });
     assert_eq!(anemo.ready("joined the room").await, id);
     anemo
@@ -2377,6 +2386,7 @@ async fn the_user_shares_where_they_go() {
     anemo.handle.send(RoomCommand::Join {
         target: id.0.clone(),
         via: Vec::new(),
+        reason: None,
     });
     assert_eq!(anemo.ready("joined the room").await, id);
     anemo
@@ -2664,6 +2674,7 @@ async fn send_and_fetch_files() {
     anemo.handle.send(RoomCommand::Join {
         target: room_id.0.clone(),
         via: Vec::new(),
+        reason: None,
     });
     expect_listed(&anemo, "joined", &room_id, Some(&|c| c.invite.is_none())).await;
     anemo
@@ -3066,6 +3077,7 @@ async fn forwarding_stickers_and_polls() {
     anemo.handle.send(RoomCommand::Join {
         target: from.0.clone(),
         via: Vec::new(),
+        reason: None,
     });
     assert_eq!(anemo.ready("joined").await, from);
     anemo.handle.send(RoomCommand::CreateRoom {
@@ -3186,6 +3198,7 @@ async fn hidden_files_are_not_named() {
     anemo.handle.send(RoomCommand::Join {
         target: id.0.clone(),
         via: Vec::new(),
+        reason: None,
     });
     expect_listed(&anemo, "joined", &id, Some(&|c| c.invite.is_none())).await;
 
@@ -3460,6 +3473,7 @@ async fn the_first_message_in_a_joined_room_is_encrypted() {
             false => anemo.handle.send(RoomCommand::Join {
                 target: id.0.clone(),
                 via: Vec::new(),
+                reason: None,
             }),
         }
         anemo.handle.send(MessageCommand::SendText {
@@ -3538,6 +3552,7 @@ async fn videos_show_before_they_play() {
     anemo.handle.send(RoomCommand::Join {
         target: id.0.clone(),
         via: Vec::new(),
+        reason: None,
     });
     anemo.ready("joined the room").await;
     anemo
@@ -3727,6 +3742,7 @@ async fn encrypted_messages_bring_link_previews() {
     anemo.handle.send(RoomCommand::Join {
         target: id.0.clone(),
         via: Vec::new(),
+        reason: None,
     });
     anemo.ready("joined the room").await;
     anemo
@@ -3891,6 +3907,7 @@ async fn a_message_waits_for_its_link_preview() {
     anemo.handle.send(RoomCommand::Join {
         target: id.0.clone(),
         via: Vec::new(),
+        reason: None,
     });
     anemo.ready("joined the room").await;
     expect_listed(&anemo, "encryption", &id, Some(&|c| c.encrypted)).await;
@@ -4162,7 +4179,10 @@ async fn invitations_and_direct_chats() {
     // Bob leaves the direct chat; it is gone from his list.
     bob_anemo
         .handle
-        .send(ConversationCommand::LeaveConversation(room.clone()));
+        .send(ConversationCommand::LeaveConversation {
+            conversation: room.clone(),
+            reason: None,
+        });
     expect_listed(&bob_anemo, "the left chat gone", &room, None).await;
 
     alice_anemo.stop().await;
@@ -4199,9 +4219,10 @@ async fn a_left_room_is_forgotten() {
     let named = |c: &caelum_core::Conversation| c.name == "Book club";
     expect_listed(&anemo, "the room", &listed, Some(&named)).await;
     assert!(readable(&old).await && readable(&new).await);
-    anemo
-        .handle
-        .send(ConversationCommand::LeaveConversation(listed.clone()));
+    anemo.handle.send(ConversationCommand::LeaveConversation {
+        conversation: listed.clone(),
+        reason: None,
+    });
     expect_listed(&anemo, "the left room gone", &listed, None).await;
     for room in [&old, &new] {
         let mut left = 20;
@@ -4307,6 +4328,7 @@ async fn strangers_cannot_invite_or_show_pictures_where_the_user_forbids_it() {
     anemo.handle.send(RoomCommand::Join {
         target: public.0.clone(),
         via: Vec::new(),
+        reason: None,
     });
     for (show, in_private, in_public) in [
         (ShowPictures::InPrivateRooms, false, true),
@@ -4416,6 +4438,7 @@ async fn lists_say_whom_to_keep_away_from() {
     anemo.handle.send(RoomCommand::Join {
         target: id.0.clone(),
         via: Vec::new(),
+        reason: None,
     });
     assert_eq!(anemo.ready("the square").await, id);
     let joined = |c: &caelum_core::Conversation| c.joined();
@@ -5670,6 +5693,7 @@ async fn followed_threads_notify() {
     anemo.handle.send(RoomCommand::Join {
         target: id.0.clone(),
         via: Vec::new(),
+        reason: None,
     });
     expect_listed(&anemo, "joined", &id, Some(&|c| c.invite.is_none())).await;
     let root = room
@@ -5777,6 +5801,7 @@ async fn polls_by_their_stable_name_are_shown_and_answered() {
     anemo.handle.send(RoomCommand::Join {
         target: id.0.clone(),
         via: Vec::new(),
+        reason: None,
     });
     expect_listed(&anemo, "joined", &id, Some(&|c| c.invite.is_none())).await;
 
@@ -6214,6 +6239,7 @@ async fn creating_and_managing_group_rooms() {
     alice_anemo.handle.send(RoomCommand::Invite {
         conversation: room.clone(),
         address: carol_id.clone(),
+        reason: None,
     });
     expect_listed(
         &carol_anemo,
@@ -6246,6 +6272,7 @@ async fn creating_and_managing_group_rooms() {
     carol_anemo.handle.send(RoomCommand::Join {
         target: open.0.clone(),
         via: Vec::new(),
+        reason: None,
     });
     carol_anemo
         .expect("joined the public room", |e| match e {
@@ -6563,6 +6590,7 @@ async fn members_of_a_space_join_its_rooms() {
     bob_anemo.handle.send(RoomCommand::Join {
         target: room.0.clone(),
         via: Vec::new(),
+        reason: None,
     });
     assert_eq!(bob_anemo.ready("joined without an invitation").await, room);
 
@@ -6667,6 +6695,7 @@ async fn asking_to_join_a_room() {
     bob_anemo.handle.send(RoomCommand::Join {
         target: room.0.clone(),
         via: Vec::new(),
+        reason: None,
     });
     bob_anemo
         .expect("the join refused", |e| match e {
@@ -6692,6 +6721,7 @@ async fn asking_to_join_a_room() {
     bob_anemo.handle.send(RoomCommand::Join {
         target: room.0.clone(),
         via: Vec::new(),
+        reason: Some("I have the tools".into()),
     });
     bob_anemo
         .expect("asked to join", |e| match e {
@@ -6711,7 +6741,9 @@ async fn asking_to_join_a_room() {
         .handle
         .send(RoomCommand::ListMembers(room.clone()));
     expect_member(&alice_anemo, "Bob asking", &room, &bob_id, |m| {
-        m.is_some_and(|m| m.membership == Membership::Knocking)
+        m.is_some_and(|m| {
+            m.membership == Membership::Knocking && m.reason.as_deref() == Some("I have the tools")
+        })
     })
     .await;
 
@@ -6719,6 +6751,7 @@ async fn asking_to_join_a_room() {
     alice_anemo.handle.send(RoomCommand::Invite {
         conversation: room.clone(),
         address: bob_id.clone(),
+        reason: Some("Bring them along".into()),
     });
     expect_member(&alice_anemo, "Bob invited", &room, &bob_id, |m| {
         m.is_some_and(|m| m.membership == Membership::Invited)
@@ -6728,7 +6761,10 @@ async fn asking_to_join_a_room() {
         &bob_anemo,
         "Bob's invitation",
         &room,
-        Some(&|c| !c.knocked && c.invite.is_some()),
+        Some(&|c| {
+            let reason = c.invite.as_ref().and_then(|i| i.reason.as_deref());
+            !c.knocked && reason == Some("Bring them along")
+        }),
     )
     .await;
     bob_anemo.handle.send(ConversationCommand::AnswerInvite {
@@ -6746,6 +6782,7 @@ async fn asking_to_join_a_room() {
     carol_anemo.handle.send(RoomCommand::Join {
         target: room.0.clone(),
         via: Vec::new(),
+        reason: None,
     });
     expect_listed(&carol_anemo, "Carol waiting", &room, Some(&|c| c.knocked)).await;
     alice_anemo
@@ -6770,6 +6807,7 @@ async fn asking_to_join_a_room() {
     carol_anemo.handle.send(RoomCommand::Join {
         target: room.0.clone(),
         via: Vec::new(),
+        reason: None,
     });
     expect_listed(
         &carol_anemo,
@@ -6780,8 +6818,27 @@ async fn asking_to_join_a_room() {
     .await;
     carol_anemo
         .handle
-        .send(ConversationCommand::LeaveConversation(room.clone()));
+        .send(ConversationCommand::LeaveConversation {
+            conversation: room.clone(),
+            reason: None,
+        });
     expect_listed(&carol_anemo, "Carol's request taken back", &room, None).await;
+
+    // Bob leaves, and says why.
+    bob_anemo
+        .handle
+        .send(ConversationCommand::LeaveConversation {
+            conversation: room.clone(),
+            reason: Some("Too dusty".into()),
+        });
+    expect_listed(&bob_anemo, "the room left", &room, None).await;
+    let left = expect_timeline(&alice_anemo, "Bob leaving", &room, |messages| {
+        let changes = messages.iter().filter(|m| m.kind == MessageKind::Change);
+        let mut words = changes.map(|m| m.body.clone());
+        words.find(|words| words.contains("Too dusty"))
+    })
+    .await;
+    assert!(left.contains("left"), "{left}");
 
     for anemo in [alice_anemo, bob_anemo, carol_anemo] {
         anemo.stop().await;
@@ -8902,6 +8959,7 @@ async fn moderators_manage_members_addresses_and_access() {
     bob_anemo.handle.send(RoomCommand::Join {
         target: found.alias.clone().unwrap(),
         via: Vec::new(),
+        reason: None,
     });
     assert_eq!(bob_anemo.ready("joined").await, room);
 
@@ -8999,6 +9057,7 @@ async fn moderators_manage_members_addresses_and_access() {
     bob_anemo.handle.send(RoomCommand::Join {
         target: room.0.clone(),
         via: Vec::new(),
+        reason: None,
     });
     bob_anemo.ready("joined again").await;
     alice_anemo.handle.send(RoomCommand::Ban {
@@ -9022,6 +9081,7 @@ async fn moderators_manage_members_addresses_and_access() {
     bob_anemo.handle.send(RoomCommand::Join {
         target: room.0.clone(),
         via: Vec::new(),
+        reason: None,
     });
     bob_anemo.ready("joined after the ban").await;
 
@@ -9269,6 +9329,7 @@ async fn permissions_and_servers_of_a_room_are_shown_and_changed() {
     bob_anemo.handle.send(RoomCommand::Join {
         target: room.0.clone(),
         via: Vec::new(),
+        reason: None,
     });
     assert_eq!(bob_anemo.ready("the room joined").await, room);
 
@@ -9982,6 +10043,7 @@ async fn messages_past_the_rooms_lifetime_are_hidden() {
     anemo.handle.send(RoomCommand::Join {
         target: room_id.0.clone(),
         via: Vec::new(),
+        reason: None,
     });
     assert_eq!(anemo.ready("joined").await, room_id);
     anemo
@@ -10069,6 +10131,7 @@ async fn a_rooms_message_lifetime_changes() {
     anemo.handle.send(RoomCommand::Join {
         target: id.0.clone(),
         via: Vec::new(),
+        reason: None,
     });
     assert_eq!(anemo.ready("joined").await, id);
     anemo
@@ -10170,6 +10233,7 @@ async fn large_files_follow_their_messages() {
         anemo.handle.send(RoomCommand::Join {
             target: id.0.clone(),
             via: Vec::new(),
+            reason: None,
         });
         assert_eq!(anemo.ready("joined").await, id);
         rooms.push((room, id));
@@ -10363,6 +10427,7 @@ async fn links_lead_to_rooms_and_to_messages_in_their_threads() {
     anemo.handle.send(RoomCommand::Join {
         target: target.clone(),
         via: via.clone(),
+        reason: None,
     });
     let id = anemo.ready("joined by the link").await;
     assert_eq!(id, before.room.id);

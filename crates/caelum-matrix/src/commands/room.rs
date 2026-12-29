@@ -42,7 +42,8 @@ impl Session {
             RoomCommand::Invite {
                 conversation,
                 address,
-            } => self.invite(&conversation, &address).await?,
+                reason,
+            } => self.invite(&conversation, &address, reason).await?,
             RoomCommand::Rename { conversation, name } => self.rename(&conversation, &name).await?,
             RoomCommand::SetTopic {
                 conversation,
@@ -61,7 +62,11 @@ impl Session {
                 Some(listing) if more && listing.space == space => listing.more(),
                 _ => self.list_space(space).await?,
             },
-            RoomCommand::Join { target, via } => self.join(target, &via).await?,
+            RoomCommand::Join {
+                target,
+                via,
+                reason,
+            } => self.join(target, &via, reason).await?,
             RoomCommand::FetchSettingsForm(conversation) => {
                 self.fetch_permissions(conversation).await?
             }

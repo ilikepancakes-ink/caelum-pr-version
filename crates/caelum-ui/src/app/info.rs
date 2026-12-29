@@ -22,6 +22,7 @@ use gpui::{
     prelude::FluentBuilder as _,
 };
 
+use super::rooms::typed_reason;
 use super::{CaelumApp, Detail, Panel, SIDE_WIDTH, SideTab, action_chip};
 use crate::icons::{Icon, icon};
 use crate::motion::HoverFadeExt as _;
@@ -342,7 +343,7 @@ impl CaelumApp {
                     .children(pinned)
                     .children(self.render_own_name(info, window, cx))
                     .children(self.render_info_account(info, cx))
-                    .children(self.render_danger(info, cx))
+                    .children(self.render_danger(info, window, cx))
                     .child(div().h(px(24.)))
                     .child(self.info_keep.apply(keyboard)),
             )
@@ -741,7 +742,7 @@ impl CaelumApp {
     /// Leaving, or dropping the contact, which ask first; and telling the
     /// server's administrators about the room or the person, or not hearing
     /// from the person any more.
-    fn render_danger(&self, info: &Info, cx: &Context<Self>) -> Option<gpui::Div> {
+    fn render_danger(&self, info: &Info, window: &Window, cx: &Context<Self>) -> Option<gpui::Div> {
         let leaves = self.can_leave(info.conversation, cx);
         let can_leave = leaves || info.details.is_some_and(|d| d.can_remove);
         if !can_leave && !info.reportable() {
@@ -761,7 +762,7 @@ impl CaelumApp {
             .border_t_1()
             .border_color(info.palette.border);
         Some(if confirming {
-            zone.child(self.render_leave_question(info, cx))
+            zone.child(self.render_leave_question(info, window, cx))
         } else {
             zone.children(self.render_report_actions(info, cx))
                 .when(can_leave, |zone| zone.child(self.render_leave(info, cx)))
@@ -769,7 +770,7 @@ impl CaelumApp {
     }
 
     /// Asks before leaving, or dropping the contact.
-    fn render_leave_question(&self, info: &Info, cx: &Context<Self>) -> gpui::Div {
+    fn render_leave_question(&self, info: &Info, window: &Window, cx: &Context<Self>) -> gpui::Div {
         let conversation = info.conversation;
         let palette = info.palette;
         let leaves = self.can_leave(conversation, cx);
@@ -795,6 +796,7 @@ impl CaelumApp {
                     .text_color(palette.foreground)
                     .child(question),
             )
+            .children(leaves.then(|| self.render_leave_reason(palette, window, cx)))
             .child(
                 div()
                     .flex()
@@ -823,9 +825,10 @@ impl CaelumApp {
                                 this.open.confirm_leave = false;
                                 this.open.confirm_remove = false;
                                 this.open.show_details = false;
+                                let reason = typed_reason(&this.rooms.leave_reason, cx);
                                 this.chat.update(cx, |chat, _| {
                                     if leaves {
-                                        chat.leave_conversation()
+                                        chat.leave_conversation(reason)
                                     } else {
                                         chat.remove_contact()
                                     }

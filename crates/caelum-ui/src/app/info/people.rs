@@ -296,7 +296,9 @@ impl CaelumApp {
                     .text_color(palette.muted_foreground)
                     .child(text)
             });
+        let reason = self.render_invite_reason(&self.fields.invite, palette, window, cx);
         std::iter::once(field.into_any_element())
+            .chain(reason)
             .chain(earlier.map(|e| e.into_any_element()))
             .chain(matches.into_iter().flatten().map(|m| m.into_any_element()))
             .collect()

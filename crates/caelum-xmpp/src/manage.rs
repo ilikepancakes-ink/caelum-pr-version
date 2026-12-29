@@ -452,13 +452,18 @@ impl Session {
             r.affiliation = Affiliation::Owner;
         }
         for jid in creation.invite {
-            self.invite_person(room, jid).await?;
+            self.invite_person(room, jid, None).await?;
         }
         Ok(())
     }
 
     /// Invites someone to a room the user is in.
-    pub(crate) async fn invite_to_room(&mut self, room: &BareJid, address: &str) -> Result<()> {
+    pub(crate) async fn invite_to_room(
+        &mut self,
+        room: &BareJid,
+        address: &str,
+        reason: Option<String>,
+    ) -> Result<()> {
         let jid = person(address)?;
         if jid == self.own {
             bail!("you are in the room already");
@@ -466,14 +471,19 @@ impl Session {
         if !self.rooms.get(room).is_some_and(|r| r.joined) {
             bail!("join the room before inviting people to it");
         }
-        self.invite_person(room, jid).await
+        self.invite_person(room, jid, reason).await
     }
 
     /// Invites someone to a joined room: a members-only room first makes
     /// them a member when the user may, or else passes the invitation on
     /// itself (XEP-0045 §7.8.2), which can make them one; any other room
     /// they can join with a direct invitation (XEP-0249).
-    async fn invite_person(&mut self, room: &BareJid, jid: BareJid) -> Result<()> {
+    async fn invite_person(
+        &mut self,
+        room: &BareJid,
+        jid: BareJid,
+        reason: Option<String>,
+    ) -> Result<()> {
         let Some(r) = self.rooms.get(room) else {
             return Ok(());
         };
@@ -498,6 +508,7 @@ impl Session {
                     MucIq::Membership {
                         room: room.clone(),
                         jid,
+                        reason,
                     },
                 )
                 .await;
@@ -509,20 +520,31 @@ impl Session {
                     .append(
                         Element::builder("invite", ns::MUC_USER)
                             .attr(xml_ncname!("to").into(), jid.as_str())
+                            .append_all(reason.map(|reason| {
+                                Element::builder("reason", ns::MUC_USER).append(reason)
+                            }))
                             .build(),
                     )
                     .build(),
             );
             return self.send(message.into()).await;
         }
-        self.send_direct_invitation(room, &jid).await
+        self.send_direct_invitation(room, &jid, reason).await
     }
 
-    async fn send_direct_invitation(&mut self, room: &BareJid, jid: &BareJid) -> Result<()> {
+    async fn send_direct_invitation(
+        &mut self,
+        room: &BareJid,
+        jid: &BareJid,
+        reason: Option<String>,
+    ) -> Result<()> {
         let mut x =
             Element::builder("x", NS_CONFERENCE).attr(xml_ncname!("jid").into(), room.as_str());
         if let Some(password) = self.rooms.get(room).and_then(|r| r.password.clone()) {
             x = x.attr(xml_ncname!("password").into(), password);
+        }
+        if let Some(reason) = reason {
+            x = x.attr(xml_ncname!("reason").into(), reason);
         }
         let mut message = XmppMessage::new(Some(Jid::from(jid.clone())));
         message.payloads.push(x.build());
@@ -534,6 +556,7 @@ impl Session {
         &mut self,
         room: BareJid,
         jid: BareJid,
+        why: Option<String>,
         result: Result<Option<Element>, StanzaError>,
     ) -> Result<()> {
         if let Err(e) = result {
@@ -550,7 +573,7 @@ impl Session {
         if added {
             self.member_joined(&room, &jid).await?;
         }
-        self.send_direct_invitation(&room, &jid).await
+        self.send_direct_invitation(&room, &jid, why).await
     }
 
     /// Renames a room (its configuration) or a contact (the roster).

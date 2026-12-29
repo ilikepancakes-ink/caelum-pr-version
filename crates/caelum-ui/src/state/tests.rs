@@ -459,6 +459,7 @@ fn a_joined_invitation_loads_its_history(cx: &mut TestAppContext) {
         invited.invite = Some(caelum_core::Invite {
             inviter: Some("Ana".into()),
             inviter_address: None,
+            reason: None,
         });
         let (id, commands) = chat.add_offline_account(
             Protocol::Matrix,
@@ -588,18 +589,19 @@ fn details_belong_to_the_open_conversation_and_changes_go_to_it(cx: &mut TestApp
         while commands.try_recv().is_ok() {}
         chat.rename("Allotment".into());
         chat.set_topic("Tomatoes".into());
-        chat.invite("juliet@example.net".into());
+        chat.invite("juliet@example.net".into(), Some("Peas".into()));
         let sent: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
         assert!(matches!(
             &sent[..],
             [
                 BackendCommand::Room(RoomCommand::Rename { conversation: a, name }),
                 BackendCommand::Room(RoomCommand::SetTopic { conversation: b, topic }),
-                BackendCommand::Room(RoomCommand::Invite { conversation: c, address }),
+                BackendCommand::Room(RoomCommand::Invite { conversation: c, address, reason }),
             ] if [a, b, c].iter().all(|c| **c == room)
                 && name == "Allotment"
                 && topic == "Tomatoes"
                 && address == "juliet@example.net"
+                && reason.as_deref() == Some("Peas")
         ));
     });
 }

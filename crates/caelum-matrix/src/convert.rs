@@ -38,31 +38,30 @@ use crate::spoiler;
 pub struct InviteInfo {
     pub inviter: Option<String>,
     pub inviter_address: Option<String>,
+    pub reason: Option<String>,
     /// The inviter marked it a direct chat.
     pub direct: bool,
 }
 
 impl InviteInfo {
     pub async fn of(room: &Room) -> Self {
-        let (inviter, inviter_address) = match room.invite_details().await {
-            Ok(invite) => (
-                Some(
-                    invite
-                        .inviter
-                        .map(|member| member.name().to_owned())
-                        .unwrap_or_else(|| invite.inviter_id.to_string()),
-                ),
-                Some(invite.inviter_id.to_string()),
-            ),
+        let direct = room.is_direct().await.unwrap_or(false);
+        let invite = match room.invite_details().await {
+            Ok(invite) => invite,
             Err(e) => {
                 log::warn!("invitation to {}: {e}", room.room_id());
-                (None, None)
+                return Self {
+                    direct,
+                    ..Default::default()
+                };
             }
         };
-        let direct = room.is_direct().await.unwrap_or(false);
+        let address = invite.inviter_id.to_string();
+        let name = invite.inviter.map(|member| member.name().to_owned());
         Self {
-            inviter,
-            inviter_address,
+            inviter: Some(name.unwrap_or_else(|| address.clone())),
+            inviter_address: Some(address),
+            reason: (invite.invitee.event().reason()).and_then(caelum_core::given_reason),
             direct,
         }
     }
@@ -133,6 +132,7 @@ pub fn conversation(
         c.invite = Some(Invite {
             inviter: invite.inviter,
             inviter_address: invite.inviter_address,
+            reason: invite.reason,
         });
     }
     c.last_message = preview.map(|p| p.line(c.kind));

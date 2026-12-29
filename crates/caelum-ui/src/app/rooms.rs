@@ -12,7 +12,7 @@ use crate::layout::{Edge as _, chip_row, reach, word_chip_row};
 use crate::zoom::px;
 use caelum_core::{
     ChatLink, Conversation, ConversationId, ConversationTag, Member, Membership, Message,
-    OWNER_POWER, ReportTarget, RoomSettings,
+    OWNER_POWER, Protocol, ReportTarget, RoomSettings,
 };
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _, IntoElement,
@@ -26,7 +26,7 @@ use super::{CaelumApp, action_chip};
 use crate::icons::{Icon, icon};
 use crate::motion::HoverFadeExt as _;
 use crate::theme::{Palette, Type as _};
-use crate::widgets::{ButtonKind, Tone, button, notice, text_field};
+use crate::widgets::{ButtonKind, Tone, button, notice, selectable, text_field};
 
 /// How long the user may pause typing an address before the user
 /// directory is asked.
@@ -71,7 +71,18 @@ pub(super) enum Why {
         message: String,
         sender: String,
     },
+    /// Asking to join the open room, which the user only reads, by its name.
+    Join(String),
 }
+
+/// What the reasons the user types are about: the open conversation, the
+/// room looked at before joining it, and the space being browsed.
+type ReasonsAbout = (
+    Option<caelum_core::AccountId>,
+    Option<ConversationId>,
+    Option<String>,
+    Option<ConversationId>,
+);
 
 /// What the details panel and dialogs for rooms keep between renders.
 pub(super) struct RoomUi {
@@ -85,6 +96,11 @@ pub(super) struct RoomUi {
     /// What the dialog that asks for a reason is about, while shown.
     pub why: Option<Why>,
     pub why_reason: Entity<InputState>,
+    /// Why the user invites someone, leaves, or would like to join.
+    pub invite_reason: Entity<InputState>,
+    pub leave_reason: Entity<InputState>,
+    pub join_reason: Entity<InputState>,
+    reasons_about: ReasonsAbout,
     /// What the user set in the room settings dialog.
     pub form: Option<super::room_form::RoomFormUi>,
     /// A new name for the space being browsed, and whom to invite to it.
@@ -112,6 +128,9 @@ impl RoomUi {
         let policy_server = new("policy.example.org", window, cx);
         let tag = new("Work, Family…", window, cx);
         let why_reason = new("What is wrong", window, cx);
+        let invite_reason = new("Optional", window, cx);
+        let leave_reason = new("Optional", window, cx);
+        let join_reason = new("Optional", window, cx);
         let space_name = new("Name", window, cx);
         let space_topic = new("What it is about", window, cx);
         let space_invite = new("@friend:example.org", window, cx);
@@ -121,6 +140,9 @@ impl RoomUi {
             &reason,
             &tag,
             &why_reason,
+            &invite_reason,
+            &leave_reason,
+            &join_reason,
             &space_name,
             &space_topic,
             &directory_query,
@@ -144,6 +166,10 @@ impl RoomUi {
             tag,
             why: None,
             why_reason,
+            invite_reason,
+            leave_reason,
+            join_reason,
+            reasons_about: ReasonsAbout::default(),
             form: None,
             space_name,
             space_topic,
@@ -204,6 +230,18 @@ impl RoomUi {
                     }
                 },
             ),
+            cx.subscribe_in(
+                &self.invite_reason,
+                window,
+                |this, _, event: &InputEvent, window, cx| {
+                    if let InputEvent::PressEnter { .. } = event {
+                        match this.chat.read(cx).space_rooms.is_some() {
+                            true => this.submit_space_change(SpaceChange::Invite, cx),
+                            false => this.submit_detail(super::Detail::Invite, window, cx),
+                        }
+                    }
+                },
+            ),
         ];
         for (input, change) in [
             (&self.space_name, SpaceChange::Name),
@@ -234,7 +272,55 @@ impl RoomUi {
     }
 }
 
+/// The reason typed in a field, if any.
+pub(super) fn typed_reason(input: &Entity<InputState>, cx: &gpui::App) -> Option<String> {
+    caelum_core::given_reason(&input.read(cx).value())
+}
+
 impl CaelumApp {
+    /// Empties the fields for reasons once they would be about another room.
+    pub(super) fn follow_reasons(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let chat = self.chat.read(cx);
+        let about = (
+            chat.active_account.clone(),
+            chat.active_conversation.clone(),
+            chat.previewed.as_ref().map(|p| p.target.clone()),
+            chat.space_rooms.as_ref().map(|l| l.space.clone()),
+        );
+        if self.rooms.reasons_about == about {
+            return;
+        }
+        self.rooms.reasons_about = about;
+        for input in [
+            &self.rooms.invite_reason,
+            &self.rooms.leave_reason,
+            &self.rooms.join_reason,
+        ] {
+            if !input.read(cx).value().is_empty() {
+                input.update(cx, |input, cx| input.set_value("", window, cx));
+            }
+        }
+    }
+
+    /// The field for why the user invites the person whose address is typed
+    /// in `address`, once it looks like one.
+    pub(super) fn render_invite_reason(
+        &self,
+        address: &Entity<InputState>,
+        palette: &Palette,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let sign = match self.chat.read(cx).active()?.protocol {
+            Protocol::Matrix => ':',
+            Protocol::Xmpp => '@',
+        };
+        address.read(cx).value().contains(sign).then(|| {
+            let input = &self.rooms.invite_reason;
+            text_field("invite-reason", "Reason", input, palette, window, cx).into_any_element()
+        })
+    }
+
     /// Looks up what an address field holds in the user directory, once the
     /// user pauses typing.
     fn lookup_users(&mut self, input: Entity<InputState>, cx: &mut Context<Self>) {
@@ -392,10 +478,10 @@ impl CaelumApp {
         self.ask_why(why, window, cx);
     }
 
-    fn ask_why(&mut self, why: Why, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn ask_why(&mut self, why: Why, window: &mut Window, cx: &mut Context<Self>) {
         let hint = match why {
             Why::Report(..) => "What is wrong",
-            Why::Delete { .. } => "Optional",
+            Why::Delete { .. } | Why::Join(_) => "Optional",
         };
         self.rooms.why = Some(why);
         self.rooms.why_reason.update(cx, |input, cx| {
@@ -424,6 +510,7 @@ impl CaelumApp {
                 message_id,
                 reason: (!reason.is_empty()).then_some(reason),
             }),
+            Why::Join(_) => chat.join_visited(caelum_core::given_reason(&reason)),
         });
         self.rooms
             .why_reason
@@ -991,6 +1078,14 @@ impl CaelumApp {
                 );
             }
         }
+        // Why they ask to join, or were banned.
+        actions = actions.children(member.reason.clone().map(|reason| {
+            selectable("member-given-reason", format!("Reason: {reason}"))
+                .w_full()
+                .px_2()
+                .t_small()
+                .text_color(palette.foreground)
+        }));
         // Someone asking to join is let in with an invitation, or
         // declined by removing them, which they may ask again after.
         if member.membership == Membership::Knocking {
@@ -1013,6 +1108,7 @@ impl CaelumApp {
                         this.command(cx, |conversation| caelum_core::RoomCommand::Invite {
                             conversation,
                             address,
+                            reason: None,
                         });
                         this.open.member = None;
                     })),
@@ -1413,8 +1509,8 @@ impl CaelumApp {
         banners
     }
 
-    /// The dialog that asks why the user reports something, or deletes
-    /// someone else's message.
+    /// The dialog that asks why the user reports something, deletes someone
+    /// else's message, or would like to join a room.
     pub(super) fn render_why_dialog(
         &self,
         palette: &Palette,
@@ -1422,7 +1518,7 @@ impl CaelumApp {
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         let blocks = self.chat.read(cx).capabilities().blocks_on_server;
-        let (title, text, action) = match self.rooms.why.as_ref()? {
+        let (title, text, action, kind) = match self.rooms.why.as_ref()? {
             Why::Report(target, what) => (
                 match target {
                     ReportTarget::Message { .. } => "Report message".to_owned(),
@@ -1430,6 +1526,7 @@ impl CaelumApp {
                 },
                 report_text(target, what, blocks),
                 "Report",
+                ButtonKind::Danger,
             ),
             Why::Delete { sender, .. } => (
                 "Delete message".to_owned(),
@@ -1438,6 +1535,16 @@ impl CaelumApp {
                      everyone here sees it."
                 ),
                 "Delete",
+                ButtonKind::Danger,
+            ),
+            Why::Join(name) => (
+                "Ask to join".to_owned(),
+                format!(
+                    "The members of {name} decide whether to let you in. If you give a reason, \
+                     they see it."
+                ),
+                "Ask to join",
+                ButtonKind::Primary,
             ),
         };
         let overlay = div()
@@ -1499,7 +1606,7 @@ impl CaelumApp {
                             .child(button(
                                 "why-submit",
                                 action,
-                                ButtonKind::Danger,
+                                kind,
                                 palette,
                                 cx.listener(|this, _, window, cx| this.submit_why(window, cx)),
                             )),

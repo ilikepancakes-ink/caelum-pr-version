@@ -21,6 +21,7 @@ use gpui::{
 use super::{
     CaelumApp, MEMBERS_LAYOUT, MenuKind,
     header::{beside_title, title_lines},
+    rooms::{Why, typed_reason},
 };
 use crate::icons::{Icon, icon};
 use crate::layout::Edge as _;
@@ -29,7 +30,7 @@ use crate::theme::space;
 use crate::theme::{Palette, Type as _};
 use crate::widgets::{
     Button, ButtonKind, Tone, badge, button, button_inset, empty_state, icon_button_in, notice,
-    target_size,
+    target_size, text_field,
 };
 use crate::zoom;
 use crate::zoom::px;
@@ -59,12 +60,14 @@ impl CaelumApp {
         conversation: &Conversation,
         own_verified: bool,
         palette: &Palette,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         // The details, where they are open, ask themselves.
         let asked_in_details =
             self.open.show_details && self.open.tab == SideTab::Info && conversation.joined();
-        let (tone, mark, text, actions) = if self.open.confirm_leave && !asked_in_details {
+        let leaving = self.open.confirm_leave && !asked_in_details;
+        let (tone, mark, text, actions) = if leaving {
             (
                 Tone::Warning,
                 Icon::DoorOpen,
@@ -87,7 +90,9 @@ impl CaelumApp {
                         palette,
                         cx.listener(|this, _, _, cx| {
                             this.open.confirm_leave = false;
-                            this.chat.update(cx, |chat, _| chat.leave_conversation());
+                            let reason = typed_reason(&this.rooms.leave_reason, cx);
+                            this.chat
+                                .update(cx, |chat, _| chat.leave_conversation(reason));
                         }),
                     ),
                 ],
@@ -164,6 +169,24 @@ impl CaelumApp {
                 }
                 (None, false) => format!("You are invited to join {}.", conversation.name),
             };
+            // Strangers can write anything there, so the user asks for it.
+            let shown = self.open.shows_reason;
+            let text = match &invite.reason {
+                Some(reason) if shown => format!("{text} Their reason: {reason}"),
+                _ => text,
+            };
+            let reason = invite.reason.as_ref().filter(|_| !shown).map(|_| {
+                button(
+                    "invite-show-reason",
+                    "Show reason",
+                    ButtonKind::Outline,
+                    palette,
+                    cx.listener(|this, _, _, cx| {
+                        this.open.shows_reason = true;
+                        cx.notify();
+                    }),
+                )
+            });
             let block = self.refusable(conversation, cx).map(|_| {
                 button(
                     "invite-refuse",
@@ -176,7 +199,7 @@ impl CaelumApp {
                     }),
                 )
             });
-            let mut actions: Vec<_> = block.into_iter().collect();
+            let mut actions: Vec<_> = reason.into_iter().chain(block).collect();
             actions.extend([
                 button(
                     "invite-decline",
@@ -208,7 +231,8 @@ impl CaelumApp {
                     ButtonKind::Outline,
                     palette,
                     cx.listener(|this, _, _, cx| {
-                        this.chat.update(cx, |chat, _| chat.leave_conversation());
+                        this.chat
+                            .update(cx, |chat, _| chat.leave_conversation(None));
                     }),
                 )],
             )
@@ -278,16 +302,27 @@ impl CaelumApp {
         } else {
             return None;
         };
-        Some(
-            notice(
-                tone,
-                mark,
-                text,
-                actions.into_iter().map(|b| b.into_any_element()).collect(),
-                palette,
-            )
-            .into_any_element(),
-        )
+        let mut actions: Vec<_> = actions.into_iter().map(|b| b.into_any_element()).collect();
+        if leaving {
+            // The buttons stay side by side, under the field where it is
+            // narrow.
+            let field = self.render_leave_reason(palette, window, cx);
+            let field = div().flex_1().min_w(px(240.)).child(field);
+            let buttons = div().flex().items_end().gap_2().ml_auto().children(actions);
+            actions = vec![field.into_any_element(), buttons.into_any_element()];
+        }
+        Some(notice(tone, mark, text, actions, palette).into_any_element())
+    }
+
+    /// The field for why the user leaves.
+    pub(super) fn render_leave_reason(
+        &self,
+        palette: &Palette,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let input = &self.rooms.leave_reason;
+        text_field("leave-reason", "Reason", input, palette, window, cx).into_any_element()
     }
 
     /// Who sent the conversation's invitation, and their server if it is not
@@ -517,7 +552,7 @@ impl CaelumApp {
             .children(offline)
             .children(self.render_call_stage(cx))
             .children(self.render_ongoing_call(palette, cx))
-            .children(self.render_contact_banner(conversation, own_verified, palette, cx))
+            .children(self.render_contact_banner(conversation, own_verified, palette, window, cx))
             .children(self.render_identity_changes(conversation, own_verified, palette, cx))
             .children(self.render_live_share(palette, cx))
             .children(self.render_room_banners(room, palette, cx))
@@ -575,14 +610,20 @@ impl CaelumApp {
             Some(_) => "You are reading this room without being in it.",
             None => "You are reading this room without being in it. Only people invited can join.",
         };
+        let asks = visit.join_rule == Some(JoinRule::Knock);
         let join = join.map(|label| {
             button(
                 "visit-join",
                 label,
                 ButtonKind::Primary,
                 palette,
-                cx.listener(|this, _, _, cx| {
-                    this.chat.update(cx, |chat, _| chat.join_visited());
+                cx.listener(move |this, _, window, cx| {
+                    let chat = this.chat.read(cx);
+                    let name = chat.open_name().filter(|_| asks);
+                    match name {
+                        Some(name) => this.ask_why(Why::Join(name), window, cx),
+                        None => this.chat.update(cx, |chat, _| chat.join_visited(None)),
+                    }
                 }),
             )
             .into_any_element()

@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 use anyhow::{Result, anyhow};
 use caelum_core::{
     Conversation, ConversationId, ConversationKind, Invite, Member, Membership, NotifyLevel,
-    RoomEvent, best_members,
+    RoomEvent, best_members, given_reason,
 };
 use tokio_xmpp::jid::{BareJid, Jid};
 use tokio_xmpp::minidom::Element;
@@ -223,6 +223,7 @@ pub struct SavedRoom {
 pub struct Invitation {
     pub inviter: BareJid,
     pub password: Option<String>,
+    pub reason: Option<String>,
     /// Sent through the room (XEP-0045 §7.8.2), which can carry a decline.
     pub mediated: bool,
 }
@@ -261,7 +262,12 @@ pub enum MucIq {
         password: Option<Option<String>>,
     },
     /// Making someone a member of a room, to invite them once done.
-    Membership { room: BareJid, jid: BareJid },
+    Membership {
+        room: BareJid,
+        jid: BareJid,
+        /// Why they are invited, for the invitation that follows.
+        reason: Option<String>,
+    },
     /// Closing a room for everyone.
     Destroy(BareJid),
 }
@@ -557,6 +563,15 @@ pub fn message_real_jid(message: &XmppMessage) -> Option<BareJid> {
     occupant_item(&message.payloads).0
 }
 
+/// Leaves a room, which tells the others `why` (XEP-0045 §7.14).
+fn leaving(occupant: impl Into<Jid>, why: Option<String>) -> Presence {
+    let mut presence = Presence::unavailable().with_to(occupant.into());
+    if let Some(why) = why {
+        presence.set_status("", why);
+    }
+    presence
+}
+
 /// An invitation in a message, with the room it is to.
 fn parse_invitation(message: &XmppMessage) -> Option<(BareJid, Invitation)> {
     let from = message.from.as_ref()?;
@@ -567,6 +582,7 @@ fn parse_invitation(message: &XmppMessage) -> Option<(BareJid, Invitation)> {
             Invitation {
                 inviter: from.to_bare(),
                 password: x.attr("password").map(str::to_owned),
+                reason: x.attr("reason").and_then(given_reason),
                 mediated: false,
             },
         ));
@@ -576,7 +592,8 @@ fn parse_invitation(message: &XmppMessage) -> Option<(BareJid, Invitation)> {
         .iter()
         .filter(|p| p.is("x", ns::MUC_USER))
         .find_map(|p| MucUser::try_from(p.clone()).ok())?;
-    let inviter = user.invite?.from?.to_bare();
+    let invite = user.invite?;
+    let inviter = invite.from?.to_bare();
     let password = message
         .payloads
         .iter()
@@ -588,6 +605,7 @@ fn parse_invitation(message: &XmppMessage) -> Option<(BareJid, Invitation)> {
         Invitation {
             inviter,
             password,
+            reason: invite.reason.as_deref().and_then(given_reason),
             mediated: true,
         },
     ))
@@ -617,6 +635,7 @@ impl Session {
             conversation.invite = Some(Invite {
                 inviter: Some(self.contact_name(&invitation.inviter)),
                 inviter_address: Some(invitation.inviter.to_string()),
+                reason: invitation.reason.clone(),
             });
         }
         conversation
@@ -859,10 +878,10 @@ impl Session {
         self.join_presence(&jid).await
     }
 
-    /// Leaves a room here and in the bookmarks.
-    pub(crate) async fn leave_room(&mut self, jid: BareJid) -> Result<()> {
+    /// Leaves a room here and in the bookmarks, and tells the others `why`.
+    pub(crate) async fn leave_room(&mut self, jid: BareJid, why: Option<String>) -> Result<()> {
         let bookmarked = self.rooms.get(&jid).is_some_and(|r| r.bookmarked);
-        self.forget_room(&jid).await?;
+        self.forget_room(&jid, why).await?;
         if bookmarked {
             let id = self.next_id("bookmark");
             let iq = Iq::Set {
@@ -885,7 +904,7 @@ impl Session {
     }
 
     /// Leaves a room on this device only.
-    async fn forget_room(&mut self, jid: &BareJid) -> Result<()> {
+    async fn forget_room(&mut self, jid: &BareJid, why: Option<String>) -> Result<()> {
         let Some(room) = self.rooms.remove(jid) else {
             return Ok(());
         };
@@ -900,8 +919,7 @@ impl Session {
             )));
         if room.joined {
             let occupant = jid.with_resource_str(&room.nick)?;
-            self.send(Presence::unavailable().with_to(occupant).into())
-                .await?;
+            self.send(leaving(occupant, why).into()).await?;
         }
         Ok(())
     }
@@ -1186,7 +1204,7 @@ impl Session {
                             .events
                             .error(format!("{name} was closed by its owner{closed}"));
                     }
-                    return self.leave_room(bare).await;
+                    return self.leave_room(bare, None).await;
                 }
                 // Sent away (XEP-0045 §8.2, §9.1, §9.4, §10.2): the room
                 // goes here and, through the bookmark, on other devices.
@@ -1219,7 +1237,7 @@ impl Session {
                     self.ctx
                         .events
                         .error(format!("You were {how} {name}{reason}"));
-                    self.leave_room(bare).await?;
+                    self.leave_room(bare, None).await?;
                 }
             }
             PresenceType::Unavailable => {
@@ -1445,7 +1463,9 @@ impl Session {
                     .await?
             }
             MucIq::Destroy(room) => self.on_destroyed(room, result),
-            MucIq::Membership { room, jid } => self.on_membership(room, jid, result).await?,
+            MucIq::Membership { room, jid, reason } => {
+                self.on_membership(room, jid, reason, result).await?
+            }
             MucIq::Bookmark {
                 room,
                 item,
@@ -1508,7 +1528,7 @@ impl Session {
         for (jid, bookmarked, active) in local {
             if bookmarked {
                 log::info!("{}: {jid} left on another device", self.own);
-                self.forget_room(&jid).await?;
+                self.forget_room(&jid, None).await?;
             } else if active {
                 self.publish_bookmark(&jid, true).await?;
             }
@@ -1587,7 +1607,7 @@ impl Session {
         }
         for room in parse_retracted(items) {
             if self.rooms.get(&room).is_some_and(|r| r.bookmarked) {
-                self.forget_room(&room).await?;
+                self.forget_room(&room, None).await?;
             }
         }
         Ok(true)
@@ -1780,10 +1800,23 @@ mod tests {
     }
 
     #[test]
+    fn leaving_a_room_says_why() {
+        let occupant = Jid::new("club@conference.example.org/romeo").unwrap();
+        let status = |why: Option<&str>| {
+            let presence: Element = leaving(occupant.clone(), why.map(Into::into)).into();
+            assert_eq!(presence.attr("type"), Some("unavailable"));
+            let status = presence.get_child("status", "jabber:client");
+            status.map(|status| status.text())
+        };
+        assert_eq!(status(Some("Too loud")).as_deref(), Some("Too loud"));
+        assert_eq!(status(None), None);
+    }
+
+    #[test]
     fn invitations_are_read() {
         let direct: XmppMessage = "<message xmlns='jabber:client' from='juliet@example.org/phone' \
              to='romeo@example.org'><x xmlns='jabber:x:conference' \
-             jid='club@conference.example.org' password='secret'/></message>"
+             jid='club@conference.example.org' password='secret' reason=' Tea? '/></message>"
             .parse::<Element>()
             .unwrap()
             .try_into()
@@ -1792,6 +1825,7 @@ mod tests {
         assert_eq!(room.as_str(), "club@conference.example.org");
         assert_eq!(invitation.inviter.as_str(), "juliet@example.org");
         assert_eq!(invitation.password.as_deref(), Some("secret"));
+        assert_eq!(invitation.reason.as_deref(), Some("Tea?"));
         assert!(!invitation.mediated);
 
         let mediated: XmppMessage = "<message xmlns='jabber:client' \
@@ -1806,6 +1840,7 @@ mod tests {
         let (room, invitation) = parse_invitation(&mediated).unwrap();
         assert_eq!(room.as_str(), "club@conference.example.org");
         assert_eq!(invitation.inviter.as_str(), "juliet@example.org");
+        assert_eq!(invitation.reason.as_deref(), Some("Join us"));
         assert!(invitation.mediated);
 
         let plain: XmppMessage = "<message xmlns='jabber:client' from='juliet@example.org/phone' \

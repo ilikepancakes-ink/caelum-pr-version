@@ -68,7 +68,8 @@ spec features and MSCs one by one.
 - Create group rooms, private and encrypted or public, and invite people. The
   panel beside a room says what it is about and who is in it, with the bots
   and bridges apart where the room names them (MSC4171), and invites someone
-  where your power level allows.
+  where your power level allows. You can say why you invite someone, would like
+  to join or leave.
 - Markdown sending.
 - Mention people in a group chat by typing @ and picking them from its
   members; their clients notify them (`m.mentions`). `@room` mentions

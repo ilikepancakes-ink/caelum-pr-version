@@ -281,7 +281,13 @@ impl CaelumApp {
                 "row-leave-confirm",
                 Icon::DoorOpen,
                 "Leave",
-                self.row_action(ConversationCommand::LeaveConversation(id), cx),
+                self.row_action(
+                    ConversationCommand::LeaveConversation {
+                        conversation: id,
+                        reason: None,
+                    },
+                    cx,
+                ),
             ),
             MenuItem::action(
                 "row-leave-cancel",

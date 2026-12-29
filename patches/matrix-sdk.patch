@@ -550,10 +550,51 @@ index d1a37d5..3cc27f0 100644
  pub use error::{
      BeaconError, Error, HttpError, HttpResult, NotificationSettingsError, RefreshTokenError,
 diff --git a/src/room/mod.rs b/src/room/mod.rs
-index baf1d6a..82afa0d 100644
+index baf1d6a..bb205cf 100644
 --- a/src/room/mod.rs
 +++ b/src/room/mod.rs
-@@ -541,6 +541,18 @@ impl Room {
+@@ -414,7 +414,7 @@ impl Room {
+     /// Only invited and joined rooms can be left.
+     #[doc(alias = "reject_invitation")]
+     #[instrument(skip_all, fields(room_id = ?self.inner.room_id()))]
+-    async fn leave_impl(&self) -> (Result<()>, &Room) {
++    async fn leave_impl(&self, reason: Option<String>) -> (Result<()>, &Room) {
+         let state = self.state();
+         if state == RoomState::Left {
+             return (
+@@ -430,7 +430,9 @@ impl Room {
+         // declining the invite.
+         let should_forget = matches!(self.state(), RoomState::Invited);
+ 
+-        let request = leave_room::v3::Request::new(self.inner.room_id().to_owned());
++        // Caelum patch: with a reason.
++        let request =
++            assign!(leave_room::v3::Request::new(self.inner.room_id().to_owned()), { reason });
+         let response = self.client.send(request).await;
+ 
+         // The server can return with an error that is acceptable to ignore.
+@@ -478,6 +480,11 @@ impl Room {
+     /// current room fails to leave but will only warn if a predecessor fails to
+     /// leave.
+     pub async fn leave(&self) -> Result<()> {
++        self.leave_with_reason(None).await
++    }
++
++    /// Caelum patch: as [`Room::leave`], and tells those in the room why.
++    pub async fn leave_with_reason(&self, reason: Option<String>) -> Result<()> {
+         let mut rooms: Vec<Room> = vec![self.clone()];
+         let mut current_room = self;
+ 
+@@ -499,7 +506,7 @@ impl Room {
+             .iter()
+             .filter_map(|room| match room.state() {
+                 RoomState::Joined | RoomState::Invited | RoomState::Knocked => {
+-                    Some(room.leave_impl())
++                    Some(room.leave_impl(reason.clone()))
+                 }
+                 RoomState::Banned | RoomState::Left => None,
+             })
+@@ -541,6 +548,18 @@ impl Room {
          Ok(())
      }
  
@@ -572,7 +613,46 @@ index baf1d6a..82afa0d 100644
      /// Get the inner client saved in this room instance.
      ///
      /// Returns the client this room is part of.
-@@ -2575,7 +2587,10 @@ impl Room {
+@@ -2138,12 +2157,22 @@ impl Room {
+     /// * `user_id` - The `UserId` of the user to invite to the room.
+     #[instrument(skip_all)]
+     pub async fn invite_user_by_id(&self, user_id: &UserId) -> Result<()> {
++        self.invite_user_by_id_with_reason(user_id, None).await
++    }
++
++    /// Caelum patch: as [`Room::invite_user_by_id`], and tells them why.
++    #[instrument(skip_all)]
++    pub async fn invite_user_by_id_with_reason(
++        &self,
++        user_id: &UserId,
++        reason: Option<String>,
++    ) -> Result<()> {
+         #[cfg(feature = "e2e-encryption")]
+         if self.client.inner.enable_share_history_on_invite {
+             shared_room_history::share_room_history(self, user_id.to_owned()).await?;
+         }
+ 
+-        self.invite_user_by_id_without_sharing_history(user_id).await
++        self.send_invite(user_id, reason).await
+     }
+ 
+     /// Invite the specified user by `UserId` to this room, without sharing the
+@@ -2159,7 +2188,13 @@ impl Room {
+         &self,
+         user_id: &UserId,
+     ) -> Result<()> {
+-        let recipient = InvitationRecipient::UserId(InviteUserId::new(user_id.to_owned()));
++        self.send_invite(user_id, None).await
++    }
++
++    /// Caelum patch: split out of the above to take a reason.
++    async fn send_invite(&self, user_id: &UserId, reason: Option<String>) -> Result<()> {
++        let invited = assign!(InviteUserId::new(user_id.to_owned()), { reason });
++        let recipient = InvitationRecipient::UserId(invited);
+         let request = invite_user::v3::Request::new(self.room_id().to_owned(), recipient);
+         self.client.send(request).await?;
+ 
+@@ -2575,7 +2610,10 @@ impl Room {
      async fn share_room_key(&self) -> Result<()> {
          self.ensure_room_joined()?;
  

@@ -690,9 +690,15 @@ mod tests {
             preview: None,
         };
         assert!(command(&mut next, say).await.is_err());
-        command(&mut next, ConversationCommand::LeaveConversation(id))
-            .await
-            .unwrap();
+        command(
+            &mut next,
+            ConversationCommand::LeaveConversation {
+                conversation: id,
+                reason: None,
+            },
+        )
+        .await
+        .unwrap();
         next.save_messages();
         let (mut last, _rx) = next_run(next);
         last.load_messages(&room);

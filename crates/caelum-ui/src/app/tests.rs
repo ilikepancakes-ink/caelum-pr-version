@@ -2709,12 +2709,12 @@ fn a_link_to_a_room_shows_it_first_unless_the_user_is_in_it(cx: &mut TestAppCont
     );
     chat.update(&mut cx, |chat, cx| {
         assert_eq!(chat.active_conversation.as_ref(), Some(&a));
-        chat.join_previewed(cx);
+        chat.join_previewed(None, cx);
         assert!(chat.previewed.is_none());
     });
     assert!(matches!(
         &room_commands(&rx)[..],
-        [RoomCommand::Join { target, via }]
+        [RoomCommand::Join { target, via, .. }]
             if target == "#b:example.org" && *via == ["a.example"]
     ));
     // The message it is to shows once the user is in.
@@ -3205,7 +3205,7 @@ fn a_room_can_be_read_before_it_is_joined(cx: &mut TestAppContext) {
     apply(&mut cx, listed(&["!a:example.org"]));
     assert!(chat.read_with(&cx, |chat, _| chat.visits()));
     conversation_commands(&rx);
-    chat.update(&mut cx, |chat, _| chat.join_visited());
+    chat.update(&mut cx, |chat, _| chat.join_visited(None));
     assert!(matches!(
         &room_commands(&rx)[..],
         [RoomCommand::Join { target, .. }] if *target == cats.0
@@ -5235,7 +5235,8 @@ fn a_rows_menu_acts_on_it_without_opening_it(cx: &mut TestAppContext) {
     press(&mut cx, "row-leave-confirm");
     assert!(matches!(
         &conversation_commands(&rx)[..],
-        [ConversationCommand::LeaveConversation(left)] if *left == b
+        [ConversationCommand::LeaveConversation { conversation, reason: None }]
+            if *conversation == b
     ));
     assert_eq!(
         chat.read_with(&cx, |chat, _| chat.active_conversation.clone()),
@@ -5688,6 +5689,7 @@ fn an_invitation_is_declined_with_all_from_its_server(cx: &mut TestAppContext) {
         room.invite = Some(caelum_core::Invite {
             inviter: Some("Bo".into()),
             inviter_address: Some(inviter.into()),
+            reason: None,
         });
         BackendEvent::Room(RoomEvent::ConversationUpserted(room))
     };
@@ -5731,6 +5733,134 @@ fn an_invitation_is_declined_with_all_from_its_server(cx: &mut TestAppContext) {
     press("invite-refuse", &mut cx);
     assert!(cx.debug_bounds("invite-refuse-server").is_none());
     press("invite-refuse-person", &mut cx);
+}
+
+/// A reason goes along when the user invites someone, asks to join and
+/// leaves, and is gone once another room is open. The one in an invitation
+/// shows once the user asks for it.
+#[gpui::test]
+fn reasons_are_given_and_read(cx: &mut TestAppContext) {
+    use caelum_core::{ConversationDetails, JoinRule, RoomPreview, SpaceChild};
+    use gpui_base::input::InputState;
+    let (mut cx, app, chat, rx, _dir, id) = chat_fixture(cx);
+    let write = |field: fn(&CaelumApp) -> &Entity<InputState>,
+                 text: &'static str,
+                 cx: &mut VisualTestContext| {
+        app.update_in(cx, |app, window, cx| {
+            field(app).update(cx, |input, cx| input.set_value(text, window, cx))
+        });
+        draw(cx);
+    };
+    let apply = |event, cx: &mut VisualTestContext| {
+        chat.update(cx, |chat, cx| chat.apply_test_event(id.clone(), event, cx));
+        draw(cx);
+    };
+    let (a, b) = (
+        ConversationId("!a:example.org".into()),
+        ConversationId("!b:example.org".into()),
+    );
+
+    // Inviting: the field is there once the address looks like one.
+    app.update_in(&mut cx, |app, window, cx| {
+        app.open_conversation(a.clone(), cx);
+        app.open_side(SideTab::Members, window, cx);
+    });
+    apply(
+        BackendEvent::Room(RoomEvent::Details(Box::new(ConversationDetails {
+            conversation: a.clone(),
+            can_invite: true,
+            ..Default::default()
+        }))),
+        &mut cx,
+    );
+    write(|app| &app.fields.invite, "@an", &mut cx);
+    assert!(shown(&mut cx, "invite-reason").is_none());
+    write(|app| &app.fields.invite, "@ana:example.org", &mut cx);
+    assert!(shown(&mut cx, "invite-reason").is_some());
+    write(|app| &app.rooms.invite_reason, " For the party ", &mut cx);
+    room_commands(&rx);
+    app.update_in(&mut cx, |app, window, cx| {
+        app.submit_detail(Detail::Invite, window, cx)
+    });
+    assert!(matches!(
+        &room_commands(&rx)[..],
+        [RoomCommand::Invite { address, reason: Some(reason), .. }]
+            if address == "@ana:example.org" && reason == "For the party"
+    ));
+    app.read_with(&cx, |app, cx| {
+        assert_eq!(app.rooms.invite_reason.read(cx).value(), "");
+    });
+
+    // Leaving. What was typed about one room is not said in the next.
+    app.update(&mut cx, |app, _| app.ask_to_leave());
+    write(|app| &app.rooms.leave_reason, "Too loud", &mut cx);
+    app.update(&mut cx, |app, cx| app.open_conversation(b.clone(), cx));
+    draw(&mut cx);
+    app.read_with(&cx, |app, cx| {
+        assert_eq!(app.rooms.leave_reason.read(cx).value(), "");
+    });
+    app.update_in(&mut cx, |app, window, cx| {
+        app.open_side(SideTab::Info, window, cx);
+        app.open.show_details = false;
+        app.ask_to_leave();
+    });
+    write(|app| &app.rooms.leave_reason, "Moving away", &mut cx);
+    assert!(shown(&mut cx, "leave-reason").is_some());
+    conversation_commands(&rx);
+    press(&mut cx, "leave-confirm");
+    assert!(matches!(
+        &conversation_commands(&rx)[..],
+        [ConversationCommand::LeaveConversation { conversation, reason: Some(reason) }]
+            if *conversation == b && reason == "Moving away"
+    ));
+
+    // Asking to join.
+    chat.update(&mut cx, |chat, cx| {
+        chat.look_at("#den:example.org".into(), cx)
+    });
+    let preview = |join_rule| {
+        BackendEvent::Room(RoomEvent::RoomPreview {
+            target: "#den:example.org".into(),
+            result: Ok(RoomPreview {
+                room: SpaceChild {
+                    id: ConversationId("!den:example.org".into()),
+                    name: "Den".into(),
+                    ..Default::default()
+                },
+                join_rule: Some(join_rule),
+                ..Default::default()
+            }),
+        })
+    };
+    apply(preview(JoinRule::Public), &mut cx);
+    assert!(shown(&mut cx, "preview-reason").is_none());
+    apply(preview(JoinRule::Knock), &mut cx);
+    assert!(shown(&mut cx, "preview-reason").is_some());
+    write(|app| &app.rooms.join_reason, "I am Bo's sister", &mut cx);
+    room_commands(&rx);
+    press(&mut cx, "preview-join");
+    assert!(matches!(
+        &room_commands(&rx)[..],
+        [RoomCommand::Join { reason: Some(reason), .. }] if reason == "I am Bo's sister"
+    ));
+
+    // An invitation with one.
+    let mut room = Conversation::new("!a:example.org", "A", ConversationKind::Group);
+    room.invite = Some(caelum_core::Invite {
+        inviter: Some("Bo".into()),
+        inviter_address: Some("@bo:example.org".into()),
+        reason: Some("Buy my things".into()),
+    });
+    apply(
+        BackendEvent::Room(RoomEvent::ConversationUpserted(room)),
+        &mut cx,
+    );
+    app.update(&mut cx, |app, cx| app.open_conversation(a.clone(), cx));
+    draw(&mut cx);
+    press(&mut cx, "invite-show-reason");
+    draw(&mut cx);
+    assert!(app.read_with(&cx, |app, _| app.open.shows_reason));
+    assert!(shown(&mut cx, "invite-show-reason").is_none());
 }
 
 #[gpui::test]
@@ -6315,7 +6445,7 @@ fn a_direct_chat_that_is_a_room_can_be_left(cx: &mut TestAppContext) {
     chat.update(&mut cx, |chat, cx| chat.apply_test_event(id, event, cx));
     let left = |rx: &async_channel::Receiver<BackendCommand>| {
         conversation_commands(rx).into_iter().any(
-            |command| matches!(command, ConversationCommand::LeaveConversation(id) if id == direct),
+            |command| matches!(command, ConversationCommand::LeaveConversation { conversation, .. } if conversation == direct),
         )
     };
 
@@ -6827,6 +6957,7 @@ fn what_goes_along_with_a_draft_waits_with_it(cx: &mut TestAppContext) {
         membership: caelum_core::Membership::Joined,
         only_reads: false,
         serves: false,
+        reason: None,
     };
     app.update_in(&mut cx, |app, window, cx| {
         app.attach_paths(std::slice::from_ref(&file), cx);

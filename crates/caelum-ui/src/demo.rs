@@ -1012,6 +1012,7 @@ pub fn populate(chat: &Entity<ChatState>, cx: &mut App) -> ConversationId {
     film.invite = Some(Invite {
         inviter: Some("Kofi".into()),
         inviter_address: None,
+        reason: Some("We watch the first one again on Friday.".into()),
     });
 
     let mut rust = conversation(

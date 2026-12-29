@@ -2803,6 +2803,13 @@ impl ChatState {
             .get(self.active_conversation.as_ref()?)
     }
 
+    /// The open conversation's name.
+    pub fn open_name(&self) -> Option<String> {
+        let open = self.active_conversation.as_ref()?;
+        let conversation = self.active()?.conversations.get(open)?;
+        Some(conversation.name.clone())
+    }
+
     /// What a link to the open conversation leads to, where there are such
     /// links: a room, or the person of a direct chat.
     pub fn link_to_open(&self) -> Option<ChatLink> {
@@ -2906,10 +2913,11 @@ impl ChatState {
         });
     }
 
-    pub fn invite(&mut self, address: String) {
+    pub fn invite(&mut self, address: String, reason: Option<String>) {
         self.send_to_open(|conversation| RoomCommand::Invite {
             conversation,
             address,
+            reason,
         });
     }
 
@@ -3497,14 +3505,15 @@ impl ChatState {
     }
 
     pub fn join(&mut self, target: String) {
-        self.join_at(target, Vec::new(), None);
+        self.join_at(target, Vec::new(), None, None);
     }
 
     /// Joins the room shown in the dialog, and goes to the message in it
-    /// that the user followed a link to.
-    pub fn join_previewed(&mut self, cx: &mut Context<Self>) {
+    /// that the user followed a link to. `reason` is for its members, should
+    /// they decide on it.
+    pub fn join_previewed(&mut self, reason: Option<String>, cx: &mut Context<Self>) {
         if let Some(room) = self.previewed.take() {
-            self.join_at(room.target, room.via, room.message);
+            self.join_at(room.target, room.via, room.message, reason);
             cx.notify();
         }
     }
@@ -3566,15 +3575,25 @@ impl ChatState {
     }
 
     /// Joins the open room, which the user only reads until then.
-    pub fn join_visited(&mut self) {
+    pub fn join_visited(&mut self, reason: Option<String>) {
         if let Some(room) = self.active_conversation.clone().filter(|_| self.visits()) {
-            self.join(room.0);
+            self.join_at(room.0, Vec::new(), None, reason);
         }
     }
 
-    fn join_at(&mut self, target: String, via: Vec<String>, message: Option<String>) {
+    fn join_at(
+        &mut self,
+        target: String,
+        via: Vec<String>,
+        message: Option<String>,
+        reason: Option<String>,
+    ) {
         self.after_joining = message;
-        self.send_active(RoomCommand::Join { target, via });
+        self.send_active(RoomCommand::Join {
+            target,
+            via,
+            reason,
+        });
     }
 
     /// Looks for the message a link is to; [`ChatEvent::MessageFound`]
@@ -3619,13 +3638,16 @@ impl ChatState {
         }
     }
 
-    /// Leaves the open group conversation.
-    pub fn leave_conversation(&mut self) {
+    /// Leaves the open group conversation, and tells the others the reason.
+    pub fn leave_conversation(&mut self, reason: Option<String>) {
         let Some(conversation) = self.active_conversation.clone() else {
             return;
         };
         if let Some(account) = self.active() {
-            account.send(ConversationCommand::LeaveConversation(conversation));
+            account.send(ConversationCommand::LeaveConversation {
+                conversation,
+                reason,
+            });
         }
     }
 

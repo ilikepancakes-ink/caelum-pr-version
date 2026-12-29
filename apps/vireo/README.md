@@ -33,7 +33,8 @@ and XEPs one by one, as [`vireo.doap`](vireo.doap) does for machines (XEP-0453).
   What you read on one device shows as read on your others (XEP-0490).
 - Group chats (MUC): join by address, accept or decline invitations, and leave
   from the chat's menu. Create them on your server's group chat service,
-  private (members only, encrypted) or public, and invite people. In **Group
+  private (members only, encrypted) or public, and invite people. You can say
+  why you invite someone or leave. In **Group
   chat settings**, from the menu or the info, owners rename one and moderators
   set its topic; owners change any setting the server offers for it under
   **More settings**, and can close it for everyone. Moderators delete

@@ -960,6 +960,7 @@ async fn a_room_catches_up_with_the_messages_kept() {
         who.send(RoomCommand::Join {
             target: room.clone(),
             via: Vec::new(),
+            reason: None,
         });
         who.expect("the room joined", ready(&room)).await;
         who.open(&room);
@@ -2744,6 +2745,7 @@ async fn notifications() {
     alice.send(RoomCommand::Join {
         target: room.clone(),
         via: Vec::new(),
+        reason: None,
     });
     alice.expect("the room joined", ready(&room)).await;
     server.invite(&room, &[&bob_jid]).await;
@@ -2833,6 +2835,7 @@ async fn private_group_chats() {
     alice.send(RoomCommand::Join {
         target: room.clone(),
         via: Vec::new(),
+        reason: None,
     });
     alice.expect("the room joined", ready(&room)).await;
     alice
@@ -2907,7 +2910,10 @@ async fn private_group_chats() {
         .await;
 
     // Leaving on one device leaves on the other.
-    alice_phone.send(ConversationCommand::LeaveConversation(conversation(&room)));
+    alice_phone.send(ConversationCommand::LeaveConversation {
+        conversation: conversation(&room),
+        reason: None,
+    });
     alice_phone.expect("the room left", removed(&room)).await;
     alice
         .expect("the room left on the other device", removed(&room))
@@ -2952,6 +2958,7 @@ async fn group_omemo_with_python(legacy_only: bool) {
     me.send(RoomCommand::Join {
         target: room.clone(),
         via: Vec::new(),
+        reason: None,
     });
     me.expect("the room joined", ready(&room)).await;
     me.open(&room);
@@ -3089,9 +3096,13 @@ async fn managing_rooms_and_contacts() {
     alice.send(RoomCommand::Invite {
         conversation: conversation(&room),
         address: carol_jid.clone(),
+        reason: Some("Bring seeds".into()),
     });
     carol
-        .contact("the invitation", &room, |c| c.invite.is_some())
+        .contact("the invitation", &room, |c| {
+            let invite = c.invite.as_ref();
+            invite.is_some_and(|i| i.reason.as_deref() == Some("Bring seeds"))
+        })
         .await;
     carol.send(ConversationCommand::AnswerInvite {
         conversation: conversation(&room),
@@ -3456,11 +3467,13 @@ async fn sessions_left_to_the_server_push_for_group_chats() {
     alice.send(RoomCommand::Join {
         target: room.clone(),
         via: Vec::new(),
+        reason: None,
     });
     alice.expect("the room joined", ready(&room)).await;
     bob.send(RoomCommand::Join {
         target: room.clone(),
         via: Vec::new(),
+        reason: None,
     });
     bob.expect("the room joined", ready(&room)).await;
     alice
@@ -3508,6 +3521,7 @@ async fn sessions_left_to_the_server_push_for_group_chats() {
     bob.send(RoomCommand::Join {
         target: room.clone(),
         via: Vec::new(),
+        reason: None,
     });
     bob.expect("the room joined again", ready(&room)).await;
     let early = tokio::time::timeout(Duration::from_secs(5), app_server.published.recv()).await;
@@ -3968,6 +3982,7 @@ async fn moderating_a_room() {
     carol.send(RoomCommand::Join {
         target: room.clone(),
         via: Vec::new(),
+        reason: None,
     });
     carol.expect("back in the room", ready(&room)).await;
     alice
@@ -4000,6 +4015,7 @@ async fn moderating_a_room() {
     carol.send(RoomCommand::Join {
         target: room.clone(),
         via: Vec::new(),
+        reason: None,
     });
     carol.expect("back again", ready(&room)).await;
 }
@@ -4024,6 +4040,7 @@ async fn readers_and_reactions_in_a_room() {
         who.send(RoomCommand::Join {
             target: room.clone(),
             via: Vec::new(),
+            reason: None,
         });
         who.expect("the room joined", ready(&room)).await;
         who.open(&room);
@@ -4139,6 +4156,7 @@ async fn asking_to_write_and_closing_a_room() {
     bob.send(RoomCommand::Join {
         target: room.clone(),
         via: Vec::new(),
+        reason: None,
     });
     bob.expect("the room joined", ready(&room)).await;
     bob.open(&room);
@@ -4301,6 +4319,7 @@ async fn browsing_public_rooms() {
     bob.send(RoomCommand::Join {
         target: public.clone(),
         via: Vec::new(),
+        reason: None,
     });
     bob.expect("the room joined", ready(&public)).await;
     let found = listed(None, tag).await;
@@ -4427,6 +4446,7 @@ async fn moderating_messages() {
     laptop.send(RoomCommand::Join {
         target: room.clone(),
         via: Vec::new(),
+        reason: None,
     });
     laptop.expect("the room joined", ready(&room)).await;
     laptop.open(&room);
@@ -4560,6 +4580,7 @@ async fn changing_nicknames() {
     tablet.send(RoomCommand::Join {
         target: room.clone(),
         via: Vec::new(),
+        reason: None,
     });
     tablet.expect("the room joined", ready(&room)).await;
     tablet.open(&room);
@@ -4667,6 +4688,7 @@ async fn private_messages_in_a_room() {
     tablet.send(RoomCommand::Join {
         target: room.clone(),
         via: Vec::new(),
+        reason: None,
     });
     tablet.expect("the room joined", ready(&room)).await;
     to_alice(&tablet);
@@ -4890,6 +4912,7 @@ async fn threads_start_at_a_message_and_stay_together() {
         who.send(RoomCommand::Join {
             target: room.clone(),
             via: Vec::new(),
+            reason: None,
         });
         who.expect("the room joined", ready(&room)).await;
         who.open(&room);
@@ -5213,6 +5236,7 @@ async fn older_clients_see_the_picture_and_the_rooms() {
     alice.send(RoomCommand::Join {
         target: room.clone(),
         via: Vec::new(),
+        reason: None,
     });
     alice.expect("the room joined", ready(&room)).await;
     let list = older
@@ -5221,7 +5245,10 @@ async fn older_clients_see_the_picture_and_the_rooms() {
     assert!(list.contains("quiet@") && list.contains("Quiet"), "{list}");
     assert!(list.contains("autojoin='true'"), "{list}");
 
-    alice.send(ConversationCommand::LeaveConversation(conversation(&room)));
+    alice.send(ConversationCommand::LeaveConversation {
+        conversation: conversation(&room),
+        reason: None,
+    });
     alice.expect("the room left", removed(&room)).await;
     let list = older
         .until("the room gone from the list", LEGACY_PEP, |a| {

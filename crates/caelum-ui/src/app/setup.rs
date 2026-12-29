@@ -546,6 +546,7 @@ impl CaelumApp {
                 this.follow_composer(window, cx);
                 this.follow_room_form(window, cx);
                 this.follow_page(window, cx);
+                this.follow_reasons(window, cx);
                 this.follow_waiting_link(window, cx);
                 this.offer_waiting_share(window, cx);
             }),
