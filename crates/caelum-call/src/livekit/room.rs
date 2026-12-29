@@ -598,7 +598,7 @@ pub fn address(url: &str) -> Option<url::Url> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn hear(room: &mut Room, message: Response) -> Vec<Do> {
@@ -618,7 +618,20 @@ mod tests {
             .collect()
     }
 
-    fn person(sid: &str, tracks: Vec<proto::Track>) -> proto::Participant {
+    /// What a server says to a device it lets in, with these others there.
+    pub(crate) fn welcome(others: Vec<proto::Participant>) -> Vec<u8> {
+        let join = proto::Join {
+            participant: Some(person("me", Vec::new())),
+            others,
+            ..Default::default()
+        };
+        let message = proto::SignalResponse {
+            message: Some(Response::Join(join)),
+        };
+        message.encode_to_vec()
+    }
+
+    pub(crate) fn person(sid: &str, tracks: Vec<proto::Track>) -> proto::Participant {
         proto::Participant {
             sid: sid.into(),
             identity: format!("@{sid}:example.org:DEV"),
@@ -627,7 +640,7 @@ mod tests {
         }
     }
 
-    fn track(sid: &str, kind: i32, source: i32) -> proto::Track {
+    pub(crate) fn track(sid: &str, kind: i32, source: i32) -> proto::Track {
         proto::Track {
             sid: sid.into(),
             kind,

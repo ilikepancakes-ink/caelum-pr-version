@@ -7,7 +7,7 @@
 //! calls.
 
 mod frames;
-pub(crate) mod group;
+pub(crate) mod local;
 mod media;
 mod peer;
 pub(crate) mod session;

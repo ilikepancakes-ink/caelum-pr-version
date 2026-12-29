@@ -13,11 +13,12 @@ pub use caelum_core::{
 
 #[cfg(not(target_family = "wasm"))]
 mod decode;
-#[cfg(not(target_family = "wasm"))]
 mod group;
 #[cfg(not(target_family = "wasm"))]
 mod links;
 mod livekit;
+#[cfg(not(target_family = "wasm"))]
+mod local;
 #[cfg(not(target_family = "wasm"))]
 pub mod peer;
 #[cfg(not(target_family = "wasm"))]
@@ -39,7 +40,6 @@ mod view;
 #[cfg(target_family = "wasm")]
 mod web;
 
-#[cfg(not(target_family = "wasm"))]
 pub use group::Group;
 #[cfg(not(target_family = "wasm"))]
 pub use peer::Network;
@@ -49,7 +49,7 @@ pub use view::Picture;
 #[cfg(not(target_family = "wasm"))]
 pub use view::View;
 #[cfg(target_family = "wasm")]
-pub use web::{Devices, group::Group, session::Call, view::View};
+pub use web::{Devices, session::Call, view::View};
 
 /// Whether sound or pictures.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

@@ -6,7 +6,7 @@
 
 #[cfg(not(target_family = "wasm"))]
 pub(crate) mod crypt;
-mod proto;
+pub(crate) mod proto;
 pub(crate) mod room;
 #[cfg(not(target_family = "wasm"))]
 pub(crate) mod socket;
