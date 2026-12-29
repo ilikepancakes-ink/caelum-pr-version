@@ -232,9 +232,9 @@ jobs:
   # distribution, so the binaries link against its glibc: a binary built on
   # Ubuntu would not run on Debian's older one. Packaged each in its own
   # format: .deb for Debian and Ubuntu (Ubuntu's is built on Ubuntu, Debian's
-  # on Debian), .rpm for Fedora and openSUSE, and Arch's .pkg.tar.zst.
-  # openSUSE is Tumbleweed; use opensuse/leap:15.6 for binaries that also
-  # run on Leap's older glibc.
+  # on Debian), .rpm for Fedora, and Arch's .pkg.tar.zst. Arch is
+  # x86_64 only: the official archlinux image has no arm64 variant,
+  # and Arch Linux ARM is a separate distribution.
   linux:
     name: Linux packages (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
@@ -249,10 +249,7 @@ jobs:
           - { name: Debian arm64, os: ubuntu-24.04-arm, arch: aarch64, distro: debian, image: debian:stable, format: deb }
           - { name: Fedora x86_64, os: ubuntu-24.04, arch: x86_64, distro: fedora, image: fedora:latest, format: rpm }
           - { name: Fedora arm64, os: ubuntu-24.04-arm, arch: aarch64, distro: fedora, image: fedora:latest, format: rpm }
-          - { name: openSUSE x86_64, os: ubuntu-24.04, arch: x86_64, distro: suse, image: opensuse/tumbleweed:latest, format: rpm }
-          - { name: openSUSE arm64, os: ubuntu-24.04-arm, arch: aarch64, distro: suse, image: opensuse/tumbleweed:latest, format: rpm }
           - { name: Arch x86_64, os: ubuntu-24.04, arch: x86_64, distro: arch, image: archlinux:latest, format: arch }
-          - { name: Arch arm64, os: ubuntu-24.04-arm, arch: aarch64, distro: arch, image: archlinux:latest, format: arch }
     container: ${{ matrix.image }}
     # Root's homes, for every step: the runner's HOME=/github/home is
     # not where rustup installs in a container running as root.
@@ -261,8 +258,8 @@ jobs:
       RUSTUP_HOME: /root/.rustup
     steps:
       # The dependency names are each distribution's own (checked against
-      # the README's lists and current releases; openSUSE's differ from
-      # Fedora's). git, perl and Go are for the crates that compile C
+      # the README's lists and current releases). git, perl and Go
+      # are for the crates that compile C
       # (SQLite, AWS-LC).
       - name: System packages
         run: |
@@ -273,9 +270,6 @@ jobs:
               ;;
             fedora)
               dnf install -y                 gcc gcc-c++ cmake pkgconf-pkg-config git perl golang nasm curl ca-certificates python3                 dbus-devel fontconfig-devel libxkbcommon-x11-devel wayland-devel vulkan-loader alsa-lib-devel rpm-build
-              ;;
-            suse)
-              zypper -n install                 gcc gcc-c++ cmake pkg-config git perl go nasm curl ca-certificates python3                 dbus-1-devel fontconfig-devel libxkbcommon-devel libxkbcommon-x11-0 wayland-devel libvulkan1 alsa-lib-devel rpm-build
               ;;
             arch)
               pacman -Sy --noconfirm --needed                 base-devel cmake pkgconf git perl go nasm curl ca-certificates python3                 dbus fontconfig libxkbcommon-x11 wayland vulkan-icd-loader alsa-lib libarchive zstd
