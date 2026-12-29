@@ -1,51 +1,36 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The pinwheel, as large in the 72dp an icon shows as in icons/icon.svg. -->
+<!-- The butterfly, as large in the 72dp an icon shows as in icons/icon.svg. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
-    android:viewportWidth="768"
-    android:viewportHeight="768">
+    android:viewportWidth="512"
+    android:viewportHeight="512">
     <group
-        android:translateX="179" android:translateY="179"
-        android:scaleX="2.05" android:scaleY="2.05">
-        <path
-            android:fillColor="#17C3A6"
-            android:pathData="M100,100C58,88 54,34 108,14C100,42 130,66 100,100Z" />
-        <group
-            android:pivotX="100" android:pivotY="100" android:rotation="60">
-            <path
-                android:fillColor="#8CECD2"
-                android:pathData="M100,100C58,88 54,34 108,14C100,42 130,66 100,100Z" />
-        </group>
-        <group
-            android:pivotX="100" android:pivotY="100" android:rotation="120">
-            <path
-                android:fillColor="#17C3A6"
-                android:pathData="M100,100C58,88 54,34 108,14C100,42 130,66 100,100Z" />
-        </group>
-        <group
-            android:pivotX="100" android:pivotY="100" android:rotation="180">
-            <path
-                android:fillColor="#8CECD2"
-                android:pathData="M100,100C58,88 54,34 108,14C100,42 130,66 100,100Z" />
-        </group>
-        <group
-            android:pivotX="100" android:pivotY="100" android:rotation="240">
-            <path
-                android:fillColor="#17C3A6"
-                android:pathData="M100,100C58,88 54,34 108,14C100,42 130,66 100,100Z" />
-        </group>
-        <group
-            android:pivotX="100" android:pivotY="100" android:rotation="300">
-            <path
-                android:fillColor="#8CECD2"
-                android:pathData="M100,100C58,88 54,34 108,14C100,42 130,66 100,100Z" />
-        </group>
-        <path
-            android:fillColor="#06403D"
-            android:pathData="M83,100a17,17 0 1,0 34,0a17,17 0 1,0 -34,0Z" />
+        android:pivotX="256" android:pivotY="249.375"
+        android:translateY="6.625"
+        android:scaleX="0.68" android:scaleY="0.68">
         <path
             android:fillColor="#FFFFFF"
-            android:pathData="M93,100a7,7 0 1,0 14,0a7,7 0 1,0 -14,0Z" />
+            android:pathData="M248 190 C242 161 222 116 194 108 C171 102 181 72 203 84 C230 98 246 146 248 190Z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M242 318 C218 284 174 277 151 282 C147 283 144 286 140 289 C125 300 105 313 89 322 C96 306 100 295 102 276 C70 262 52 234 52 203 C52 163 88 130 133 130 C204 130 262 195 242 318Z" />
+        <path
+            android:fillColor="#92F9DF"
+            android:pathData="M241 322 C209 302 161 306 133 343 C103 383 134 435 180 412 C210 397 231 360 241 322Z" />
+    </group>
+    <group
+        android:pivotX="256" android:pivotY="249.375"
+        android:translateY="6.625"
+        android:scaleX="-0.68" android:scaleY="0.68">
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M248 190 C242 161 222 116 194 108 C171 102 181 72 203 84 C230 98 246 146 248 190Z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M242 318 C218 284 174 277 151 282 C147 283 144 286 140 289 C125 300 105 313 89 322 C96 306 100 295 102 276 C70 262 52 234 52 203 C52 163 88 130 133 130 C204 130 262 195 242 318Z" />
+        <path
+            android:fillColor="#92F9DF"
+            android:pathData="M241 322 C209 302 161 306 133 343 C103 383 134 435 180 412 C210 397 231 360 241 322Z" />
     </group>
 </vector>
