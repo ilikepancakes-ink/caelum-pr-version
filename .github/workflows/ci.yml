@@ -158,7 +158,7 @@ jobs:
       - run: scripts/build-web.sh vireo
 
   windows:
-    name: ${{ matrix.name }} (${{ matrix.clippy && 'clippy, build' || 'build' }})
+    name: ${{ matrix.name }} (${{ matrix.clippy && 'clippy, build, tests' || 'build' }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
@@ -182,6 +182,15 @@ jobs:
           -p caelum-camera -p caelum-video -p caelum-ui
           -- -D warnings
       - run: cargo build -p anemo-desktop -p vireo-desktop --locked
+      # Of what runs on Windows. The apps are named so that the features, and
+      # with them the dependencies built above, stay the same. The interface's
+      # tests need no Windows and would build GPUI again.
+      - if: matrix.clippy
+        run: >
+          cargo test --locked
+          -p anemo-desktop -p vireo-desktop -p caelum-desktop
+          -p caelum-core -p caelum-omemo -p caelum-image
+          -p caelum-audio -p caelum-camera -p caelum-video
 
   android:
     name: Android (clippy, APKs)

@@ -23,7 +23,7 @@ env:
 
 jobs:
   macos:
-    name: macOS (clippy, app bundles)
+    name: macOS (clippy, app bundles, tests)
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
@@ -41,3 +41,10 @@ jobs:
           -- -D warnings
       - run: scripts/build-macos.sh anemo --debug
       - run: scripts/build-macos.sh vireo --debug
+      # As in ci.yml's job for Windows: the apps are named so that most
+      # dependencies built above are used again.
+      - run: >
+          cargo test --locked
+          -p anemo-desktop -p vireo-desktop -p caelum-desktop
+          -p caelum-core -p caelum-omemo -p caelum-image
+          -p caelum-audio -p caelum-camera -p caelum-video
