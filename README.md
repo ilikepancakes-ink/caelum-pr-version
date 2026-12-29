@@ -472,10 +472,11 @@ Commands and events come in groups (`MessageCommand`, `RoomEvent`, …, in
 per group in `src/commands/`. What the UI may offer for a protocol is in
 `Protocol::capabilities()`: ask that rather than which protocol it is.
 
-In `caelum-ui`, `state.rs` holds the accounts and conversations, and
-`app.rs` with the modules in `app/` draws them. State that belongs to the
-open conversation goes in `OpenConversation` (`app/open.rs`), which is
-forgotten as a whole when another one opens.
+In `caelum-ui`, `state.rs` with the modules in `state/` holds the accounts
+and conversations, and `app.rs` with those in `app/` draws them. An account's
+state is grouped by what it is about, as in `account.rooms`. State that
+belongs to the open conversation goes in `OpenConversation`
+(`app/open.rs`), which is forgotten as a whole when another one opens.
 
 Calls are split in two. A backend does the signalling of its protocol and
 tells the UI how to connect (`CallCommand` and `CallEvent`). The UI's state

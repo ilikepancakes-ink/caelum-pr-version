@@ -85,7 +85,7 @@ impl CaelumApp {
         self.close_message_menu(cx);
     }
 
-    /// The menu of the message [`Self::selected`]: quick reactions, then
+    /// The menu of the message that is picked: quick reactions, then
     /// what can be done with it; or, once Delete was chosen, whether to.
     pub(super) fn message_menu(&self, cx: &Context<Self>) -> Vec<MenuItem> {
         let palette = Palette::get(cx);
