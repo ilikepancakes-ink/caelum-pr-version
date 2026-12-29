@@ -825,6 +825,9 @@ pub struct ChatState {
     emoji_prefs: EmojiPrefs,
     /// The GIFs the user saved, newest first, kept on this device.
     saved_gifs: Vec<caelum_core::gifs::Gif>,
+    /// The user's own KLIPY API key for GIF search, kept on this
+    /// device. Caelum ships no key of its own.
+    klipy_key: Option<String>,
     display: DisplayPrefs,
     pub calls: calls::Calls,
     _pump: Task<()>,
@@ -902,6 +905,11 @@ impl ChatState {
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
+        let klipy_key = caelum_core::fs::read(storage.root().join("gif-search.json"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Option<String>>(&bytes).ok())
+            .flatten()
+            .filter(|key| !key.trim().is_empty());
         let display: DisplayPrefs = caelum_core::fs::read(storage.root().join("display.json"))
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
@@ -958,6 +966,7 @@ impl ChatState {
             link_previews: HashMap::new(),
             emoji_prefs,
             saved_gifs,
+            klipy_key,
             calls: Default::default(),
             _pump: pump,
         };
@@ -2361,7 +2370,28 @@ impl ChatState {
         cx.notify();
     }
 
-    /// Runs work on the network runtime, for the GIF proxy and the
+    /// The user's own KLIPY API key, if they added one.
+    pub fn klipy_key(&self) -> Option<&str> {
+        self.klipy_key.as_deref()
+    }
+
+    /// Keeps the user's own KLIPY API key on this device, or removes
+    /// it where `key` is empty.
+    pub fn set_klipy_key(&mut self, key: Option<String>, cx: &mut Context<Self>) {
+        self.klipy_key = key.filter(|key| !key.trim().is_empty());
+        let path = self.storage.root().join("gif-search.json");
+        match serde_json::to_vec(&self.klipy_key) {
+            Ok(bytes) => {
+                if let Err(e) = caelum_core::fs::write(&path, bytes) {
+                    log::warn!("could not save {}: {e}", path.display());
+                }
+            }
+            Err(e) => log::warn!("could not encode the KLIPY key: {e}"),
+        }
+        cx.notify();
+    }
+
+    /// Runs work on the network runtime, for KLIPY and the
     /// GIFs themselves: the interface's own executor has no reactor
     /// for the HTTP client on native platforms.
     pub fn spawn_net<F>(&self, future: F)

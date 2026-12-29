@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Additional permission under AGPLv3 section 7: see LICENSE-EXCEPTION.md.
 
-//! The GIF tab of the picker: search and trending through the KLIPY
-//! proxy upstream runs, categories to browse, and the GIFs the user
+//! The GIF tab of the picker: search and trending through KLIPY
+//! with the user's own API key, categories to browse, and the GIFs the user
 //! saved on this device. A GIF picked is downloaded and sent as an
 //! attachment. Holding one saves it, or takes it out of the saved
 //! ones; a pasted link to a `.gif` can be sent and saved the same way.
@@ -76,12 +76,12 @@ impl CaelumApp {
     }
 
     fn fetch_gif_categories(&mut self, cx: &mut Context<Self>) {
-        let Some(base) = gifs::PROXY else {
+        let Some(base) = self.chat.read(cx).klipy_key().map(gifs::base) else {
             return;
         };
         let (tx, rx) = async_channel::bounded(1);
         self.chat.read(cx).spawn_net(async move {
-            let _ = tx.send(gifs::categories(base).await).await;
+            let _ = tx.send(gifs::categories(&base).await).await;
         });
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(categories)) = rx.recv().await {
@@ -116,7 +116,7 @@ impl CaelumApp {
             cx.notify();
             return;
         }
-        let Some(base) = gifs::PROXY else {
+        let Some(base) = self.chat.read(cx).klipy_key().map(gifs::base) else {
             self.picker.gif.results.clear();
             self.picker.gif.loading = false;
             cx.notify();
@@ -128,9 +128,9 @@ impl CaelumApp {
         let (tx, rx) = async_channel::bounded(1);
         self.chat.read(cx).spawn_net(async move {
             let page = if query.is_empty() {
-                gifs::trending(base, 1).await
+                gifs::trending(&base, 1).await
             } else {
-                gifs::search(base, &query, 1).await
+                gifs::search(&base, &query, 1).await
             };
             let _ = tx.send(page).await;
         });
@@ -332,9 +332,11 @@ impl CaelumApp {
                 );
             }
             body = body.children(rows);
-            if gifs::PROXY.is_none() {
+            if self.chat.read(cx).klipy_key().is_none() {
                 body = body.child(self.gif_note(
-                    "GIF search is not set up yet. Saved GIFs and pasted .gif links work.",
+                    "GIF search needs your own KLIPY API key. Make a free account at \
+                     partner.klipy.com, then add the key in Settings, under App, GIF \
+                     search. Saved GIFs and pasted .gif links work without one.",
                     palette,
                 ));
             }
@@ -348,7 +350,7 @@ impl CaelumApp {
             } else {
                 body = body.child(self.gif_grid(&saved, tile_width, palette, cx));
             }
-        } else if !browsing || gifs::PROXY.is_some() {
+        } else if !browsing || self.chat.read(cx).klipy_key().is_some() {
             if tab.loading {
                 body = body.child(self.gif_note("Loading GIFs…", palette));
             } else if let Some(error) = &tab.error {
@@ -366,6 +368,17 @@ impl CaelumApp {
                 }
                 body = body.child(self.gif_grid(&tab.results, tile_width, palette, cx));
             }
+        }
+        if self.chat.read(cx).klipy_key().is_some() {
+            body = body.child(
+                div()
+                    .flex()
+                    .justify_center()
+                    .pb_1()
+                    .t_meta()
+                    .text_color(palette.muted_foreground)
+                    .child("Powered by KLIPY"),
+            );
         }
         body.into_any_element()
     }

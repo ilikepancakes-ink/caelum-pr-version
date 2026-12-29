@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Additional permission under AGPLv3 section 7: see LICENSE-EXCEPTION.md.
 
-//! GIF search through the KLIPY proxy upstream runs for Caelum, so no
-//! user needs a KLIPY account or key of their own. The proxy passes
-//! KLIPY's API through: `GET {base}/gifs/search?q=…`,
-//! `GET {base}/gifs/trending` and `GET {base}/gifs/categories`, with
-//! KLIPY's answers as they come.
+//! GIF search through KLIPY, with the user's own API key: Caelum
+//! ships no key of its own, so each user signs up for a KLIPY
+//! account and adds their key in the settings. Searches go to
+//! `GET {base}/gifs/search?q=…`, `GET {base}/gifs/trending` and
+//! `GET {base}/gifs/categories`, where the base carries the key.
 //!
 //! A GIF the user picks is downloaded and sent as an attachment, as
 //! any picture is, so it shows in encrypted chats and in clients that
@@ -14,10 +14,13 @@
 use anyhow::{Context as _, Result, bail};
 use serde::Deserialize;
 
-/// Where the KLIPY proxy is. `None` until upstream gives the address:
-/// the GIF tab then offers only the GIFs saved on this device and
-/// links the user pastes.
-pub const PROXY: Option<&str> = None;
+/// Where a user makes their own KLIPY account and key.
+pub const SIGN_UP: &str = "https://partner.klipy.com";
+
+/// The KLIPY API's address for the user's own key.
+pub fn base(key: &str) -> String {
+    format!("https://api.klipy.com/api/v1/{}", escaped(key.trim()))
+}
 
 /// The largest GIF to download to show or send.
 const MAX_BYTES: usize = 16 << 20;
@@ -122,12 +125,12 @@ impl Item {
     }
 }
 
-/// The GIFs in a search or trending answer from the proxy.
+/// The GIFs in a search or trending answer from KLIPY.
 pub fn parse_page(bytes: &[u8]) -> Result<GifPage> {
     let answer: Answer<Page> =
-        serde_json::from_slice(bytes).context("the GIF proxy answered something unreadable")?;
+        serde_json::from_slice(bytes).context("KLIPY answered something unreadable")?;
     if !answer.result {
-        bail!("the GIF proxy could not answer");
+        bail!("KLIPY could not answer");
     }
     Ok(GifPage {
         gifs: answer.data.data.into_iter().filter_map(Item::gif).collect(),
@@ -147,12 +150,12 @@ struct Category {
     preview_url: String,
 }
 
-/// The categories in an answer from the proxy.
+/// The categories in an answer from KLIPY.
 pub fn parse_categories(bytes: &[u8]) -> Result<Vec<GifCategory>> {
     let answer: Answer<Categories> =
-        serde_json::from_slice(bytes).context("the GIF proxy answered something unreadable")?;
+        serde_json::from_slice(bytes).context("KLIPY answered something unreadable")?;
     if !answer.result {
-        bail!("the GIF proxy could not answer");
+        bail!("KLIPY could not answer");
     }
     Ok(answer
         .data
@@ -186,13 +189,9 @@ async fn get(url: &str, most: usize) -> Result<Vec<u8>> {
         .user_agent(concat!("Caelum/", env!("CARGO_PKG_VERSION")))
         .build()
         .context("starting the GIF client")?;
-    let answer = client
-        .get(url)
-        .send()
-        .await
-        .context("asking the GIF proxy")?;
+    let answer = client.get(url).send().await.context("asking KLIPY")?;
     if !answer.status().is_success() {
-        bail!("the GIF proxy answered {}", answer.status());
+        bail!("KLIPY answered {}", answer.status());
     }
     let bytes = answer.bytes().await.context("reading the GIF answer")?;
     if bytes.len() > most {
@@ -201,7 +200,7 @@ async fn get(url: &str, most: usize) -> Result<Vec<u8>> {
     Ok(bytes.to_vec())
 }
 
-/// GIFs matching `query`, a page of them, through the proxy at `base`.
+/// GIFs matching `query`, a page of them, through KLIPY, at the `base` their key makes.
 pub async fn search(base: &str, query: &str, page: u32) -> Result<GifPage> {
     let url = format!(
         "{}/gifs/search?q={}&page={page}&per_page=24",
@@ -211,7 +210,7 @@ pub async fn search(base: &str, query: &str, page: u32) -> Result<GifPage> {
     parse_page(&get(&url, MAX_ANSWER).await?)
 }
 
-/// The GIFs trending now, a page of them, through the proxy at `base`.
+/// The GIFs trending now, a page of them, through KLIPY, at the `base` their key makes.
 pub async fn trending(base: &str, page: u32) -> Result<GifPage> {
     let url = format!(
         "{}/gifs/trending?page={page}&per_page=24",
@@ -220,7 +219,7 @@ pub async fn trending(base: &str, page: u32) -> Result<GifPage> {
     parse_page(&get(&url, MAX_ANSWER).await?)
 }
 
-/// The categories to browse, through the proxy at `base`.
+/// The categories to browse, through KLIPY, at the `base` their key makes.
 pub async fn categories(base: &str) -> Result<Vec<GifCategory>> {
     let url = format!("{}/gifs/categories", base.trim_end_matches('/'));
     parse_categories(&get(&url, MAX_ANSWER).await?)
