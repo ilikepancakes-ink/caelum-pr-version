@@ -335,7 +335,9 @@ match `Cargo.lock`. It copies the bundled Inter fonts into `fonts/`
 and downloads Noto Sans Regular for fallback and Noto Sans Mono for code
 from a pinned commit of the Noto project. It checks the downloads against
 their SHA-256 hashes. The page loads these fonts before the app starts.
-The browser supplies emoji and other missing characters.
+The browser supplies emoji, Chinese, Japanese and Korean. The script also
+downloads Noto fonts for other scripts and symbols (about 8 MB), which the
+page gets one by one when text needs them.
 
 The directory needs nothing but a static web server. Serve each app from an
 origin of its own, as what a page keeps in the browser goes by origin, and
@@ -786,8 +788,11 @@ Icons are from [Lucide](https://lucide.dev) (ISC licence), embedded through
 [gpui-icons](https://github.com/karyalabs/gpui-icons) (MIT).
 All builds bundle [Inter 4.1](https://github.com/rsms/inter/releases/tag/v4.1)
 ([SIL Open Font License 1.1](crates/caelum-ui/assets/inter/LICENSE.txt))
-for the interface. The Android apps and the Linux archives
+for the interface and
+[Noto Sans Symbols 2](https://github.com/notofonts/symbols)
+([SIL Open Font License 1.1](crates/caelum-ui/assets/symbols/LICENSE.txt))
+for symbols the system lacks. The Android apps and the Linux archives
 bundle [Noto Color Emoji](https://github.com/googlefonts/noto-emoji) (SIL
 Open Font License 1.1). The web build serves
-[Noto Sans and Noto Sans Mono](https://github.com/notofonts) (SIL Open Font
-License 1.1), with their licence, which `scripts/build-web.sh` downloads.
+[Noto Sans, Noto Sans Mono and Noto fonts for other
+scripts](https://github.com/notofonts) (SIL Open Font License 1.1), with their licence, which `scripts/build-web.sh` downloads.

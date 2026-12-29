@@ -64,7 +64,14 @@ EXTRA = [
         ROOT / "android/app/src/main/assets/fonts/NotoColorEmoji-OFL.txt",
     ),
     (
-        "Noto Sans and Noto Sans Mono (web)",
+        "Noto Sans Symbols 2",
+        "",
+        "OFL-1.1",
+        "https://github.com/notofonts/symbols",
+        ROOT / "crates/caelum-ui/assets/symbols/LICENSE.txt",
+    ),
+    (
+        "Noto Sans, Noto Sans Mono and Noto fonts for other scripts (web)",
         "",
         "OFL-1.1",
         "https://github.com/notofonts",

@@ -1677,7 +1677,7 @@ dependencies = [
  "console_error_panic_hook",
  "futures-util",
  "gpui",
- "gpui_platform",
+ "gpui_platform_web",
  "js-sys",
  "log",
  "matroska-demuxer",

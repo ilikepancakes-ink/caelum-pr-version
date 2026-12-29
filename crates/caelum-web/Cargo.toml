@@ -24,7 +24,7 @@ log.workspace = true
 gpui.workspace = true
 # Single-threaded: the multithreaded web platform needs nightly Rust and a
 # cross-origin isolated page.
-gpui_platform = { workspace = true, default-features = false }
+gpui_platform_web.workspace = true
 console_error_panic_hook = "0.1.7"
 wasm-bindgen.workspace = true
 wasm-bindgen-futures.workspace = true

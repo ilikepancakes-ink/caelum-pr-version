@@ -32,6 +32,7 @@ caelum-web-wake = { path = "crates/caelum-web-wake" }
 # the README.
 gpui = { version = "=0.3.0", default-features = false }
 gpui_platform = { version = "=0.3.0", default-features = false }
+gpui_platform_web = { version = "=0.3.0", default-features = false }
 gpui-base = { version = "=1.0.0" }
 gpui-mobile = { git = "https://github.com/itsbalamurali/gpui-mobile", rev = "fc9bd578b6e8966955b5888e8544bb3822b90701" }
 

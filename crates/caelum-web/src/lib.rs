@@ -19,6 +19,7 @@ mod calls;
 mod camera;
 mod emoji;
 mod files;
+mod fonts;
 mod location;
 mod logging;
 mod notifications;
@@ -26,17 +27,19 @@ mod push;
 mod video;
 mod webm;
 
+use std::borrow::Cow;
 use std::rc::Rc;
 
 use caelum_core::Storage;
 use gpui::TaskExt as _;
+use gpui_platform_web::{CanvasFontFallback, WebBackendPreference, WebPlatform};
 use wasm_bindgen::JsCast as _;
 use wasm_bindgen::prelude::*;
 
 /// The fonts the page serves next to it, in `fonts/` (see
 /// `scripts/build-web.sh`). GPUI's web platform draws text only in fonts it
-/// was given; the browser's own fonts stand in for missing characters, such
-/// as emoji.
+/// was given; the browser's own fonts stand in for missing emojis, Chinese,
+/// Japanese and Korean, and [`fonts`] gets those for the rest.
 const FONTS: [&str; 9] = [
     "Inter-Regular.ttf",
     "Inter-Italic.ttf",
@@ -95,13 +98,21 @@ pub async fn run(passphrase: Option<String>) -> Result<bool, JsValue> {
     };
     let (fonts, camera) = futures_util::join!(load_fonts(), camera::scanner());
     let fonts = fonts?;
-    gpui_platform::single_threaded_web()
+    // Single-threaded, as `gpui_platform::single_threaded_web` is, which draws
+    // no Chinese, Japanese or Korean.
+    let platform = WebPlatform::new_with_backend_and_font_fallback(
+        false,
+        WebBackendPreference::Auto,
+        CanvasFontFallback::EmojiAndCjk,
+    );
+    gpui::Application::with_platform(Rc::new(platform))
         .with_assets(caelum_ui::Assets)
         .run(move |cx| {
             if let Err(e) = cx.text_system().add_fonts(fonts) {
                 log::error!("cannot load the fonts: {e:#}");
             }
             caelum_ui::init(cx);
+            fonts::load_when_missing(cx);
             if reduced_motion() {
                 cx.set_reduce_motion(true);
             }
@@ -130,31 +141,26 @@ fn keep_storage() {
     });
 }
 
-async fn load_fonts() -> Result<Vec<std::borrow::Cow<'static, [u8]>>, JsValue> {
+async fn load_fonts() -> Result<Vec<Cow<'static, [u8]>>, JsValue> {
+    futures_util::future::try_join_all(FONTS.iter().map(|name| fetch_font(name))).await
+}
+
+/// Gets one of the fonts next to the page.
+async fn fetch_font(name: &str) -> Result<Cow<'static, [u8]>, JsValue> {
     let window = web_sys::window().ok_or("no browser window")?;
-    let fetches: Vec<_> = FONTS
-        .iter()
-        .map(|name| {
-            let request = window.fetch_with_str(&format!("fonts/{name}"));
-            async move {
-                let response: web_sys::Response = wasm_bindgen_futures::JsFuture::from(request)
-                    .await?
-                    .dyn_into()?;
-                if !response.ok() {
-                    return Err(JsValue::from(format!(
-                        "cannot load fonts/{name}: {} {}",
-                        response.status(),
-                        response.status_text()
-                    )));
-                }
-                let buffer = wasm_bindgen_futures::JsFuture::from(response.array_buffer()?).await?;
-                Ok(std::borrow::Cow::Owned(
-                    js_sys::Uint8Array::new(&buffer).to_vec(),
-                ))
-            }
-        })
-        .collect();
-    futures_util::future::try_join_all(fetches).await
+    let request = window.fetch_with_str(&format!("fonts/{name}"));
+    let response: web_sys::Response = wasm_bindgen_futures::JsFuture::from(request)
+        .await?
+        .dyn_into()?;
+    if !response.ok() {
+        return Err(JsValue::from(format!(
+            "cannot load fonts/{name}: {} {}",
+            response.status(),
+            response.status_text()
+        )));
+    }
+    let buffer = wasm_bindgen_futures::JsFuture::from(response.array_buffer()?).await?;
+    Ok(Cow::Owned(js_sys::Uint8Array::new(&buffer).to_vec()))
 }
 
 fn hooks(root: &std::path::Path, camera: Option<caelum_ui::QrScanner>) -> caelum_ui::PlatformHooks {

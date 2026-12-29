@@ -25,6 +25,7 @@ mod login;
 pub mod magnifier;
 mod main_window;
 mod mention;
+pub mod missing_fonts;
 mod motion;
 mod pages;
 mod rich;
@@ -736,4 +737,7 @@ pub fn init(cx: &mut App) {
     app::bind_keys(cx);
     theme::apply(cx.window_appearance(), cx);
     theme::apply_ui_font(cx);
+    // The web build fetches them (crates/caelum-web/src/fonts.rs).
+    #[cfg(not(target_family = "wasm"))]
+    missing_fonts::load_when_missing(cx);
 }
