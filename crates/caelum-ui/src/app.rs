@@ -178,7 +178,6 @@ mod directory;
 mod emoji;
 mod encryption;
 mod files;
-mod gifs;
 mod header;
 mod info;
 #[cfg(test)]

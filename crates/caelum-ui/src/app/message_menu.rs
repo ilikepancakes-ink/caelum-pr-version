@@ -470,38 +470,6 @@ impl CaelumApp {
                 ));
             }
         }
-        // A GIF someone linked can be saved to send again from the
-        // GIF tab, as one picked there can.
-        if let Some(link) = message
-            .body
-            .split_whitespace()
-            .find_map(caelum_core::gifs::gif_link)
-            .map(str::to_owned)
-        {
-            let saved = self.chat.read(cx).gif_saved(&link);
-            items.push(MenuItem::action(
-                format!("save-gif-{}", message.id),
-                Icon::Star,
-                if saved {
-                    "Remove from saved GIFs"
-                } else {
-                    "Save GIF"
-                },
-                self.menu_action(cx, move |this, _, cx| {
-                    this.toggle_saved_gif(
-                        caelum_core::gifs::Gif {
-                            slug: String::new(),
-                            title: "GIF from link".into(),
-                            preview_url: link.clone(),
-                            url: link.clone(),
-                            width: 0,
-                            height: 0,
-                        },
-                        cx,
-                    )
-                }),
-            ));
-        }
         // Pinning, for those the room lets, reporting others' messages
         // (Matrix), and deleting them for moderators.
         let (can_pin, pinned, room_id, protocol, moderates) = {

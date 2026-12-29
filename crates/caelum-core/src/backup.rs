@@ -34,11 +34,9 @@ use crate::{app, fs};
 
 const MAGIC: &[u8] = b"caelum-backup-1\n";
 /// Configuration at the storage root worth keeping.
-const ROOT_FILES: [&str; 6] = [
+const ROOT_FILES: [&str; 4] = [
     "display.json",
     "emoji.json",
-    "saved-gifs.json",
-    "gif-search.json",
     "drafts.json",
     "accounts.json",
 ];

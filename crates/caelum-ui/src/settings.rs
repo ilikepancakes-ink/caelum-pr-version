@@ -148,10 +148,6 @@ pub struct SettingsPanel {
     address_password: Entity<InputState>,
     /// The linked address the user asked to remove, to confirm.
     removing_address: Option<LinkedAddress>,
-    /// The user's own KLIPY API key, as typed.
-    klipy_key: Entity<InputState>,
-    /// What came of saving or testing it, and whether that went wrong.
-    klipy_result: Option<(String, bool)>,
     /// The passphrase a backup is sealed or opened with, as typed.
     backup_passphrase: Entity<InputState>,
     /// What came of exporting or importing a backup.
@@ -207,11 +203,6 @@ impl SettingsPanel {
         let address =
             cx.new(|cx| InputState::new(window, cx).placeholder("you@example.org or +44 …"));
         let address_code = cx.new(|cx| InputState::new(window, cx));
-        let klipy_key = cx.new(|cx| {
-            InputState::new(window, cx)
-                .masked(true)
-                .placeholder("Your KLIPY API key")
-        });
         let address_password = cx.new(|cx| InputState::new(window, cx).masked(true));
         for input in [&address, &address_code, &refused, &allowed, &policy_list] {
             hooks.bind_input(input, crate::ime::Field::Address, window, cx);
@@ -229,7 +220,6 @@ impl SettingsPanel {
             &key_repeat,
             &recovery_key,
             &address_password,
-            &klipy_key,
         ] {
             hooks.bind_input(input, crate::ime::Field::Secret, window, cx);
         }
@@ -342,15 +332,6 @@ impl SettingsPanel {
                     this.delete_account(cx);
                 }
             }),
-            cx.subscribe_in(
-                &klipy_key,
-                window,
-                |this, _, event: &InputEvent, window, cx| {
-                    if let InputEvent::PressEnter { .. } = event {
-                        this.save_klipy_key(window, cx);
-                    }
-                },
-            ),
             cx.observe(&chat, |this, chat, cx| {
                 this.publish_keys(cx);
                 // Signing out on the server's page opens it once.
@@ -415,8 +396,6 @@ impl SettingsPanel {
             address_code,
             address_password,
             removing_address: None,
-            klipy_key,
-            klipy_result: None,
             backup_passphrase,
             backup_result: None,
             _subscriptions: subscriptions,
@@ -3518,7 +3497,6 @@ impl SettingsPanel {
                     self.chat.read(cx).t(crate::i18n::Str::Backup),
                     self.render_backup(palette, window, cx),
                 ));
-                sections.push(("GIF search", self.render_gif_search(palette, window, cx)));
                 sections.push(("About", self.render_about(palette, cx)));
             }
         }
@@ -3786,144 +3764,6 @@ impl SettingsPanel {
             });
         })
         .detach();
-    }
-
-    /// GIF search with the user's own KLIPY key: Caelum ships no key
-    /// of its own, so each user makes a KLIPY account and adds theirs.
-    fn render_gif_search(
-        &self,
-        palette: &Palette,
-        window: &Window,
-        cx: &Context<Self>,
-    ) -> gpui::Div {
-        let saved = self.chat.read(cx).klipy_key().is_some();
-        let mut column = div().flex().flex_col().gap_3().child(
-            div()
-                .t_small()
-                .text_color(palette.muted_foreground)
-                .child(format!(
-                    "Searching GIFs goes through KLIPY with your own API key; {} has \
-                     none of its own. Make a free account at partner.klipy.com, open \
-                     API Keys, add a platform and copy the key it makes. A new key \
-                     starts in testing mode, 100 searches an hour. The key stays on \
-                     this device, and searches go to KLIPY with it.",
-                    app_name()
-                )),
-        );
-        if saved {
-            column = column.child(
-                div()
-                    .t_small()
-                    .text_color(palette.brand)
-                    .child("A key is saved on this device. Type a new one to replace it."),
-            );
-        }
-        column = column.child(text_field(
-            "klipy-key",
-            "KLIPY API key",
-            &self.klipy_key,
-            palette,
-            window,
-            cx,
-        ));
-        if let Some((text, wrong)) = &self.klipy_result {
-            let color = if *wrong {
-                palette.destructive
-            } else {
-                palette.brand
-            };
-            column = column.child(div().t_small().text_color(color).child(text.clone()));
-        }
-        column.child(
-            div()
-                .flex()
-                .flex_wrap()
-                .gap_2()
-                .child(button(
-                    "klipy-sign-up",
-                    "Make a KLIPY account",
-                    ButtonKind::Secondary,
-                    palette,
-                    cx.listener(|this, _, _, cx| {
-                        this.hooks.open_url(caelum_core::gifs::SIGN_UP, cx)
-                    }),
-                ))
-                .child(button(
-                    "klipy-save",
-                    "Save key",
-                    ButtonKind::Secondary,
-                    palette,
-                    cx.listener(|this, _, window, cx| this.save_klipy_key(window, cx)),
-                ))
-                .when(saved, |d| {
-                    d.child(button(
-                        "klipy-test",
-                        "Test key",
-                        ButtonKind::Outline,
-                        palette,
-                        cx.listener(|this, _, _, cx| this.test_klipy_key(cx)),
-                    ))
-                    .child(button(
-                        "klipy-remove",
-                        "Remove key",
-                        ButtonKind::Outline,
-                        palette,
-                        cx.listener(|this, _, _, cx| {
-                            this.chat
-                                .update(cx, |chat, cx| chat.set_klipy_key(None, cx));
-                            this.klipy_result = Some(("Key removed.".into(), false));
-                            cx.notify();
-                        }),
-                    ))
-                }),
-        )
-    }
-
-    fn save_klipy_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let key = self.klipy_key.read(cx).value().trim().to_owned();
-        if key.is_empty() {
-            self.klipy_result = Some(("Type the key KLIPY made for you first.".into(), true));
-            cx.notify();
-            return;
-        }
-        self.chat
-            .update(cx, |chat, cx| chat.set_klipy_key(Some(key), cx));
-        self.klipy_key
-            .update(cx, |input, cx| input.set_value("", window, cx));
-        self.klipy_result = Some(("Key saved. GIF search is on.".into(), false));
-        cx.notify();
-    }
-
-    /// Asks KLIPY for its categories with the saved key, to say
-    /// whether the key works.
-    fn test_klipy_key(&mut self, cx: &mut Context<Self>) {
-        let Some(base) = self.chat.read(cx).klipy_key().map(caelum_core::gifs::base) else {
-            return;
-        };
-        self.klipy_result = Some(("Asking KLIPY…".into(), false));
-        let (tx, rx) = async_channel::bounded(1);
-        self.chat.read(cx).spawn_net(async move {
-            let _ = tx.send(caelum_core::gifs::categories(&base).await).await;
-        });
-        cx.spawn(async move |this, cx| {
-            if let Ok(answer) = rx.recv().await {
-                let _ = this.update(cx, |this, cx| {
-                    this.klipy_result = Some(match answer {
-                        Ok(categories) => (
-                            format!(
-                                "The key works: KLIPY offered {} categories.",
-                                categories.len()
-                            ),
-                            false,
-                        ),
-                        Err(e) => (format!("KLIPY did not accept it: {e:#}"), true),
-                    });
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
-        cx.notify();
     }
 
     fn render_clock(&self, palette: &Palette, cx: &Context<Self>) -> gpui::Div {

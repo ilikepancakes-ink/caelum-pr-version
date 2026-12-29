@@ -273,10 +273,6 @@ pub(super) struct EmojiPicker {
     pub packs: Rc<Vec<ImagePack>>,
     /// It shows stickers rather than emoji.
     pub stickers: bool,
-    /// It shows GIFs rather than emoji or stickers.
-    pub gifs: bool,
-    /// The GIF tab's search, categories and previews.
-    pub gif: super::gifs::GifTab,
     /// The pack being made or changed, in place of the list.
     pub editor: Option<PackEditor>,
     pub columns: usize,
@@ -293,8 +289,6 @@ impl EmojiPicker {
             rows: Default::default(),
             packs: Default::default(),
             stickers: false,
-            gifs: false,
-            gif: Default::default(),
             editor: None,
             columns: MAX_COLUMNS,
             missing: None,
@@ -324,7 +318,6 @@ impl CaelumApp {
         } else {
             self.open.emoji = Some(target);
             self.picker.stickers = false;
-            self.picker.gifs = false;
             self.picker.editor = None;
             if self.picker.missing.is_none() {
                 let draws = self.hooks.draws_emoji.as_deref();
@@ -396,20 +389,7 @@ impl CaelumApp {
     }
 
     /// Switches between emoji and stickers.
-    /// Shows the emoji tab.
-    pub(super) fn show_emoji(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.picker.stickers = false;
-        self.picker.gifs = false;
-        self.picker.editor = None;
-        self.picker.input.update(cx, |input, cx| {
-            input.set_placeholder("Search emoji", window, cx);
-        });
-        self.refresh_emoji(cx);
-        cx.notify();
-    }
-
     pub(super) fn toggle_stickers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.picker.gifs = false;
         self.picker.stickers = !self.picker.stickers;
         self.picker.editor = None;
         let placeholder = if self.picker.stickers {
@@ -427,10 +407,6 @@ impl CaelumApp {
 
     /// The user typed in the picker's search field.
     pub(super) fn emoji_query_changed(&mut self, cx: &mut Context<Self>) {
-        if self.picker.gifs {
-            self.gif_query_changed(cx);
-            return;
-        }
         self.refresh_emoji(cx);
         self.picker.scroll.scroll_to_item(0, ScrollStrategy::Top);
         cx.notify();
@@ -532,7 +508,6 @@ impl CaelumApp {
             && can_create
             && self.picker.input.read(cx).value().trim().is_empty();
         let label = match self.open.emoji {
-            _ if self.picker.gifs => "Search GIFs",
             _ if self.picker.stickers => "Search stickers",
             Some(EmojiTarget::Reaction(_)) => "Search emoji to react with",
             _ => "Search emoji",
@@ -558,77 +533,72 @@ impl CaelumApp {
             })
             .collect();
         let pictures = self.chat.read(cx).active();
-        let tabs = (!sections.is_empty() && self.picker.editor.is_none() && !self.picker.gifs)
-            .then(|| {
-                // Balance two rows on small phones instead of orphaning the last tab.
-                let count = sections.len();
-                let per_row = if grid_width >= 34. * count as f32 {
-                    count
-                } else {
-                    count.div_ceil(2)
-                };
-                let tab_width = (grid_width / per_row as f32).floor();
-                div()
+        let tabs = (!sections.is_empty() && self.picker.editor.is_none()).then(|| {
+            // Balance two rows on small phones instead of orphaning the last tab.
+            let count = sections.len();
+            let per_row = if grid_width >= 34. * count as f32 {
+                count
+            } else {
+                count.div_ceil(2)
+            };
+            let tab_width = (grid_width / per_row as f32).floor();
+            div()
+                .flex()
+                .justify_center()
+                .flex_wrap()
+                .px_2()
+                .pb_1()
+                .border_b_1()
+                .border_color(palette.border)
+                .children(sections.into_iter().map(|(section, ix)| {
+                    let name = section_name(section, &self.picker.packs);
+                    let tab = crate::widgets::Button::new(gpui::ElementId::Name(
+                        format!("emoji-tab-{ix}").into(),
+                    ))
+                    .accessibility_label(name.clone())
                     .flex()
+                    .items_center()
                     .justify_center()
-                    .flex_wrap()
-                    .px_2()
-                    .pb_1()
-                    .border_b_1()
-                    .border_color(palette.border)
-                    .children(sections.into_iter().map(|(section, ix)| {
-                        let name = section_name(section, &self.picker.packs);
-                        let tab = crate::widgets::Button::new(gpui::ElementId::Name(
-                            format!("emoji-tab-{ix}").into(),
-                        ))
-                        .accessibility_label(name.clone())
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .w(px(tab_width))
-                        .h(crate::widgets::target_size(40.))
-                        .rounded(px(8.))
-                        .cursor_pointer()
-                        .hover_fade(gpui::transparent_black(), hover)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.picker.scroll.scroll_to_item(ix, ScrollStrategy::Top);
-                            cx.notify();
-                        }))
-                        .child(match section {
-                            Section::Recent => {
-                                icon(Icon::Clock, 16., palette.muted_foreground).into_any_element()
-                            }
-                            Section::Group(group) => div()
-                                // layout: the emoji is a picture
-                                .text_base()
-                                .child(group_glyph(group))
-                                .into_any_element(),
-                            // The pack's picture, or its first image's.
-                            Section::Pack(pack) => self
-                                .picker
-                                .packs
-                                .get(pack)
-                                .and_then(|pack| {
-                                    pack.avatar
-                                        .as_deref()
-                                        .or(pack.images.first().map(|image| image.key.as_str()))
-                                })
-                                .and_then(|key| pictures?.avatar_image(Some(key)))
-                                .map_or_else(
-                                    || {
-                                        icon(
-                                            Icon::FaceSlightlySmiling,
-                                            16.,
-                                            palette.muted_foreground,
-                                        )
-                                        .into_any_element()
-                                    },
-                                    |picture| picture.contain(20., 20.).into_any_element(),
-                                ),
-                        });
-                        with_tooltip(tab, name)
+                    .w(px(tab_width))
+                    .h(crate::widgets::target_size(40.))
+                    .rounded(px(8.))
+                    .cursor_pointer()
+                    .hover_fade(gpui::transparent_black(), hover)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.picker.scroll.scroll_to_item(ix, ScrollStrategy::Top);
+                        cx.notify();
                     }))
-            });
+                    .child(match section {
+                        Section::Recent => {
+                            icon(Icon::Clock, 16., palette.muted_foreground).into_any_element()
+                        }
+                        Section::Group(group) => div()
+                            // layout: the emoji is a picture
+                            .text_base()
+                            .child(group_glyph(group))
+                            .into_any_element(),
+                        // The pack's picture, or its first image's.
+                        Section::Pack(pack) => self
+                            .picker
+                            .packs
+                            .get(pack)
+                            .and_then(|pack| {
+                                pack.avatar
+                                    .as_deref()
+                                    .or(pack.images.first().map(|image| image.key.as_str()))
+                            })
+                            .and_then(|key| pictures?.avatar_image(Some(key)))
+                            .map_or_else(
+                                || {
+                                    icon(Icon::FaceSlightlySmiling, 16., palette.muted_foreground)
+                                        .into_any_element()
+                                },
+                                |picture| picture.contain(20., 20.).into_any_element(),
+                            ),
+                    });
+                    with_tooltip(tab, name)
+                }))
+        });
         // The editor of a pack has its own.
         let bar = self.picker.editor.is_none().then(|| {
             div()
@@ -681,7 +651,27 @@ impl CaelumApp {
                         )
                     },
                 )
-                .when(!self.picker.stickers && !self.picker.gifs, |d| {
+                .when(self.offers_stickers(cx), |d| {
+                    let (glyph, tip) = if self.picker.stickers {
+                        (Icon::FaceSlightlySmiling, "Emoji")
+                    } else {
+                        (Icon::Sticker, "Stickers")
+                    };
+                    d.child(
+                        icon_button_in(
+                            "emoji-stickers",
+                            glyph,
+                            18.,
+                            palette.muted_foreground,
+                            tip,
+                            palette,
+                            cx.listener(|this, _, window, cx| this.toggle_stickers(window, cx)),
+                        )
+                        .size(crate::widgets::target_size(36.))
+                        .rounded(px(10.)),
+                    )
+                })
+                .when(!self.picker.stickers, |d| {
                     d.child(with_tooltip(
                         crate::widgets::Button::new("skin-tone")
                             .accessibility_label("Skin tone")
@@ -716,58 +706,6 @@ impl CaelumApp {
                     .rounded(px(10.)),
                 )
         });
-        // Emoji, GIFs and Stickers across the top, as Discord lays
-        // them out, in this app's colours. Reactions are emoji only.
-        let tab_row = (self.open.emoji == Some(EmojiTarget::Composer)
-            && self.picker.editor.is_none())
-        .then(|| {
-            let tab = |name: &'static str, on: bool, palette: &Palette| {
-                crate::widgets::Button::new(gpui::ElementId::Name(
-                    format!("picker-tab-{name}").into(),
-                ))
-                .accessibility_label(name)
-                .flex_1()
-                .flex()
-                .items_center()
-                .justify_center()
-                .h(crate::widgets::target_size(36.))
-                .rounded(px(8.))
-                .cursor_pointer()
-                .when(on, |d| d.bg(palette.muted))
-                .hover_fade(gpui::transparent_black(), hover)
-                .t_name()
-                .text_color(if on {
-                    palette.foreground
-                } else {
-                    palette.muted_foreground
-                })
-                .child(name)
-            };
-            div()
-                .flex()
-                .gap_1()
-                .p_2()
-                .pb_0()
-                .child(
-                    tab("Emoji", !self.picker.stickers && !self.picker.gifs, palette)
-                        .on_click(cx.listener(|this, _, window, cx| this.show_emoji(window, cx))),
-                )
-                .child(
-                    tab("GIFs", self.picker.gifs, palette)
-                        .on_click(cx.listener(|this, _, window, cx| this.show_gifs(window, cx))),
-                )
-                .when(self.offers_stickers(cx), |d| {
-                    d.child(
-                        tab("Stickers", self.picker.stickers, palette).on_click(cx.listener(
-                            |this, _, window, cx| {
-                                if !this.picker.stickers {
-                                    this.toggle_stickers(window, cx);
-                                }
-                            },
-                        )),
-                    )
-                })
-        });
         let picker = div()
             .id("emoji-picker")
             .flex()
@@ -780,12 +718,10 @@ impl CaelumApp {
             .bg(palette.elevated)
             .shadow_lg()
             .occlude()
-            .children(tab_row)
             .children(bar)
             .when(
                 can_create
                     && !self.picker.stickers
-                    && !self.picker.gifs
                     && self.picker.editor.is_none()
                     && self.open.emoji == Some(EmojiTarget::Composer),
                 |d| {
@@ -808,8 +744,6 @@ impl CaelumApp {
             .children(tabs)
             .child(if let Some(editor) = &self.picker.editor {
                 self.render_pack_editor(editor, palette, window, cx)
-            } else if self.picker.gifs {
-                self.render_gif_tab(palette, grid_width, cx)
             } else if empty {
                 div()
                     .flex_1()
