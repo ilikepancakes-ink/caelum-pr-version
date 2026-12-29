@@ -303,6 +303,7 @@ part-avatar = Slika računa na ovom uređaju
 part-search = Pretraga poruka
 part-passphrase = Zaporna rečenica
 part-language = Jezik
+part-backup = Sigurnosna kopija
 part-about = O aplikaciji
 
 ## Settings: receipts
@@ -330,3 +331,8 @@ size-smaller = Manje
 size-larger = Veće
 size-reset = Vrati
 language-about = Što još nije prevedeno, prikazuje se na engleskom. I poruke koje prevedeš iz njihovog izbornika bit će na ovom jeziku.
+backup-about-matrix = Sprema tvoje račune, postavke i skice u jednu datoteku, zaštićenu zapornom rečenicom od najmanje 8 znakova. Ključevi šifriranja nisu u njoj: vraćanjem nastaje novi uređaj, na kojem se prijavljuješ i koji ranije poruke čita pomoću tvog ključa za oporavak.
+backup-about-xmpp = Sprema tvoje račune s lozinkama, postavke i skice u jednu datoteku, zaštićenu zapornom rečenicom od najmanje 8 znakova. Ključevi šifriranja nisu u njoj: vraćanjem nastaje novi uređaj, koji ne može čitati ranije šifrirane poruke.
+backup-passphrase = Zaporna rečenica sigurnosne kopije
+backup-export = Izvezi sigurnosnu kopiju
+backup-restore = Vrati sigurnosnu kopiju

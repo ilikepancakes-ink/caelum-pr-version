@@ -2054,6 +2054,9 @@ pub enum SessionEnd {
     DeviceKept,
     /// Nothing: signing in again makes a new device.
     DeviceRemoved,
+    /// Nothing yet: the account came from a [`backup`](crate::backup), and
+    /// signing in makes this its new device.
+    NotSignedInYet,
 }
 
 /// What its server lets an account do.

@@ -13,7 +13,7 @@ use caelum_core::{
     AccountCommand, AccountId, BackendCommand, BackendEvent, Capabilities, ChatLink, Conversation,
     ConversationCommand, ConversationDetails, ConversationId, Device, Features, Member, Message,
     MessageCommand, MessageKind, Notification, Revision, RoomCommand, Runtime, SignInCode,
-    SignInQr, StartMode, Storage, ThreadCommand, Timeline, saved,
+    SignInQr, StartMode, Storage, ThreadCommand, Timeline,
 };
 use gpui::{Context, EventEmitter, Task};
 
@@ -209,18 +209,11 @@ impl ChatState {
                 }
             }
         });
-        let drafts = crate::drafts::Drafts::load(storage.root().join("drafts.json"));
-        let emoji_prefs = saved::load(&storage.root().join(prefs::EMOJI)).unwrap_or_default();
-        let display: prefs::DisplayPrefs =
-            saved::load(&storage.root().join(prefs::DISPLAY)).unwrap_or_default();
-        if let Some(factor) = display.zoom {
-            crate::zoom::set_factor(factor);
-        }
-        crate::times::set_twelve_hours(display.twelve_hours);
-        crate::i18n::set_language(crate::i18n::Language::from_code(&display.language));
-        if display.theme != Default::default() {
-            crate::theme::choose(display.theme, cx);
-        }
+        let prefs::Kept {
+            drafts,
+            emoji_prefs,
+            display,
+        } = prefs::Kept::load(&storage, cx);
         let mut state = Self {
             display,
             runtime,

@@ -5,6 +5,7 @@
 //! the app on this device.
 
 mod account;
+mod backup;
 mod device;
 mod keys;
 mod notifications;
@@ -36,6 +37,7 @@ use crate::state::{Account, ChatState};
 use crate::theme::{Palette, Type as _};
 use crate::widgets::{ButtonKind, KeepInView, button, text_field};
 
+pub(crate) use backup::pick_backup;
 use keys::KeyTransfer;
 pub(crate) use notifications::PERSON_LEVELS;
 pub use profile::{presence_chip, presence_choices};
@@ -128,6 +130,10 @@ pub struct SettingsPanel {
     address_password: Entity<InputState>,
     /// The linked address the user asked to remove, to confirm.
     removing_address: Option<LinkedAddress>,
+    /// The passphrase a backup is sealed or opened with, as typed.
+    backup_passphrase: Entity<InputState>,
+    /// What came of exporting or importing a backup.
+    backup_result: Option<(String, bool)>,
     _subscriptions: Vec<gpui::Subscription>,
 }
 
@@ -174,6 +180,7 @@ impl SettingsPanel {
         let repeat_password = cx.new(|cx| InputState::new(window, cx).masked(true));
         let delete_password = cx.new(|cx| InputState::new(window, cx).masked(true));
         let key_passphrase = cx.new(|cx| InputState::new(window, cx).masked(true));
+        let backup_passphrase = cx.new(|cx| InputState::new(window, cx).masked(true));
         let key_repeat = cx.new(|cx| InputState::new(window, cx).masked(true));
         let recovery_key = cx.new(|cx| {
             InputState::new(window, cx).placeholder("EsTx xxxx xxxx … or your passphrase")
@@ -396,6 +403,8 @@ impl SettingsPanel {
             address_code,
             address_password,
             removing_address: None,
+            backup_passphrase,
+            backup_result: None,
             _subscriptions: subscriptions,
         }
     }
@@ -715,6 +724,7 @@ impl SettingsPanel {
                     sections.push((t("part-passphrase"), self.render_lock(palette, window, cx)));
                 }
                 sections.push((t("part-language"), self.render_language(palette, cx)));
+                sections.push((t("part-backup"), self.render_backup(palette, window, cx)));
                 sections.push((t("part-about"), self.render_about(palette, cx)));
             }
         }

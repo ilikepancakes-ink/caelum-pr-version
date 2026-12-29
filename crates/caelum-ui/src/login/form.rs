@@ -124,11 +124,80 @@ impl LoginView {
             .on_click(
                 cx.listener(|this, _, _, cx| this.about.update(cx, |panel, cx| panel.open(cx))),
             );
-        page(
-            "login-scroll",
-            palette,
-            [card.into_any_element(), about.into_any_element()],
-        )
+        let restore = self.again.is_none();
+        let restore = restore.then(|| self.render_restore(palette, window, cx));
+        let content = [card.into_any_element()]
+            .into_iter()
+            .chain(restore.into_iter().flatten())
+            .chain([about.into_any_element()]);
+        page("login-scroll", palette, content)
+    }
+
+    /// Restoring a backup instead of signing in: the link to it, and what it
+    /// asks for once that is chosen.
+    fn render_restore(
+        &self,
+        palette: &Palette,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Vec<AnyElement> {
+        let open = link("login-import-backup", "Restore a backup", palette)
+            .self_center()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.backup_open = !this.backup_open;
+                cx.notify();
+            }));
+        let form = self.backup_open.then(|| {
+            div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(div().t_small().text_color(palette.muted_foreground).child(
+                    "Brings back your accounts and settings from a file saved in the \
+                         settings of another device, or of this one before. This becomes a new \
+                         device of yours.",
+                ))
+                .child(text_field(
+                    "login-backup-passphrase",
+                    "Passphrase of the backup",
+                    &self.backup_passphrase,
+                    palette,
+                    window,
+                    cx,
+                ))
+                .when_some(self.backup_result.clone(), |d, (text, wrong)| {
+                    let color = match wrong {
+                        true => palette.destructive,
+                        false => palette.brand,
+                    };
+                    d.child(div().t_small().text_color(color).child(text))
+                })
+                .child(button(
+                    "login-backup-pick",
+                    "Choose backup file",
+                    ButtonKind::Secondary,
+                    palette,
+                    cx.listener(|this, _, window, cx| this.import_backup(window, cx)),
+                ))
+        });
+        let form = form.map(|form| form.into_any_element());
+        [open.into_any_element()].into_iter().chain(form).collect()
+    }
+
+    /// Restores a backup the user picks.
+    fn import_backup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let passphrase = self.backup_passphrase.read(cx).value().to_string();
+        let restored =
+            crate::settings::pick_backup(&self.hooks, self.chat.clone(), passphrase, window, cx);
+        cx.spawn(async move |this, cx| {
+            if let Some(result) = restored.await {
+                let _ = this.update(cx, |this, cx| {
+                    this.backup_result = Some(result);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     /// Whether the name typed is that of a Matrix user without their server,

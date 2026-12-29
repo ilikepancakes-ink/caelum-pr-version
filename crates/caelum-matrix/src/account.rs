@@ -24,6 +24,9 @@ use matrix_sdk_crypto::CollectStrategy;
 use crate::Session;
 use crate::server::Server;
 
+/// Where [`Settings`] are, in the account's directory.
+pub(crate) const SETTINGS_FILE: &str = "matrix-settings.json";
+
 /// Settings kept on this device for the account.
 #[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
@@ -43,7 +46,7 @@ pub(crate) struct Settings {
 
 impl Settings {
     fn path(dir: &Path) -> PathBuf {
-        dir.join("matrix-settings.json")
+        dir.join(SETTINGS_FILE)
     }
 
     /// The settings chosen in earlier runs. Where they cannot be read, the

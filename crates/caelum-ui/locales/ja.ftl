@@ -297,6 +297,7 @@ part-avatar = この端末でのアカウント画像
 part-search = メッセージ検索
 part-passphrase = パスフレーズ
 part-language = 言語
+part-backup = バックアップ
 part-about = 情報
 
 ## Settings: receipts
@@ -324,3 +325,8 @@ size-smaller = 小さく
 size-larger = 大きく
 size-reset = リセット
 language-about = まだ翻訳されていない部分は英語で表示されます。メニューから翻訳したメッセージもこの言語になります。
+backup-about-matrix = アカウント、設定、下書きを1つのファイルに保存し、8文字以上のパスフレーズで保護します。暗号鍵は含まれません。復元した端末は新しい端末になり、そこでログインし、以前のメッセージは復元キーで読めます。
+backup-about-xmpp = アカウントとパスワード、設定、下書きを1つのファイルに保存し、8文字以上のパスフレーズで保護します。暗号鍵は含まれません。復元した端末は新しい端末になり、以前の暗号化メッセージは読めません。
+backup-passphrase = バックアップのパスフレーズ
+backup-export = バックアップを書き出す
+backup-restore = バックアップを復元

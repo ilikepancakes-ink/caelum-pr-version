@@ -297,6 +297,7 @@ part-avatar = 이 기기의 계정 사진
 part-search = 메시지 검색
 part-passphrase = 암호 문구
 part-language = 언어
+part-backup = 백업
 part-about = 정보
 
 ## Settings: receipts
@@ -324,3 +325,8 @@ size-smaller = 작게
 size-larger = 크게
 size-reset = 초기화
 language-about = 아직 번역되지 않은 부분은 영어로 표시됩니다. 메뉴에서 번역하는 메시지도 이 언어로 나옵니다.
+backup-about-matrix = 계정, 설정, 임시 메시지를 파일 하나에 저장하고 8자 이상의 암호 문구로 보호합니다. 암호화 키는 들어 있지 않습니다. 복원한 곳은 새 기기가 되며, 거기서 로그인하고 복구 키로 이전 메시지를 읽습니다.
+backup-about-xmpp = 계정과 비밀번호, 설정, 임시 메시지를 파일 하나에 저장하고 8자 이상의 암호 문구로 보호합니다. 암호화 키는 들어 있지 않습니다. 복원한 곳은 새 기기가 되며, 이전의 암호화된 메시지는 읽을 수 없습니다.
+backup-passphrase = 백업의 암호 문구
+backup-export = 백업 내보내기
+backup-restore = 백업 복원

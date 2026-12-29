@@ -9,7 +9,9 @@ use caelum_core::{
 };
 use gpui::Context;
 
-use super::{Account, ChatEvent, ChatState, Connection, LOST_FOR_LONG, ListFilter, Lost};
+use super::{
+    Account, ChatEvent, ChatState, Connection, LOST_FOR_LONG, ListFilter, Lost, prefs::Kept,
+};
 
 impl ChatState {
     /// Starts signing in a new account. Progress arrives as `ChatEvent`s.
@@ -30,7 +32,8 @@ impl ChatState {
 
     /// Signs in to an account whose session the server ended: as the same
     /// device if it kept that, and else as a new one, which takes the
-    /// account's place once it is signed in.
+    /// account's place once it is signed in. One out of a backup has no
+    /// device yet, and signs in as it is.
     pub fn sign_in_again(
         &mut self,
         id: &AccountId,
@@ -41,7 +44,7 @@ impl ChatState {
             return;
         };
         match account.ended {
-            Some(SessionEnd::DeviceKept) => {
+            Some(SessionEnd::DeviceKept | SessionEnd::NotSignedInYet) => {
                 account.signing_in_again = true;
                 account.send(BackendCommand::SignInAgain(request));
             }
@@ -88,6 +91,53 @@ impl ChatState {
         for account in self.accounts.iter().filter(|a| a.signing_in) {
             account.send(BackendCommand::SignInDigits(digits));
         }
+    }
+
+    /// Brings back the accounts of a backup, each as a new device, and starts
+    /// them. Returns what to tell the user.
+    pub fn restore_backup(
+        &mut self,
+        file: &[u8],
+        passphrase: &str,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<String> {
+        let first = self.storage.load_accounts().is_empty();
+        let restored = caelum_core::backup::restore(&self.storage, file, passphrase)?;
+        if first {
+            let kept = Kept::load(&self.storage, cx);
+            self.drafts = kept.drafts;
+            self.emoji_prefs = kept.emoji_prefs;
+            self.display = kept.display;
+        }
+        let mut said = Vec::new();
+        let names = |accounts: Vec<&str>| accounts.join(", ");
+        if !restored.accounts.is_empty() {
+            let users = restored.accounts.iter().map(|a| a.user_id.as_str());
+            said.push(format!("Restored {}.", names(users.collect())));
+        }
+        if !restored.skipped.is_empty() {
+            let users = restored.skipped.iter().map(String::as_str);
+            said.push(format!("Already signed in: {}.", names(users.collect())));
+        }
+        if said.is_empty() {
+            said.push("There are no accounts in that backup.".into());
+        }
+        let opened = restored.accounts.first().map(|a| a.id.clone());
+        for account in restored.accounts {
+            self.start(
+                account.id,
+                account.protocol,
+                account.user_id,
+                StartMode::Restore,
+            );
+        }
+        if let Some(id) = opened {
+            self.close_conversation(cx);
+            self.active_account = Some(id.clone());
+            cx.emit(ChatEvent::LoginSucceeded(id));
+        }
+        cx.notify();
+        Ok(said.join(" "))
     }
 
     /// Stops the sign-in in progress, if any.

@@ -43,7 +43,8 @@ pub enum BackendCommand {
     /// answering `SignInQr::EnterDigits`. Means nothing once signed in.
     SignInDigits(u8),
     /// Sign in as the device the account has here, after the server ended
-    /// its session but kept the device (`SessionEnd::DeviceKept`).
+    /// its session but kept the device (`SessionEnd::DeviceKept`), or as a
+    /// new one after a backup was restored (`SessionEnd::NotSignedInYet`).
     SignInAgain(LoginRequest),
     /// Stop signing in again. The account waits as it did before.
     CancelSignIn,

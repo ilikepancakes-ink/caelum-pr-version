@@ -98,6 +98,11 @@ impl Again {
                  earlier encrypted messages, it needs your recovery key or another device of \
                  yours. Messages that were still waiting to be sent are lost."
             }
+            SessionEnd::NotSignedInYet => {
+                "This account came from a backup. Signing in makes this a new device of yours. \
+                 To read earlier encrypted messages, it needs your recovery key or another \
+                 device of yours."
+            }
         }
     }
 }
@@ -133,6 +138,10 @@ pub struct LoginView {
     /// the user to open it.
     emailed: Option<String>,
     hooks: PlatformHooks,
+    /// Restoring a backup instead of signing in.
+    backup_open: bool,
+    backup_passphrase: Entity<InputState>,
+    backup_result: Option<(String, bool)>,
     error: Option<String>,
     /// Whether the server field shows when it is not needed.
     show_server: bool,
@@ -160,6 +169,7 @@ impl LoginView {
             Protocol::Xmpp => ("you@example.org", XMPP_HOST_PLACEHOLDER),
         };
         let user = cx.new(|cx| InputState::new(window, cx).placeholder(user));
+        let backup_passphrase = cx.new(|cx| InputState::new(window, cx).masked(true));
         let server = cx.new(|cx| InputState::new(window, cx).placeholder(server));
         let password = cx.new(|cx| {
             InputState::new(window, cx)
@@ -282,6 +292,9 @@ impl LoginView {
             code: None,
             emailed: None,
             hooks,
+            backup_open: false,
+            backup_passphrase,
+            backup_result: None,
             error: None,
             show_server: false,
             show_ways: false,
@@ -375,7 +388,7 @@ impl LoginView {
     fn can_sign_out_others(&self) -> bool {
         self.again
             .as_ref()
-            .is_none_or(|again| again.end == SessionEnd::DeviceRemoved)
+            .is_none_or(|again| again.end != SessionEnd::DeviceKept)
     }
 
     /// Stops a sign-in in progress and returns to the form.
@@ -758,6 +771,7 @@ mod tests {
         for (end, signs_out) in [
             (SessionEnd::DeviceKept, false),
             (SessionEnd::DeviceRemoved, true),
+            (SessionEnd::NotSignedInYet, true),
         ] {
             let (account, rx) = chat.update(&mut cx, |chat, cx| {
                 let user = "@ana:example.org";

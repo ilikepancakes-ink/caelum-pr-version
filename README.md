@@ -71,6 +71,10 @@ What both apps do is below. Their READMEs say what each does besides:
   Language**. The rest is in English for now. The texts are in
   [`crates/caelum-ui/locales`](crates/caelum-ui/locales/README.md), where
   corrections are welcome: a language model wrote the translations.
+- **Settings → This app → Backup** saves the accounts, settings and drafts to a
+  file under a passphrase, and restores them, there or on the sign-in page.
+  Encryption keys and sessions are not in it, as two devices with the same ones
+  break encryption: where it is restored becomes a new device of yours.
 - **Forward** a message, its text, file or poll, to another conversation of the
   same account from the message's actions.
 - Keyboard shortcuts to go to a conversation by its name, step through the list,

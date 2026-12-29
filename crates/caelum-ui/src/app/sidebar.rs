@@ -927,6 +927,9 @@ impl CaelumApp {
             SessionEnd::DeviceKept | SessionEnd::DeviceRemoved => {
                 "Your server signed this device out. Sign in again to go on."
             }
+            SessionEnd::NotSignedInYet => {
+                "This account came from a backup. Sign in to use it on this device."
+            }
         };
         let action = self.sign_in_again_button("ended-sign-in", account.id.clone(), palette, cx);
         let actions = vec![action.h(target_size(32.)).px_3().into_any_element()];
@@ -1024,9 +1027,14 @@ impl CaelumApp {
         palette: &Palette,
         cx: &Context<Self>,
     ) -> HoverFade<gpui_base::Button> {
+        let ended = self.chat.read(cx).account(&account).and_then(|a| a.ended);
+        let label = match ended {
+            Some(SessionEnd::NotSignedInYet) => "Sign in",
+            _ => t("sign-in-again"),
+        };
         crate::widgets::button(
             id,
-            t("sign-in-again"),
+            label,
             crate::widgets::ButtonKind::Primary,
             palette,
             cx.listener(move |this, _, window, cx| {

@@ -303,6 +303,7 @@ part-avatar = Obrázok účtu na tomto zariadení
 part-search = Hľadanie správ
 part-passphrase = Prístupová fráza
 part-language = Jazyk
+part-backup = Záloha
 part-about = O aplikácii
 
 ## Settings: receipts
@@ -330,3 +331,8 @@ size-smaller = Menšie
 size-larger = Väčšie
 size-reset = Obnoviť
 language-about = Čo ešte nie je preložené, je v angličtine. V tomto jazyku budú aj správy, ktoré preložíte z ich ponuky.
+backup-about-matrix = Uloží vaše účty, nastavenia a koncepty do jedného súboru chráneného prístupovou frázou s aspoň 8 znakmi. Šifrovacie kľúče v ňom nie sú: obnovením vznikne nové zariadenie, na ktorom sa prihlásite a ktoré prečíta staršie správy pomocou vášho kľúča na obnovu.
+backup-about-xmpp = Uloží vaše účty s heslami, nastavenia a koncepty do jedného súboru chráneného prístupovou frázou s aspoň 8 znakmi. Šifrovacie kľúče v ňom nie sú: obnovením vznikne nové zariadenie, ktoré nedokáže prečítať staršie šifrované správy.
+backup-passphrase = Prístupová fráza zálohy
+backup-export = Exportovať zálohu
+backup-restore = Obnoviť zálohu

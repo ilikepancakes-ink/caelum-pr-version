@@ -300,6 +300,7 @@ part-avatar = Avatar du compte sur cet appareil
 part-search = Recherche de messages
 part-passphrase = Phrase secrète
 part-language = Langue
+part-backup = Sauvegarde
 part-about = À propos
 
 ## Settings: receipts
@@ -327,3 +328,8 @@ size-smaller = Plus petit
 size-larger = Plus grand
 size-reset = Réinitialiser
 language-about = Ce qui n’est pas encore traduit est en anglais. Les messages que vous traduisez depuis leur menu le sont aussi dans cette langue.
+backup-about-matrix = Enregistre vos comptes, paramètres et brouillons dans un seul fichier, protégé par une phrase secrète d’au moins 8 caractères. Les clés de chiffrement n’y sont pas : là où vous le restaurez, c’est un nouvel appareil, sur lequel vous vous connectez et qui lit les anciens messages avec votre clé de récupération.
+backup-about-xmpp = Enregistre vos comptes avec leurs mots de passe, vos paramètres et brouillons dans un seul fichier, protégé par une phrase secrète d’au moins 8 caractères. Les clés de chiffrement n’y sont pas : là où vous le restaurez, c’est un nouvel appareil, qui ne peut pas lire les anciens messages chiffrés.
+backup-passphrase = Phrase secrète de la sauvegarde
+backup-export = Exporter la sauvegarde
+backup-restore = Restaurer la sauvegarde

@@ -300,6 +300,7 @@ part-avatar = Kontoens avatar på denne enhed
 part-search = Søgning i beskeder
 part-passphrase = Adgangssætning
 part-language = Sprog
+part-backup = Sikkerhedskopi
 part-about = Om
 
 ## Settings: receipts
@@ -327,3 +328,8 @@ size-smaller = Mindre
 size-larger = Større
 size-reset = Nulstil
 language-about = Det, der endnu ikke er oversat, står på engelsk. Beskeder, du oversætter fra deres menu, kommer også på dette sprog.
+backup-about-matrix = Gemmer dine konti, indstillinger og kladder i én fil, beskyttet med en adgangssætning på mindst 8 tegn. Krypteringsnøgler er ikke med: Dér, hvor du gendanner den, bliver det en ny enhed, som du logger ind på, og som læser tidligere beskeder med din gendannelsesnøgle.
+backup-about-xmpp = Gemmer dine konti med deres adgangskoder, indstillinger og kladder i én fil, beskyttet med en adgangssætning på mindst 8 tegn. Krypteringsnøgler er ikke med: Dér, hvor du gendanner den, bliver det en ny enhed, som ikke kan læse tidligere krypterede beskeder.
+backup-passphrase = Sikkerhedskopiens adgangssætning
+backup-export = Eksportér sikkerhedskopi
+backup-restore = Gendan sikkerhedskopi

@@ -297,6 +297,7 @@ part-avatar = 此设备上的账号头像
 part-search = 消息搜索
 part-passphrase = 密码短语
 part-language = 语言
+part-backup = 备份
 part-about = 关于
 
 ## Settings: receipts
@@ -324,3 +325,8 @@ size-smaller = 缩小
 size-larger = 放大
 size-reset = 重置
 language-about = 尚未翻译的内容显示为英文。你从菜单中翻译的消息也会译成此语言。
+backup-about-matrix = 将你的账号、设置和草稿保存到一个文件中，并用至少 8 个字符的密码短语保护。其中不含加密密钥：在哪里恢复，哪里就成为一台新设备，你需要在上面登录，并用恢复密钥阅读以前的消息。
+backup-about-xmpp = 将你的账号及其密码、设置和草稿保存到一个文件中，并用至少 8 个字符的密码短语保护。其中不含加密密钥：在哪里恢复，哪里就成为一台新设备，它无法阅读以前的加密消息。
+backup-passphrase = 备份的密码短语
+backup-export = 导出备份
+backup-restore = 恢复备份

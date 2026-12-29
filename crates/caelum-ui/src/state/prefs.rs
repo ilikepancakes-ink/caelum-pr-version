@@ -6,8 +6,8 @@
 
 use std::collections::HashMap;
 
-use caelum_core::{AccountCommand, AccountId, saved};
-use gpui::Context;
+use caelum_core::{AccountCommand, AccountId, Storage, saved};
+use gpui::{App, Context};
 
 use super::ChatState;
 use crate::i18n::Language;
@@ -61,6 +61,33 @@ impl Default for DisplayPrefs {
             detailed_list: false,
             twelve_hours: false,
             language: default_language(),
+        }
+    }
+}
+
+/// What the app itself keeps on this device, besides its accounts.
+pub(super) struct Kept {
+    pub drafts: crate::drafts::Drafts,
+    pub emoji_prefs: EmojiPrefs,
+    pub display: DisplayPrefs,
+}
+
+impl Kept {
+    /// Reads it, and has the app look as it says.
+    pub(super) fn load(storage: &Storage, cx: &mut App) -> Self {
+        let display: DisplayPrefs = saved::load(&storage.root().join(DISPLAY)).unwrap_or_default();
+        if let Some(factor) = display.zoom {
+            crate::zoom::set_factor(factor);
+        }
+        crate::times::set_twelve_hours(display.twelve_hours);
+        crate::i18n::set_language(Language::from_code(&display.language));
+        if display.theme != Default::default() {
+            crate::theme::choose(display.theme, cx);
+        }
+        Self {
+            drafts: crate::drafts::Drafts::load(storage.root().join("drafts.json")),
+            emoji_prefs: saved::load(&storage.root().join(EMOJI)).unwrap_or_default(),
+            display,
         }
     }
 }

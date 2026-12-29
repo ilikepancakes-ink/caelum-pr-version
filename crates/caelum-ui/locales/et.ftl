@@ -300,6 +300,7 @@ part-avatar = Konto pilt selles seadmes
 part-search = Sõnumite otsing
 part-passphrase = Paroolifraas
 part-language = Keel
+part-backup = Varukoopia
 part-about = Teave
 
 ## Settings: receipts
@@ -327,3 +328,8 @@ size-smaller = Väiksem
 size-larger = Suurem
 size-reset = Lähtesta
 language-about = Mis pole veel tõlgitud, on inglise keeles. Ka sõnumid, mille tõlgid nende menüüst, tulevad selles keeles.
+backup-about-matrix = Salvestab sinu kontod, seaded ja mustandid ühte faili, mida kaitseb vähemalt 8 märgi pikkune paroolifraas. Krüptimisvõtmeid selles pole: taastamisel tekib uus seade, millesse logid sisse ja mis loeb varasemaid sõnumeid sinu taastevõtmega.
+backup-about-xmpp = Salvestab sinu kontod koos paroolidega, seaded ja mustandid ühte faili, mida kaitseb vähemalt 8 märgi pikkune paroolifraas. Krüptimisvõtmeid selles pole: taastamisel tekib uus seade, mis ei saa lugeda varasemaid krüptitud sõnumeid.
+backup-passphrase = Varukoopia paroolifraas
+backup-export = Ekspordi varukoopia
+backup-restore = Taasta varukoopia

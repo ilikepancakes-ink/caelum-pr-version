@@ -306,6 +306,7 @@ part-avatar = Account avatar on this device
 part-search = Message search
 part-passphrase = Passphrase
 part-language = Language
+part-backup = Backup
 part-about = About
 
 ## Settings: receipts
@@ -333,3 +334,8 @@ size-smaller = Smaller
 size-larger = Larger
 size-reset = Reset
 language-about = What has no translation yet is in English. Messages you translate from their menu come in this language too.
+backup-about-matrix = Saves your accounts, settings and drafts in one file, sealed with a passphrase of at least 8 characters. Encryption keys are not in it: where you restore it becomes a new device, which you sign in to and which reads earlier messages with your recovery key.
+backup-about-xmpp = Saves your accounts with their passwords, settings and drafts in one file, sealed with a passphrase of at least 8 characters. Encryption keys are not in it: where you restore it becomes a new device, which cannot read encrypted messages from before.
+backup-passphrase = Passphrase of the backup
+backup-export = Export backup
+backup-restore = Restore backup

@@ -321,6 +321,7 @@ impl Session {
                 protocol: Protocol::Xmpp,
                 user_id: self.own.to_string(),
                 server: self.server.clone(),
+                needs_sign_in: false,
             })?;
         }
         self.ctx.events.send(BackendEvent::LoggedIn {

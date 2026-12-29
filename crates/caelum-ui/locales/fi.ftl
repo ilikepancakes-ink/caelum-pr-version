@@ -300,6 +300,7 @@ part-avatar = Tilin kuva tällä laitteella
 part-search = Viestihaku
 part-passphrase = Tunnuslause
 part-language = Kieli
+part-backup = Varmuuskopio
 part-about = Tietoja
 
 ## Settings: receipts
@@ -327,3 +328,8 @@ size-smaller = Pienempi
 size-larger = Suurempi
 size-reset = Palauta
 language-about = Mitä ei ole vielä käännetty, näkyy englanniksi. Myös viestit, jotka käännät niiden valikosta, tulevat tällä kielellä.
+backup-about-matrix = Tallentaa tilisi, asetuksesi ja luonnoksesi yhteen tiedostoon, joka on suojattu vähintään 8 merkin tunnuslauseella. Salausavaimet eivät ole mukana: palautettaessa syntyy uusi laite, jolla kirjaudut sisään ja joka lukee aiemmat viestit palautusavaimellasi.
+backup-about-xmpp = Tallentaa tilisi salasanoineen, asetuksesi ja luonnoksesi yhteen tiedostoon, joka on suojattu vähintään 8 merkin tunnuslauseella. Salausavaimet eivät ole mukana: palautettaessa syntyy uusi laite, joka ei voi lukea aiempia salattuja viestejä.
+backup-passphrase = Varmuuskopion tunnuslause
+backup-export = Vie varmuuskopio
+backup-restore = Palauta varmuuskopio

@@ -300,6 +300,7 @@ part-avatar = Kontobild auf diesem Gerät
 part-search = Nachrichtensuche
 part-passphrase = Passphrase
 part-language = Sprache
+part-backup = Sicherung
 part-about = Über
 
 ## Settings: receipts
@@ -327,3 +328,8 @@ size-smaller = Kleiner
 size-larger = Größer
 size-reset = Zurücksetzen
 language-about = Was noch nicht übersetzt ist, steht auf Englisch da. Auch Nachrichten, die du über ihr Menü übersetzt, erscheinen in dieser Sprache.
+backup-about-matrix = Sichert deine Konten, Einstellungen und Entwürfe in einer Datei, geschützt mit einer Passphrase aus mindestens 8 Zeichen. Schlüssel zur Verschlüsselung sind nicht darin: Wo du sie wiederherstellst, entsteht ein neues Gerät, an dem du dich anmeldest und das frühere Nachrichten mit deinem Wiederherstellungsschlüssel liest.
+backup-about-xmpp = Sichert deine Konten mit ihren Passwörtern, Einstellungen und Entwürfe in einer Datei, geschützt mit einer Passphrase aus mindestens 8 Zeichen. Schlüssel zur Verschlüsselung sind nicht darin: Wo du sie wiederherstellst, entsteht ein neues Gerät, das frühere verschlüsselte Nachrichten nicht lesen kann.
+backup-passphrase = Passphrase der Sicherung
+backup-export = Sicherung exportieren
+backup-restore = Sicherung wiederherstellen

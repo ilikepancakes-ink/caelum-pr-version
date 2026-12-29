@@ -14,6 +14,7 @@ use {getrandom as _, getrandom02 as _, getrandom04 as _, uuid as _};
 mod app;
 mod arriving;
 pub mod backend;
+pub mod backup;
 mod call;
 pub mod command;
 pub mod event;

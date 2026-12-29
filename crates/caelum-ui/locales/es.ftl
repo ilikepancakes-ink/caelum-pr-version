@@ -300,6 +300,7 @@ part-avatar = Avatar de la cuenta en este dispositivo
 part-search = Búsqueda de mensajes
 part-passphrase = Frase de contraseña
 part-language = Idioma
+part-backup = Copia de seguridad
 part-about = Acerca de
 
 ## Settings: receipts
@@ -327,3 +328,8 @@ size-smaller = Más pequeño
 size-larger = Más grande
 size-reset = Restablecer
 language-about = Lo que aún no está traducido aparece en inglés. Los mensajes que traduces desde su menú también salen en este idioma.
+backup-about-matrix = Guarda tus cuentas, ajustes y borradores en un archivo, protegido con una frase de contraseña de al menos 8 caracteres. Las claves de cifrado no están en él: donde lo restaures será un dispositivo nuevo, en el que inicias sesión y que lee los mensajes anteriores con tu clave de recuperación.
+backup-about-xmpp = Guarda tus cuentas con sus contraseñas, ajustes y borradores en un archivo, protegido con una frase de contraseña de al menos 8 caracteres. Las claves de cifrado no están en él: donde lo restaures será un dispositivo nuevo, que no puede leer los mensajes cifrados anteriores.
+backup-passphrase = Frase de contraseña de la copia
+backup-export = Exportar copia de seguridad
+backup-restore = Restaurar copia de seguridad

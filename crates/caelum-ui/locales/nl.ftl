@@ -300,6 +300,7 @@ part-avatar = Accountavatar op dit apparaat
 part-search = Berichten zoeken
 part-passphrase = Wachtwoordzin
 part-language = Taal
+part-backup = Back-up
 part-about = Over
 
 ## Settings: receipts
@@ -327,3 +328,8 @@ size-smaller = Kleiner
 size-larger = Groter
 size-reset = Herstellen
 language-about = Wat nog niet vertaald is, staat er in het Engels. Berichten die je via hun menu vertaalt, komen ook in deze taal.
+backup-about-matrix = Bewaart je accounts, instellingen en concepten in één bestand, beveiligd met een wachtwoordzin van minstens 8 tekens. Versleutelingssleutels zitten er niet in: waar je het herstelt, ontstaat een nieuw apparaat, waarop je je aanmeldt en dat eerdere berichten leest met je herstelsleutel.
+backup-about-xmpp = Bewaart je accounts met hun wachtwoorden, instellingen en concepten in één bestand, beveiligd met een wachtwoordzin van minstens 8 tekens. Versleutelingssleutels zitten er niet in: waar je het herstelt, ontstaat een nieuw apparaat, dat eerdere versleutelde berichten niet kan lezen.
+backup-passphrase = Wachtwoordzin van de back-up
+backup-export = Back-up exporteren
+backup-restore = Back-up herstellen

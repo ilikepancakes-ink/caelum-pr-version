@@ -132,6 +132,13 @@ pub const BACKEND: caelum_core::Backend = caelum_core::Backend {
     live_share_until: |_, _| None,
     chat_link: |_| None,
     link_to: |_| None,
+    settings_files: &[
+        "xmpp-notifications.json",
+        "xmpp-presence.json",
+        "xmpp-receipts.json",
+        "xmpp-sticker-order.json",
+        "xmpp-threads-followed.json",
+    ],
 };
 
 /// Runs one XMPP account until it logs out, shuts down or the UI goes away.
@@ -1927,6 +1934,7 @@ mod tests {
                 protocol: Protocol::Xmpp,
                 user_id: "alice@example.org".into(),
                 server: "127.0.0.1:1".into(),
+                needs_sign_in: false,
             })
             .unwrap();
         storage
