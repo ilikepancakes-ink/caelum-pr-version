@@ -19,6 +19,7 @@ pub mod command;
 pub mod event;
 pub mod fs;
 pub mod geo;
+pub mod gifs;
 pub mod links;
 pub mod markup;
 pub mod media;
