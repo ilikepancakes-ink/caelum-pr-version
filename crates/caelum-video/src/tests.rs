@@ -19,7 +19,7 @@ use caelum_core::Arriving;
 
 use crate::convert::Converter;
 use crate::decode::{Chroma, Decoder, Picture};
-use crate::hardware::{Cards, Helper};
+use crate::hardware::{Cards, Hardware, Helper};
 use crate::helper::{Card, Gpu, Nv12, Pictures, serve};
 use crate::media::{self, Media, Micros, Rotation, Source};
 use crate::{Player, VideoFrame, still};
@@ -589,6 +589,57 @@ fn a_graphics_card_shows_the_same() {
         assert!(on_card);
         assert_eq!(shown, expected, "{name}");
     }
+}
+
+/// Gives twelve pictures at first, and two more with the 20th.
+struct Behind(Pictures, Micros);
+
+/// A picture like no other of the first 256.
+fn small(at: Micros) -> Nv12 {
+    Nv12 {
+        width: 2,
+        height: 2,
+        data: vec![at as u8; 6],
+    }
+}
+
+impl Card for Behind {
+    fn decode(&mut self, _: Micros, _: &[u8]) -> Result<()> {
+        self.1 += 1;
+        let ready = match self.1 {
+            12 => 0..12,
+            20 => 12..14,
+            _ => 0..0,
+        };
+        ready.for_each(|at| (self.0)(at, small(at)));
+        Ok(())
+    }
+
+    fn finish(&mut self) -> Result<()> {
+        Ok(())
+    }
+}
+
+/// What it gives then was shown already, and the next picture may come only
+/// after more are sent.
+#[test]
+fn a_graphics_card_that_catches_up_does_not_hang() {
+    let cards = cards(|to| Ok(Some(Behind(to, 0))));
+    let mut card = Hardware::new(&cards, 2).unwrap();
+    for at in 0..19 {
+        card.send(at, Vec::new()).unwrap();
+    }
+    let mut shown: Vec<_> = (0..14).map(|at| (at, small(at).into())).collect();
+    card.compare(&mut shown, 0).unwrap();
+    while !card.is_trusted() {
+        std::thread::sleep(Duration::from_millis(1));
+        let since = shown.len();
+        card.compare(&mut shown, since).unwrap();
+    }
+    card.send(19, Vec::new()).unwrap();
+    card.pictures(&mut shown).unwrap();
+    assert_eq!(shown.len(), 14);
+    assert!(!cards.are_given_up());
 }
 
 /// `cargo test -p caelum-video -- --ignored graphics_card`

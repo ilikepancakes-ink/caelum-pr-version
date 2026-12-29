@@ -230,9 +230,7 @@ impl Hardware {
                 Ok(Answer::Picture(..)) if self.finishing > 0 => {}
                 Ok(Answer::Picture(at, picture)) => {
                     self.waiting = self.waiting.saturating_sub(1);
-                    if at > self.shown {
-                        return Ok(Some((at, picture.into())));
-                    }
+                    return Ok(Some((at, picture.into())));
                 }
                 Ok(Answer::Finished) => {
                     self.finishing = self.finishing.saturating_sub(1);
@@ -263,6 +261,9 @@ impl Hardware {
             let full = self.finishing > 0 || self.waiting > self.reorder + IN_WORK;
             let finishing = self.finishing;
             match self.next(full.then_some(HANGS))? {
+                // One shown already counts too: the card may have no more
+                // to give before it is sent more.
+                Some((at, _)) if at <= self.shown => {}
                 Some(picture) => out.push(picture),
                 None if self.finishing < finishing => {}
                 None => return Ok(()),
@@ -322,6 +323,7 @@ impl Hardware {
             // What it finishes is wanted here, unlike before a jump.
             let finishing = self.finishing;
             match self.next(Some(HANGS))? {
+                Some((at, _)) if at <= self.shown => {}
                 Some(picture) => out.push(picture),
                 None if self.finishing < finishing => {}
                 None => break,
