@@ -8,6 +8,7 @@
 //! and pinned messages put over the timeline, and the report dialog.
 
 use crate::dialog::dialog;
+use crate::i18n::t;
 use crate::layout::{Edge as _, chip_row, reach, word_chip_row};
 use crate::zoom::px;
 use caelum_core::{
@@ -1659,8 +1660,8 @@ impl CaelumApp {
         }
         let any_low = account.conversations.items().iter().any(|c| c.low_priority);
         let mut filters = vec![
-            (ListFilter::All, "All".to_owned()),
-            (ListFilter::Unread, "Unread".to_owned()),
+            (ListFilter::All, t("list-all").to_owned()),
+            (ListFilter::Unread, t("list-only-unread").to_owned()),
         ];
         filters.extend(
             tags.into_iter()

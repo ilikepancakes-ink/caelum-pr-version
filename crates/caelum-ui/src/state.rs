@@ -316,7 +316,9 @@ impl Account {
     pub fn connection_line(&self) -> String {
         match &self.connection {
             Connection::Connecting if self.status.is_empty() => "Connecting…".to_owned(),
-            Connection::Online if self.status.is_empty() => "Online".to_owned(),
+            Connection::Online if self.status.is_empty() => {
+                crate::i18n::t("presence-online").to_owned()
+            }
             Connection::Connecting | Connection::Online => self.status.clone(),
             Connection::Offline(reason) if reason.is_empty() => "Offline".to_owned(),
             Connection::Offline(reason) => format!("Offline: {reason}"),

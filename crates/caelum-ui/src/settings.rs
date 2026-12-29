@@ -3925,7 +3925,7 @@ impl Render for SettingsPanel {
         let pick = this.clone();
         let pages = Pages {
             id: "settings",
-            title: "Settings".into(),
+            title: t("settings").into(),
             groups: self.pages(account, chat),
             chosen: self.page,
             narrow,
@@ -3955,10 +3955,10 @@ impl Render for SettingsPanel {
 pub fn presence_choices(protocol: Protocol) -> impl Iterator<Item = (Presence, &'static str)> {
     let can = protocol.capabilities();
     [
-        Some((Presence::Online, "Online")),
-        Some((Presence::Away, "Away")),
+        Some((Presence::Online, t("presence-online"))),
+        Some((Presence::Away, t("presence-away"))),
         can.invisible.then_some((Presence::Offline, "Invisible")),
-        can.busy.then_some((Presence::Busy, "Busy")),
+        can.busy.then_some((Presence::Busy, t("presence-busy"))),
     ]
     .into_iter()
     .flatten()
