@@ -2324,6 +2324,10 @@ impl ChatState {
         cx.notify();
     }
 
+    pub(crate) fn runtime(&self) -> &Runtime {
+        &self.runtime
+    }
+
     /// The interface language the user picked.
     pub(crate) fn language(&self) -> crate::i18n::Language {
         crate::i18n::Language::from_code(&self.display.language)

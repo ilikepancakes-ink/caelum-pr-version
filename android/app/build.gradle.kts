@@ -21,11 +21,6 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
-        // The Rust libraries are built for arm64 only; without this,
-        // ML Kit's libraries for every other ABI ride along too.
-        ndk {
-            abiFilters += "arm64-v8a"
-        }
     }
 
     buildFeatures {
@@ -109,8 +104,4 @@ dependencies {
     // UnifiedPush: wakes the app for new messages through the push
     // service the user chose (https://unifiedpush.org).
     implementation("org.unifiedpush.android:connector:3.3.6")
-    // On-device translation of a message, from its menu: identifying its
-    // language, then translating it. Models download on first use.
-    implementation("com.google.mlkit:translate:17.0.3")
-    implementation("com.google.mlkit:language-id:17.0.1")
 }

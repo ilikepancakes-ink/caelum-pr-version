@@ -37,6 +37,10 @@ chrono = { version = "0.4", default-features = false, features = ["wasmbind"] }
 # Finds the desktop's monospace font (see theme::mono_font_family).
 fontconfig = "0.10"
 
+# Translating takes a thread and files that a browser does not give.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+caelum-translate.workspace = true
+
 [features]
 # Fake accounts and conversations, for screenshots and UI work without a server.
 demo = []

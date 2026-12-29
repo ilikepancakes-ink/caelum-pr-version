@@ -21,7 +21,6 @@ mod location;
 #[cfg(target_os = "android")]
 mod qr;
 #[cfg(target_os = "android")]
-mod translate;
 #[cfg(target_os = "android")]
 mod video;
 #[cfg(target_os = "android")]
@@ -735,7 +734,6 @@ mod android {
             open_file: Some(Arc::new(crate::audio::open_file)),
             qr_scanner: Some(crate::qr::scanner()),
             locate: Some(crate::location::locator()),
-            translate: Some(crate::translate::translator()),
             follow_location: Some(crate::location::follower()),
             // GPUI's prompt opens gpui-mobile's picker.
             pick_file: None,

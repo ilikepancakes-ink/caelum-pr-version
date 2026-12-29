@@ -85,43 +85,6 @@ impl CaelumApp {
         self.close_message_menu(cx);
     }
 
-    /// Translates a message's text on the device, into the language
-    /// the user chose, and shows it under the message; a problem is
-    /// shown as an error. The text goes nowhere else.
-    pub(super) fn translate_message(&mut self, id: String, text: String, cx: &mut Context<Self>) {
-        let Some(translate) = self.hooks.translate.clone() else {
-            return;
-        };
-        let target = self.chat.read(cx).language().code().to_owned();
-        self.translations.insert(id.clone(), None);
-        cx.notify();
-        let done = translate(text, target);
-        cx.spawn(async move |this, cx| {
-            let answer = done.recv().await;
-            let _ = this.update(cx, |this, cx| match answer {
-                Ok(Ok(translated)) => {
-                    this.translations.insert(id, Some(translated));
-                    cx.notify();
-                }
-                Ok(Err(problem)) => {
-                    this.translations.remove(&id);
-                    this.chat.update(cx, |chat, cx| {
-                        chat.error = Some(problem);
-                        cx.notify();
-                    });
-                }
-                Err(_) => {
-                    this.translations.remove(&id);
-                    this.chat.update(cx, |chat, cx| {
-                        chat.error = Some("This message could not be translated.".into());
-                        cx.notify();
-                    });
-                }
-            });
-        })
-        .detach();
-    }
-
     /// The menu of the message [`Self::selected`]: quick reactions, then
     /// what can be done with it; or, once Delete was chosen, whether to.
     pub(super) fn message_menu(&self, cx: &Context<Self>) -> Vec<MenuItem> {
@@ -338,8 +301,7 @@ impl CaelumApp {
                 }),
             ));
         }
-        // Translating it on the device, where the platform can.
-        if self.hooks.translate.is_some()
+        if super::translation::AVAILABLE
             && !message.body.trim().is_empty()
             && message.poll.is_none()
             && matches!(
@@ -347,14 +309,13 @@ impl CaelumApp {
                 MessageKind::Text | MessageKind::Notice | MessageKind::Emote
             )
         {
-            let text = message.body.clone();
-            let message_id = message.id.clone();
+            let translated = message.clone();
             items.push(MenuItem::action(
                 format!("translate-{}", message.id),
                 Icon::Globe,
                 self.chat.read(cx).t(crate::i18n::Str::Translate),
                 self.menu_action(cx, move |this, _, cx| {
-                    this.translate_message(message_id.clone(), text.clone(), cx)
+                    this.translate_message(&translated, cx)
                 }),
             ));
         }

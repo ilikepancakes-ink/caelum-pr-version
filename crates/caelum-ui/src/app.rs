@@ -212,6 +212,7 @@ mod sidebar;
 mod spaces;
 #[cfg(test)]
 mod tests;
+mod translation;
 mod video;
 mod viewer;
 
@@ -275,9 +276,8 @@ pub struct CaelumApp {
     /// Files being saved for the platform to move into the user's
     /// downloads, with the names they get there (Android).
     downloads: HashMap<PathBuf, String>,
-    /// Translations asked for, by message id, shown under the message
-    /// until dismissed: waiting, or the text and its language.
-    translations: HashMap<String, Option<(String, String)>>,
+    /// The translations asked for, by message, until hidden.
+    translations: HashMap<String, translation::Asked>,
     /// Audio playing, attachments downloading to play or open, and the
     /// voice message being recorded.
     media: media::MediaState,
