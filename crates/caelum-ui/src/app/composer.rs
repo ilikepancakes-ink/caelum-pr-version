@@ -574,7 +574,6 @@ impl CaelumApp {
             .px_4()
             .pt_1()
             .pb(px(16. + handles + keyboard))
-            .children(self.render_suggestions(palette, cx))
             .child(
                 div()
                     .relative()
@@ -584,6 +583,8 @@ impl CaelumApp {
                     // clips them, and the outline, which GPUI would paint
                     // over what is inside, is behind them.
                     .border_1()
+                    // Before the box, for its shadow to fall behind that.
+                    .children(self.render_suggestions(palette, cx))
                     .child(
                         div()
                             .absolute()
@@ -767,7 +768,8 @@ impl CaelumApp {
         }
     }
 
-    /// What the name being typed may mean, to pick from.
+    /// What the name being typed may mean, to pick from: over the messages
+    /// above the composer's box, so that they stay where they are.
     fn render_suggestions(&self, palette: &Palette, cx: &Context<Self>) -> Option<gpui::Div> {
         let suggestions = self.suggestions(cx);
         if suggestions.is_empty() {
@@ -779,6 +781,13 @@ impl CaelumApp {
         });
         Some(
             div()
+                .absolute()
+                .bottom(gpui::relative(1.))
+                // As wide as the box, border included.
+                .left(gpui::px(-1.))
+                .right(gpui::px(-1.))
+                .mb_2()
+                .occlude()
                 .p_1()
                 .rounded(px(10.))
                 .border_1()

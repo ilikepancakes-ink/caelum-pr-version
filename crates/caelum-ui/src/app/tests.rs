@@ -6661,6 +6661,32 @@ fn emojis_are_suggested_by_name(cx: &mut TestAppContext) {
     assert_eq!(composer_text(cx, &app), ":sob: :so");
 }
 
+/// The suggestions show over the messages, which stay where they are.
+#[gpui::test]
+fn suggestions_do_not_move_the_messages(cx: &mut TestAppContext) {
+    let (mut cx, app, chat, _rx, _dir, id) = chat_fixture(cx);
+    let cx = &mut cx;
+    let event = BackendEvent::Timeline(TimelineEvent::TimelineReset {
+        conversation: ConversationId("!a:example.org".into()),
+        messages: enough_to_scroll(1).collect(),
+    });
+    chat.update(cx, |chat, cx| chat.apply_test_event(id, event, cx));
+    typed_in_composer(cx, &app, ":s");
+    let before = (shown(cx, "msg-text-filler59"), shown(cx, "attach"));
+    assert!(before.0.is_some() && before.1.is_some());
+    cx.simulate_input("ob");
+    draw(cx);
+    let list = shown(cx, "emoji-suggestion-0").unwrap();
+    assert_eq!(
+        (shown(cx, "msg-text-filler59"), shown(cx, "attach")),
+        before
+    );
+    assert!(list.bottom() < before.1.unwrap().top());
+    // It takes the press, not the message under it.
+    press(cx, "emoji-suggestion-0");
+    assert_eq!(composer_text(cx, &app), "😭 ");
+}
+
 /// A room's own emoji are offered too, and go in the text by their names, as
 /// it is sent with their pictures.
 #[gpui::test]
