@@ -141,6 +141,12 @@ What both apps do is below. Their READMEs say what each does besides:
   clients keep theirs. Set a passphrase in **Settings → This app** to encrypt
   them there: the app then asks for it each time it opens (see Known
   limitations).
+- **App lock**, on Android and the desktop: with a password in **Settings → App
+  lock**, the app asks for it when it opens and whenever you come back to it
+  from something else. There, choose also whether a number of wrong passwords
+  in a row, 1 to 100, erases all accounts, messages, keys and settings from the
+  device, and whether screenshots and recordings of the screen may show the app
+  (see Known limitations).
 - Animated GIF, WebP, PNG (APNG) and AVIF pictures play inline while the
   window is active. The system’s reduced-motion setting keeps them still.
 - Tapping a picture shows it whole over the window, downloading the original
@@ -718,6 +724,19 @@ Those of both apps; their READMEs have their own.
   FLAC and WAV. Downloaded media is kept for 14 days. On Android, saved files
   go to Downloads (on Android 8 and 9, the app's own downloads folder), as
   there is no dialog to choose where.
+- **App lock:** it keeps people out of the app's window, and does not encrypt
+  what is stored: messages have to keep arriving while the app is locked, so
+  someone who can read or change its files gets past it. Notifications still
+  show messages, and their buttons still answer them and calls. A forgotten
+  password can't be recovered, only the app's data cleared. Erasing is about
+  this device: the accounts stay on their servers, where the device's session
+  stays listed until you end it from another one. On the desktop everything in
+  the app's data directory goes, also one you chose with `ANEMO_DATA_DIR` or
+  `VIREO_DATA_DIR`; backups you exported elsewhere stay.
+  - **Screenshots:** Linux has no way for an app to refuse them. On macOS,
+    newer versions of the system may show the window anyway. Before Android 13,
+    the list of recent apps can show the app's last picture unless screenshots
+    are off.
 - **Android secrets:** the Keystore key does not leave the device. If the
   app's data is moved to another device, its accounts must sign in again.
 - **Android TLS:** the app trusts the certificate authorities Android does,

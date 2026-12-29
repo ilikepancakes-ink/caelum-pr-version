@@ -22,6 +22,7 @@ pub mod ime;
 mod insertion;
 mod keys;
 mod layout;
+mod lock_screen;
 mod login;
 pub mod magnifier;
 mod main_window;
@@ -218,6 +219,12 @@ pub struct PlatformHooks {
     /// Lets the user lock the accounts with a passphrase, where nothing else
     /// keeps the secrets (the browser); told when that changed.
     pub passphrase_changed: Option<Rc<dyn Fn()>>,
+    /// Keeps others from taking pictures of the window, where the platform
+    /// lets an app do that.
+    pub protect: Option<Protector>,
+    /// Takes away what the platform keeps for the app, once all accounts and
+    /// files are erased, and ends the app. Without it, the app just quits.
+    pub erased: Option<AppEnder>,
     /// Finds out where the device is, to share that.
     pub locate: Option<Locator>,
     /// Follows where the device goes, to share that for a while.
@@ -236,6 +243,22 @@ pub struct PlatformHooks {
     /// who calls rings.
     pub calls: Option<Rc<dyn CallDevice>>,
 }
+
+/// See [`PlatformHooks::erased`].
+pub type AppEnder = Rc<dyn Fn(&mut App)>;
+
+/// What nobody may see of the window outside it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Protection {
+    /// Neither screenshots nor recordings of the screen may show it.
+    pub screenshots: bool,
+    /// The system's list of recent apps may not show it, as the app locks.
+    pub recents: bool,
+}
+
+/// See [`PlatformHooks::protect`]. It goes for the window until the next call.
+/// The error is for the user.
+pub type Protector = Rc<dyn Fn(Protection, &gpui::Window) -> Result<(), String>>;
 
 /// See [`PlatformHooks::shared`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

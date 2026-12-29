@@ -4,6 +4,8 @@
 //! The settings: an account's, in pages by what they are about, and those of
 //! the app on this device.
 
+mod lock;
+
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
@@ -51,6 +53,8 @@ pub enum Page {
     Account,
     /// The app on this device, whichever the account.
     App,
+    /// Who gets into it there.
+    Lock,
 }
 
 /// What the settings lead to outside them.
@@ -123,6 +127,7 @@ pub struct SettingsPanel {
     lock: [Entity<InputState>; 3],
     /// What came of changing it, and whether that went wrong.
     lock_result: Option<(String, bool)>,
+    app_lock: lock::LockForm,
     /// The file of message keys being saved or read, whose passphrase it
     /// asks for, and what is wrong with that.
     keys: Option<KeyTransfer>,
@@ -238,6 +243,7 @@ impl SettingsPanel {
             hooks.bind_input(&input, crate::ime::Field::Secret, window, cx);
             input
         });
+        let app_lock = lock::LockForm::new(&hooks, window, cx);
         let transfer = |this: &mut Self, event: &InputEvent, cx: &mut Context<Self>| {
             if let InputEvent::PressEnter { .. } = event {
                 this.transfer_keys(cx);
@@ -401,6 +407,7 @@ impl SettingsPanel {
             password_problem: None,
             lock,
             lock_result: None,
+            app_lock,
             keys: None,
             key_passphrase,
             key_repeat,
@@ -453,6 +460,7 @@ impl SettingsPanel {
         self.ending_all = false;
         self.password_problem = None;
         self.lock_result = None;
+        self.reset_app_lock(window, cx);
         self.keys = None;
         self.removing_address = None;
         let fields = [
@@ -3365,6 +3373,10 @@ impl SettingsPanel {
             entries.push(entry(Page::Sessions, "Sessions", Icon::MonitorSmartphone));
         }
         entries.push(entry(Page::Account, "Account", Icon::KeyRound));
+        let mut device = vec![entry(Page::App, "This app", Icon::SlidersHorizontal)];
+        if lock::OFFERED {
+            device.push(entry(Page::Lock, "App lock", Icon::LockKeyhole));
+        }
         vec![
             Group {
                 label: Some(account.user_id.clone().into()),
@@ -3372,7 +3384,7 @@ impl SettingsPanel {
             },
             Group {
                 label: Some("This device".into()),
-                entries: vec![entry(Page::App, "This app", Icon::SlidersHorizontal)],
+                entries: device,
             },
         ]
     }
@@ -3520,6 +3532,17 @@ impl SettingsPanel {
                 ));
                 sections.push(("GIF search", self.render_gif_search(palette, window, cx)));
                 sections.push(("About", self.render_about(palette, cx)));
+            }
+            Page::Lock => {
+                sections.push((
+                    "App password",
+                    self.render_app_password(palette, window, cx),
+                ));
+                sections.push((
+                    "Too many wrong passwords",
+                    self.render_erasing(palette, window, cx),
+                ));
+                sections.push(("Screenshots", self.render_screenshots(palette, cx)));
             }
         }
         sections

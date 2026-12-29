@@ -29,6 +29,7 @@ use crate::images::Picture;
 
 pub mod calls;
 mod events;
+pub mod lock;
 pub mod past;
 #[cfg(test)]
 mod tests;
@@ -760,9 +761,11 @@ pub struct ChatState {
     pub notice: Option<String>,
     /// The newest message the open conversation was marked read up to.
     marked_read: Option<String>,
-    /// Whether the window has focus (on Android: the app is in front).
-    /// Messages count as read only while it does.
+    /// Whether the user looks at the window: it has focus (on Android: the
+    /// app is in front), and is not locked. Messages count as read only
+    /// while they do.
     window_active: bool,
+    lock: lock::Lock,
     /// A conversation the backend reported ready, which opens once it is
     /// listed.
     open_when_listed: Option<(AccountId, ConversationId, Option<String>)>,
@@ -948,6 +951,7 @@ impl ChatState {
         if display.theme != Default::default() {
             crate::theme::choose(display.theme, cx);
         }
+        let lock = lock::Lock::load(&storage);
         let mut state = Self {
             display,
             runtime,
@@ -963,6 +967,7 @@ impl ChatState {
             notice: None,
             marked_read: None,
             window_active: true,
+            lock,
             open_when_listed: None,
             message_when_open: None,
             after_joining: None,
@@ -3470,11 +3475,9 @@ impl ChatState {
         });
     }
 
-    /// Marks the open conversation read when a message from someone else
-    /// arrived since it was last marked.
-    /// The window gained or lost focus. Regaining it marks what arrived in
-    /// the open conversation meanwhile as read.
-    pub fn set_window_active(&mut self, active: bool, cx: &mut Context<Self>) {
+    /// The user looks at the window now, or no longer. Coming back to it
+    /// marks what arrived in the open conversation meanwhile as read.
+    fn set_looked_at(&mut self, active: bool, cx: &mut Context<Self>) {
         if self.window_active == active {
             return;
         }
@@ -3493,6 +3496,8 @@ impl ChatState {
         }
     }
 
+    /// Marks the open conversation read when a message from someone else
+    /// arrived since it was last marked.
     fn mark_new_messages_read(&mut self, account: &AccountId, conversation: &ConversationId) {
         if !self.window_active
             || self.shows_past()

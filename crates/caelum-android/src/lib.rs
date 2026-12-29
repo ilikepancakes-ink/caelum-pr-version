@@ -40,7 +40,7 @@ mod android {
     use caelum_core::{Notification, PushEndpoint, PushKeys, Storage};
     use caelum_ui::{
         BackHooks, BackgroundHooks, BackgroundState, Insets, NotificationAction,
-        NotificationResponse, Notifier, PlatformHooks, PushHooks, Shared,
+        NotificationResponse, Notifier, PlatformHooks, Protection, PushHooks, Shared,
     };
     use gpui::{App, Application, TaskExt as _};
     use gpui_mobile::android::jni;
@@ -633,6 +633,28 @@ mod android {
         }
     }
 
+    /// Keeps the window out of screenshots and the recent apps.
+    fn protect(protection: Protection) -> Result<(), String> {
+        jni::with_env(|env| {
+            let class = jni::find_app_class(env, "im.caelum.app.MainActivity")?;
+            env.call_static_method(
+                &class,
+                ::jni::jni_str!("protect"),
+                ::jni::jni_sig!("(ZZ)V"),
+                &[
+                    JValue::Bool(protection.screenshots),
+                    JValue::Bool(protection.recents),
+                ],
+            )
+            .map_err(|e| {
+                env.exception_describe();
+                env.exception_clear();
+                e.to_string()
+            })?;
+            Ok(())
+        })
+    }
+
     fn set_stay_connected(on: bool) {
         let result = jni::with_env(|env| {
             let class = jni::find_app_class(env, "im.caelum.app.StayConnected")?;
@@ -741,6 +763,20 @@ mod android {
             pick_file: None,
             // The Keystore keeps the secrets.
             passphrase_changed: None,
+            protect: Some(Rc::new(|protection, _| protect(protection))),
+            erased: Some(Rc::new(|cx: &mut App| {
+                // Ends the process too, unless Android refuses.
+                let result = call_static(
+                    "im.caelum.app.MainActivity",
+                    ::jni::jni_str!("eraseEverything"),
+                    ::jni::jni_sig!("()V"),
+                    &[],
+                );
+                if let Err(e) = result {
+                    log::error!("erasing what Android keeps for the app: {e}");
+                    cx.quit();
+                }
+            })),
         }
     }
 

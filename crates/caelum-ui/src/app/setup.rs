@@ -156,6 +156,7 @@ impl CaelumApp {
             cx.new(|cx| LoginView::new(chat.clone(), about.clone(), hooks.clone(), window, cx));
         let security = cx.new(|cx| SecurityPanel::new(chat.clone(), hooks.clone(), window, cx));
         let settings = cx.new(|cx| SettingsPanel::new(chat.clone(), hooks.clone(), window, cx));
+        let lock = super::lock::Locking::new(&chat, &hooks, window, cx);
         let rooms = rooms::RoomUi::new(&hooks, window, cx);
         let fields = Fields::new(&hooks, window, cx);
         let picker = EmojiPicker::new(&hooks, window, cx);
@@ -215,7 +216,12 @@ impl CaelumApp {
             cx.observe_window_activation(window, Self::window_activated),
             // What had focus went, as a closed dialog's field does. Keys
             // would reach nothing from there, so the shortcuts would stop.
-            cx.on_focus_lost(window, |this, window, cx| window.focus(&this.focus, cx)),
+            cx.on_focus_lost(window, |this, window, cx| {
+                match this.chat.read(cx).is_locked() {
+                    true => this.lock.take_focus(window, cx),
+                    false => window.focus(&this.focus, cx),
+                }
+            }),
             cx.observe_window_appearance(window, |_, window, cx| {
                 crate::theme::apply(window.appearance(), cx);
             }),
@@ -237,6 +243,7 @@ impl CaelumApp {
             this.follow_composer(window, cx);
             this.sync_timeline(cx);
             this.hooks.update_background(&this.chat, cx);
+            this.protect(window, cx);
         });
         cx.on_release(Self::window_closed).detach();
 
@@ -251,6 +258,7 @@ impl CaelumApp {
             security,
             settings,
             about,
+            lock,
             rooms,
             fields,
             picker,
@@ -513,8 +521,12 @@ impl CaelumApp {
         if !active {
             self.save_draft(cx);
             // On a phone, no longer to be seen either.
-            if cfg!(target_os = "android") {
+            let locks = self.chat.read(cx).app_lock().is_set();
+            if cfg!(target_os = "android") || locks {
                 self.pause_film(cx);
+            }
+            if locks && self.camera.is_some() {
+                self.close_camera();
             }
         }
         self.chat
@@ -547,6 +559,7 @@ impl CaelumApp {
             }),
             // Each conversation and thread keeps its own unsent text.
             cx.observe_in(chat, window, |this, _, window, cx| {
+                this.protect(window, cx);
                 this.quiet_for_call(cx);
                 this.follow_composer(window, cx);
                 this.follow_room_form(window, cx);

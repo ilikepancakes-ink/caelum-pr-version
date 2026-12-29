@@ -17,6 +17,8 @@ mod notification_center;
 mod notifications;
 #[cfg(any(windows, target_os = "macos", test))]
 mod pictures;
+#[cfg(any(windows, target_os = "macos"))]
+mod protect;
 mod running;
 #[cfg(windows)]
 mod scheme;
@@ -175,6 +177,10 @@ fn hooks(running: caelum_ui::RunningHooks) -> caelum_ui::PlatformHooks {
         running: Some(running),
         ..Default::default()
     };
+    #[cfg(any(windows, target_os = "macos"))]
+    {
+        hooks.protect = Some(std::rc::Rc::new(protect::protect));
+    }
     #[cfg(target_os = "linux")]
     {
         let (notifier, actions) = notifications::LinuxNotifier::start();

@@ -185,6 +185,9 @@ mod info;
 mod layout_tests;
 mod links;
 mod location;
+mod lock;
+#[cfg(test)]
+mod lock_tests;
 mod media;
 mod message;
 mod message_actions;
@@ -230,6 +233,7 @@ pub struct CaelumApp {
     /// A Matrix account's settings.
     settings: Entity<SettingsPanel>,
     about: Entity<AboutPanel>,
+    lock: lock::Locking,
     /// Managing rooms: their details' fields and dialogs.
     rooms: rooms::RoomUi,
     fields: setup::Fields,
@@ -626,9 +630,8 @@ impl Render for CaelumApp {
 }
 
 impl CaelumApp {
-    /// Everything in the window, in the pane that holds the others.
-    fn render_window(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        zoom::apply_rem(window);
+    /// Has the system's Back come here only while there is somewhere to go.
+    fn offer_back(&mut self, cx: &gpui::App) {
         if let Some(back) = &self.hooks.back {
             let enabled = self.back_target(cx).is_some();
             if self.back_enabled != enabled {
@@ -636,6 +639,15 @@ impl CaelumApp {
                 (back.set_enabled)(enabled);
             }
         }
+    }
+
+    /// Everything in the window, in the pane that holds the others.
+    fn render_window(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        zoom::apply_rem(window);
+        if let Some(locked) = self.render_lock(window, cx) {
+            return locked;
+        }
+        self.offer_back(cx);
         self.keep_time(cx);
         let palette = Palette::get(cx);
         let insets = self.hooks.safe_area();

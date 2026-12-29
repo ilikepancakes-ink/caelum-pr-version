@@ -71,5 +71,9 @@ windows = { version = "0.62.2", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+# The window's handle, to keep it out of screenshots.
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+raw-window-handle = "0.6"
+
 [dev-dependencies]
 qrcode = { version = "0.15", default-features = false }

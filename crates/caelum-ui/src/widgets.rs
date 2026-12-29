@@ -977,6 +977,63 @@ pub fn radio_row(
         )
 }
 
+/// Something to turn on or off: its name, what that means and a switch. They
+/// go in a [`radio_list`] too.
+pub fn switch_row(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    meaning: impl Into<SharedString>,
+    on: bool,
+    palette: &Palette,
+) -> HoverFade<gpui_base::Button> {
+    let label = label.into();
+    let meaning = meaning.into();
+    let track = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .when(on, |d| d.justify_end())
+        .w(px(36.))
+        .h(px(20.))
+        .p(px(3.))
+        .rounded_full()
+        .bg(if on {
+            palette.brand
+        } else {
+            palette.border_control
+        })
+        .child(div().size(px(14.)).rounded_full().bg(palette.background));
+    Button::new(id)
+        .accessibility_label(format!("{label}: {meaning}"))
+        .role(gpui::Role::Switch)
+        .selected(on)
+        .flex()
+        .items_center()
+        .justify_start()
+        .gap_3()
+        .w_full()
+        .px_2()
+        .py(px(RADIO_PADDING))
+        .rounded(px(8.))
+        .cursor_pointer()
+        .hover_fade(gpui::transparent_black(), palette.accent)
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .child(div().t_small().text_color(palette.foreground).child(label))
+                .child(
+                    div()
+                        .t_meta()
+                        .text_color(palette.muted_foreground)
+                        .child(meaning),
+                ),
+        )
+        .child(track)
+}
+
 /// The handles to drag the ends of a selection made by touch with, and the
 /// system's caret and its handle where it has them. Put this after the field
 /// itself, beside which it takes no room.

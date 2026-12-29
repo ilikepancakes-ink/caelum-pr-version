@@ -8,12 +8,13 @@
 //! ```
 
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use caelum_core::{
-    BackendEvent, DeviceTrust, EncryptionEvent, EncryptionStatus, GrantAction, IdentityTrust,
-    LoginGrant, Protocol, RecoveryStatus, RoomEvent, SasEmoji, Storage, VerificationPeer,
-    VerificationStage,
+    AppLock, BackendEvent, DeviceTrust, EncryptionEvent, EncryptionStatus, GrantAction,
+    IdentityTrust, LockPassword, LoginGrant, Protocol, RecoveryStatus, RoomEvent, SasEmoji,
+    Storage, VerificationPeer, VerificationStage,
 };
 use caelum_ui::{CaelumApp, ChatState, PlatformHooks};
 use gpui::{App, AppContext as _, Entity, HeadlessAppContext, Window, WindowAppearance, px, size};
@@ -93,6 +94,8 @@ enum Security {
     Settings,
     /// Not a prompt: one page of them.
     SettingsPage(&'static str),
+    /// Not a prompt: the app locked with its password.
+    Locked,
     /// Not a prompt: what each thing in the room takes.
     Permissions,
     /// Not a prompt: the room's threads.
@@ -1114,6 +1117,42 @@ const SHOTS: &[Shot] = &[
         security: Security::SettingsPage("This app"),
     },
     Shot {
+        name: "settings-app-lock",
+        width: 1100.,
+        height: 760.,
+        dark: false,
+        demo: true,
+        open: true,
+        security: Security::SettingsPage("App lock"),
+    },
+    Shot {
+        name: "touch-settings-app-lock",
+        width: 390.,
+        height: 900.,
+        dark: true,
+        demo: true,
+        open: true,
+        security: Security::SettingsPage("App lock"),
+    },
+    Shot {
+        name: "locked",
+        width: 1100.,
+        height: 700.,
+        dark: false,
+        demo: true,
+        open: true,
+        security: Security::Locked,
+    },
+    Shot {
+        name: "touch-locked",
+        width: 390.,
+        height: 800.,
+        dark: true,
+        demo: true,
+        open: true,
+        security: Security::Locked,
+    },
+    Shot {
         name: "room-settings-general",
         width: 1100.,
         height: 700.,
@@ -1350,6 +1389,7 @@ fn security_events(security: Security) -> Vec<BackendEvent> {
     };
     match security {
         Security::AccountMenu
+        | Security::Locked
         | Security::Viewer
         | Security::Pointed
         | Security::Offline
@@ -1546,7 +1586,7 @@ fn is_of(shot: &Shot, protocol: Protocol) -> bool {
     use Security::*;
     match shot.security {
         SettingsPage("Notifications" | "Sessions") => protocol == Protocol::Matrix,
-        None | AccountMenu | Shortcuts | MessageMenu | WhoReacted | Pointed | Offline
+        None | AccountMenu | Locked | Shortcuts | MessageMenu | WhoReacted | Pointed | Offline
         | DetailedList | NotCreated | Switcher | Viewer | Reply | Leave | About | Licenses
         | License | SettingsPage(_) | Members | RowMenu | NewChat | Create => true,
         Omemo | XmppChat | Stickers | PackEditor | ContactRequest => protocol == Protocol::Xmpp,
@@ -1607,13 +1647,35 @@ fn main() -> anyhow::Result<()> {
         });
         let mut opened = None;
         let window = cx.open_window(size(px(shot.width), px(shot.height)), |window, cx| {
+            let password = LockPassword::new("anemone").expect("a password");
+            if shot.security == Security::Locked {
+                let mut lock = AppLock::load(storage.root());
+                lock.set_password(Some(password.clone()))
+                    .expect("the lock is saved");
+            }
             let chat = cx.new(|cx| ChatState::new(storage, cx));
             let room = shot.demo.then(|| caelum_ui::demo::populate(&chat, cx));
             for event in security_events(shot.security) {
                 chat.update(cx, |chat, cx| chat.demo_event(app.protocol, event, cx));
             }
-            let view =
-                cx.new(|cx| CaelumApp::new(chat.clone(), PlatformHooks::default(), window, cx));
+            let mut hooks = PlatformHooks::default();
+            if shot.security == Security::SettingsPage("App lock") {
+                hooks.protect = Some(Rc::new(|_, _| Ok(())));
+            }
+            let view = cx.new(|cx| CaelumApp::new(chat.clone(), hooks, window, cx));
+            // Only now: the app locks as it opens without focus.
+            if shot.security == Security::SettingsPage("App lock") {
+                chat.update(cx, |chat, cx| {
+                    chat.change_app_lock(
+                        |lock| {
+                            lock.set_password(Some(password))?;
+                            lock.set_erase_after(Some(10))
+                        },
+                        cx,
+                    )
+                    .expect("the lock is saved")
+                });
+            }
             opened = Some((view.clone(), chat.clone()));
             if let Some(room) = room.filter(|_| shot.open) {
                 view.update(cx, |view, cx| view.demo_open(room, cx));

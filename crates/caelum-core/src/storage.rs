@@ -28,6 +28,9 @@ use crate::passphrase::PassphraseSealer;
 
 const PLAIN_SECRETS: &str = "secrets.json";
 const SEALED_SECRETS: &str = "secrets.sealed";
+/// There while everything is being erased, so that the next start goes on
+/// with it if this one does not finish.
+const ERASING: &str = "erasing";
 
 /// Encrypts the secrets file with a key the platform keeps out of reach of
 /// the app's files, such as a key in the Android Keystore.
@@ -66,14 +69,16 @@ impl Storage {
         let root = root.into();
         fs::set_persistent_root(&root);
         fs::create_dir_all(&root).with_context(|| format!("creating {}", root.display()))?;
-        Ok(Self {
+        let storage = Self {
             inner: Arc::new(Inner {
                 root,
                 use_keyring,
                 sealer: Default::default(),
                 lock: std::sync::Mutex::new(()),
             }),
-        })
+        };
+        storage.finish_erasing();
+        Ok(storage)
     }
 
     /// Storage rooted at `root` whose secrets file `sealer` encrypts. A
@@ -91,6 +96,7 @@ impl Storage {
                 lock: std::sync::Mutex::new(()),
             }),
         };
+        storage.finish_erasing();
         if fs::exists(storage.inner.root.join(PLAIN_SECRETS)) {
             let _guard = storage.inner.lock.lock().unwrap_or_else(|e| e.into_inner());
             let secrets = storage.load_file_secrets();
@@ -230,6 +236,55 @@ impl Storage {
             fs::remove_dir_all(&dir)?;
         }
         Ok(())
+    }
+
+    /// Starts to erase everything, with the secrets: without them, nobody
+    /// gets into the accounts with what is left. [`Self::erase`] does the
+    /// rest once nothing uses the files, or else the next start does.
+    pub fn start_erasing(&self) {
+        if let Err(e) = fs::write(self.inner.root.join(ERASING), b"") {
+            log::error!("cannot note that everything is to be erased: {e}");
+        }
+        for account in self.all_accounts() {
+            for key in SECRET_KEYS {
+                self.delete_secret(&account.id, key);
+            }
+        }
+    }
+
+    /// Erases every account and everything else under [`Self::root`], of
+    /// which nothing may be in use. What cannot go now goes at the next start.
+    pub fn erase(&self) -> Result<()> {
+        self.start_erasing();
+        let _guard = self.inner.lock.lock().unwrap_or_else(|e| e.into_inner());
+        let mark = self.inner.root.join(ERASING);
+        let mut kept = None;
+        for entry in fs::read_dir(&self.inner.root)? {
+            let path = entry.path;
+            if path == mark {
+                continue;
+            }
+            let gone = match path.is_dir() {
+                true => fs::remove_dir_all(&path),
+                false => fs::remove_file(&path),
+            };
+            if let Err(e) = gone {
+                kept = Some(anyhow::Error::from(e).context(format!("erasing {}", path.display())));
+            }
+        }
+        match kept {
+            Some(e) => Err(e),
+            None => Ok(fs::remove_file(&mark)?),
+        }
+    }
+
+    /// Goes on with what [`Self::start_erasing`] began before the app ended.
+    fn finish_erasing(&self) {
+        if fs::exists(self.inner.root.join(ERASING))
+            && let Err(e) = self.erase()
+        {
+            log::error!("not everything is erased: {e:#}");
+        }
     }
 
     pub fn set_secret(&self, id: &AccountId, key: &str, value: &str) -> Result<()> {
@@ -492,6 +547,33 @@ mod tests {
         assert!(storage.secret(&id, secret_keys::XMPP_PASSWORD).is_none());
         assert!(storage.load_accounts().is_empty());
         assert!(!account_dir.exists());
+    }
+
+    #[test]
+    fn everything_is_erased_now_or_at_the_next_start() {
+        for finishes in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let storage = Storage::new(dir.path(), false).unwrap();
+            let id = AccountId("one".into());
+            storage.save_account(account("one")).unwrap();
+            storage
+                .set_secret(&id, secret_keys::XMPP_PASSWORD, "hunter2")
+                .unwrap();
+            let files = storage.account_dir(&id).unwrap();
+            std::fs::write(files.join("messages"), "hello").unwrap();
+            std::fs::write(dir.path().join("drafts.json"), "{}").unwrap();
+            match finishes {
+                true => storage.erase().unwrap(),
+                false => {
+                    storage.start_erasing();
+                    assert!(storage.secret(&id, secret_keys::XMPP_PASSWORD).is_none());
+                    assert!(files.exists());
+                    let storage = Storage::new(dir.path(), false).unwrap();
+                    assert!(storage.load_accounts().is_empty());
+                }
+            }
+            assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+        }
     }
 
     #[cfg(unix)]

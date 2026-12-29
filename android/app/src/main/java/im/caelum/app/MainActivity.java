@@ -3,6 +3,7 @@
 package im.caelum.app;
 
 import android.Manifest;
+import android.app.ActivityManager;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
@@ -14,6 +15,7 @@ import android.provider.Settings;
 import android.util.Log;
 import android.view.View;
 import android.view.WindowInsets;
+import android.view.WindowManager;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 
@@ -76,6 +78,37 @@ public class MainActivity extends GpuiInputActivity {
                 Log.w(BuildConfig.FLAVOR, "no app opens web pages", e);
             }
         });
+    }
+
+    /**
+     * Keeps the app's window out of screenshots and recordings, and out of the
+     * list of recent apps, or no longer. Before Android 13 the second comes
+     * only with the first. Called from Rust on any thread.
+     */
+    public static void protect(boolean screenshots, boolean recents) {
+        MainActivity activity = current.get();
+        if (activity == null) return;
+        activity.runOnUiThread(() -> {
+            if (screenshots) {
+                activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            } else {
+                activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                activity.setRecentsScreenshotEnabled(!recents);
+            }
+        });
+    }
+
+    /**
+     * Has Android erase everything it keeps for the app, as "Clear storage" in
+     * its settings does, which ends the process. Called from Rust on any thread.
+     */
+    public static void eraseEverything() {
+        ActivityManager manager = appContext.getSystemService(ActivityManager.class);
+        if (manager == null || !manager.clearApplicationUserData()) {
+            throw new IllegalStateException("Android did not erase the app's data");
+        }
     }
 
     /** Opens what the system lets the user choose for this app. */

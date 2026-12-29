@@ -174,6 +174,9 @@ impl CaelumApp {
 
     pub(super) fn back_target(&self, cx: &gpui::App) -> Option<BackTarget> {
         let chat = self.chat.read(cx);
+        if chat.is_locked() {
+            return None;
+        }
         let signed_in = chat.signed_in().next().is_some();
         if signed_in && self.shortcuts {
             Some(BackTarget::Shortcuts)

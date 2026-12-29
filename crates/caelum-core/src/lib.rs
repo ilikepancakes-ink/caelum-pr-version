@@ -22,6 +22,7 @@ pub mod fs;
 pub mod geo;
 pub mod gifs;
 pub mod links;
+pub mod lock;
 pub mod markup;
 pub mod media;
 pub mod model;
@@ -58,6 +59,7 @@ pub use event::{
     AccountEvent, BackendEvent, CallEvent, EncryptionEvent, MediaEvent, RoomEvent, TimelineEvent,
 };
 pub use geo::{Following, LiveShare, Location, LocationFollower};
+pub use lock::{AppLock, LockPassword};
 pub use media::{LocalFile, Still, StillReader};
 pub use model::*;
 pub use notifications::NotificationQueue;
