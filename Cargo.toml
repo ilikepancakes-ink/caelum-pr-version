@@ -28,7 +28,8 @@ caelum-web = { path = "crates/caelum-web" }
 caelum-web-wake = { path = "crates/caelum-web-wake" }
 
 # UI. These pins must move together: gpui-mobile and gpui-base 1.0.0 both
-# require the official gpui =0.3.0. See README "Dependency pins".
+# require the official gpui =0.3.0. See "Why the GPUI versions are pinned" in
+# the README.
 gpui = { version = "=0.3.0", default-features = false }
 gpui_platform = { version = "=0.3.0", default-features = false }
 gpui-base = { version = "=1.0.0" }
