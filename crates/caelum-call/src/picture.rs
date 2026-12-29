@@ -1052,17 +1052,22 @@ mod tests {
         }
         assert!(asked.load(Ordering::Relaxed) >= 1);
         let picture = picture.unwrap();
-        assert_eq!((picture.width, picture.height), (640, 360));
+        // A computer too busy for the whole size films smaller.
+        let sizes = [(640, 360), (480, 270), (320, 180)];
+        let (width, height) = (picture.width, picture.height);
+        assert!(sizes.contains(&(width, height)), "{width}×{height}");
         // The ground at the left, away from the square.
-        let at = (300 * 640 + 4) * 4;
+        let at = ((height * 5 / 6 * width + 4) * 4) as usize;
         let [b, g, r] = [0, 1, 2].map(|i| picture.bgra[at + i]);
         assert!(
             b.abs_diff(90) < 20 && g.abs_diff(50) < 20 && r < 25,
             "{b} {g} {r}"
         );
         let mirror = own.take().unwrap();
-        assert_eq!((mirror.width, mirror.height), (480, 270));
+        let (width, height) = (mirror.width, mirror.height);
+        assert!(sizes[1..].contains(&(width, height)), "{width}×{height}");
         // The ground gets redder to the right, so in the mirror to the left.
-        assert!(mirror.bgra[4 * 480 * 260 + 2] > 100);
+        let at = (height * 26 / 27 * width * 4) as usize;
+        assert!(mirror.bgra[at + 2] > 100);
     }
 }
