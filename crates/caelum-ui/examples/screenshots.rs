@@ -128,6 +128,7 @@ enum Security {
     Days,
     /// Not a prompt: whom an @ may mean.
     Mentions,
+    Shortcode,
     /// Not a prompt: a room the user may not write in.
     ReadOnly,
     /// Not a prompt: the room's settings, for its administrator.
@@ -864,6 +865,24 @@ const SHOTS: &[Shot] = &[
         security: Security::Mentions,
     },
     Shot {
+        name: "shortcode",
+        width: 1100.,
+        height: 700.,
+        dark: true,
+        demo: true,
+        open: true,
+        security: Security::Shortcode,
+    },
+    Shot {
+        name: "phone-shortcode",
+        width: 390.,
+        height: 800.,
+        dark: false,
+        demo: true,
+        open: true,
+        security: Security::Shortcode,
+    },
+    Shot {
         name: "read-only",
         width: 1100.,
         height: 700.,
@@ -1408,6 +1427,7 @@ fn security_events(security: Security) -> Vec<BackendEvent> {
         | Security::Attached
         | Security::Days
         | Security::Mentions
+        | Security::Shortcode
         | Security::ReadOnly
         | Security::SpaceEdit
         | Security::SpaceSettings
@@ -1544,6 +1564,7 @@ fn open_late(
         Security::Mentions => {
             view.update(cx, |view, cx| view.demo_mention(window, cx));
         }
+        Security::Shortcode => view.update(cx, |view, cx| view.demo_shortcode(window, cx)),
         Security::Reply => {
             let chosen = window.viewport_size().width >= gpui::px(720.);
             view.update(cx, |view, cx| view.demo_link(chosen, window, cx));

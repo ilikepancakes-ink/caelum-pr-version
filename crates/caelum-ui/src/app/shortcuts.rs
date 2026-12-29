@@ -48,7 +48,7 @@ const WRITING: &[Shortcut] = &[
     shortcut("enter", "Send"),
     shortcut("shift-enter", "Start a new line"),
     shortcut("up", "Edit your last message, with nothing typed"),
-    shortcut("tab", "Pick the person to mention"),
+    shortcut("tab", "Pick the person to mention, or the emoji"),
     shortcut("secondary-v", "Paste text, a picture or files"),
 ];
 

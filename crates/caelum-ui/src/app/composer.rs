@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Additional permission under AGPLv3 section 7: see LICENSE-EXCEPTION.md.
 
-//! Writing messages: the composer's text and drafts, replies, edits and
-//! mentions.
+//! Writing messages: the composer's text and drafts, replies, edits, mentions
+//! and emojis by their names.
+
+use std::ops::Range;
 
 use gpui::{
-    AnyElement, Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, div,
+    AnyElement, EntityInputHandler as _, Focusable as _, InteractiveElement as _, IntoElement,
+    ParentElement as _, StatefulInteractiveElement as _, Styled as _, div,
 };
 
 use super::{BELOW_TIMELINE, emoji};
@@ -23,16 +25,30 @@ use crate::zoom::px;
 
 use caelum_core::markup::marked_spoilers;
 use caelum_core::{
-    AttachmentKind, ConversationKind, Member, Message, MessageKind, MessageState, PreviewSource,
-    ReplyPreview,
+    AttachmentKind, ConversationKind, Member, Message, MessageKind, MessageState, PackImage,
+    PreviewSource, ReplyPreview,
 };
 use gpui::{Context, Window};
-use gpui_base::input;
+use gpui_base::input::{self, RopeExt as _};
 
 use super::content::host_of;
 use super::files::{Attached, TILE};
+use super::open::{Lookup, LookupKind};
 use super::{CaelumApp, MenuKind, TYPING_IDLE};
 use crate::mention;
+use crate::shortcode::{self, Found};
+
+/// What a name being typed in the composer may mean.
+#[derive(Clone)]
+pub(super) enum Suggestion {
+    Member(Member),
+    /// An emoji, by the one of its names that fits.
+    Emoji {
+        name: String,
+        emoji: &'static emojis::Emoji,
+    },
+    Custom(PackImage),
+}
 
 impl CaelumApp {
     pub(super) fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -52,7 +68,7 @@ impl CaelumApp {
             self.chat.update(cx, |chat, _| chat.set_typing(false));
             let draft = self.editing_draft.take().unwrap_or_default();
             self.set_composer(draft, window, cx);
-            self.open.mention_at = None;
+            self.open.lookup = None;
             cx.notify();
             return;
         }
@@ -63,7 +79,7 @@ impl CaelumApp {
             .take()
             .filter(|url| Some(url) == link.as_ref());
         let mentions = mention::still_mentioned(&body, &std::mem::take(&mut self.along.mentions));
-        self.open.mention_at = None;
+        self.open.lookup = None;
         if self.along.attached.is_empty() {
             let reply_to = self.along.replying_to.take().map(|(id, _)| id);
             self.chat.update(cx, |chat, _| {
@@ -133,7 +149,7 @@ impl CaelumApp {
         self.open.poll = None;
         self.open.location = None;
         self.editing_draft = None;
-        self.open.mention_at = None;
+        self.open.lookup = None;
         let along = std::mem::take(&mut self.along);
         let from = self.composer_target.take();
         self.along = self.set_aside.swap(along, from, target.as_ref());
@@ -202,37 +218,20 @@ impl CaelumApp {
         cx.notify();
     }
 
-    /// Reports typing while the composer has text, until a pause, and in
-    /// group chats looks up the members an "@name" may mean.
-    pub(super) fn composer_changed(&mut self, cx: &mut Context<Self>) {
+    /// Reports typing while the composer has text, until a pause, and looks
+    /// up whom an "@name" (in group chats) or what a ":name" may mean. Once
+    /// typed to its end, a ":name:" becomes its emoji.
+    pub(super) fn composer_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (text, cursor) = {
             let composer = self.composer.read(cx);
             (composer.value().to_string(), composer.cursor())
         };
-        let chat = self.chat.read(cx);
-        let group = chat
-            .active()
-            .zip(chat.active_conversation.as_ref())
-            .and_then(|(account, id)| account.conversations.get(id))
-            .is_some_and(|c| c.kind == ConversationKind::Group);
-        let found = if group {
-            mention::query_at(&text, cursor)
-        } else {
-            None
-        };
-        let at = found.as_ref().map(|(range, _)| range.start);
-        if self.open.mention_dismissed.is_some() && self.open.mention_dismissed != at {
-            self.open.mention_dismissed = None;
+        let before = self.open.lookup.take();
+        if self.finish_shortcode(before.as_ref(), &text, cursor, window, cx) {
+            // Which changed the text again, and so gets here again.
+            return;
         }
-        let found = found.filter(|_| self.open.mention_dismissed.is_none());
-        if let Some((_, query)) = &found
-            && self.open.mention_at.as_ref().map(|(_, q)| q) != Some(query)
-        {
-            let query = query.clone();
-            self.open.mention_chosen = 0;
-            self.chat.update(cx, |chat, _| chat.find_members(query));
-        }
-        self.open.mention_at = found;
+        self.look_up(before, &text, cursor, window, cx);
         cx.notify();
         let typing = !text.trim().is_empty();
         self.chat.update(cx, |chat, _| chat.set_typing(typing));
@@ -246,67 +245,230 @@ impl CaelumApp {
         });
     }
 
-    /// The members found for the "@name" being typed.
-    pub(super) fn mention_choices(&self, cx: &gpui::App) -> Vec<Member> {
-        self.open
-            .mention_at
-            .as_ref()
-            .map(|(_, query)| self.chat.read(cx).member_matches(query).to_vec())
-            .unwrap_or_default()
-    }
-
-    /// The one of them that Enter and Tab pick.
-    pub(super) fn chosen_mention(&self, cx: &gpui::App) -> Option<Member> {
-        let choices = self.mention_choices(cx);
-        let last = choices.len().checked_sub(1)?;
-        choices.into_iter().nth(self.open.mention_chosen.min(last))
-    }
-
-    /// Chooses the member below the chosen one, or above it. Returns whether
-    /// any show.
-    fn step_mention(&mut self, down: bool, cx: &mut Context<Self>) -> bool {
-        let count = self.mention_choices(cx).len();
-        if count == 0 {
-            return false;
+    /// Follows the name being typed while an on-screen keyboard or an input
+    /// method composes it, which the composer does not report as a change.
+    pub(super) fn composer_composing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let composer = self.composer.read(cx);
+        if composer.is_composing() {
+            let (text, cursor) = (composer.value().to_string(), composer.cursor());
+            let before = self.open.lookup.take();
+            self.look_up(before, &text, cursor, window, cx);
         }
-        let at = self.open.mention_chosen.min(count - 1);
-        let by = if down { 1 } else { count - 1 };
-        self.open.mention_chosen = (at + by) % count;
-        cx.notify();
-        true
     }
 
-    /// Closes the list of members until another "@name" is typed. Returns
-    /// whether it was open.
-    fn dismiss_mentions(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.mention_choices(cx).is_empty() {
-            return false;
-        }
-        self.open.mention_dismissed = self.open.mention_at.take().map(|(range, _)| range.start);
-        cx.notify();
-        true
-    }
-
-    /// Puts `member`'s name in place of the "@name" being typed, to
-    /// mention them when the message is sent.
-    pub(super) fn pick_mention(
+    /// Looks up what the name being typed at `cursor` in the composer's
+    /// `text` may mean. `before` is what was looked up until then.
+    fn look_up(
         &mut self,
-        member: Member,
+        before: Option<Lookup>,
+        text: &str,
+        cursor: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some((range, _)) = self.open.mention_at.take() else {
+        let found = self.lookup_at(text, cursor, cx);
+        let at = found.as_ref().map(|found| found.range.start);
+        if self.open.suggestions_dismissed.is_some() && self.open.suggestions_dismissed != at {
+            self.open.suggestions_dismissed = None;
+        }
+        let found = found.filter(|_| self.open.suggestions_dismissed.is_none());
+        if let Some(found) = &found {
+            let same = |b: &Lookup| b.kind == found.kind && b.query == found.query;
+            if !before.as_ref().is_some_and(same) {
+                self.open.suggestion_chosen = 0;
+                match found.kind {
+                    LookupKind::Member => {
+                        let query = found.query.clone();
+                        self.chat.update(cx, |chat, _| chat.find_members(query));
+                    }
+                    LookupKind::Emoji => {
+                        self.find_missing_emoji(window, cx);
+                        // Once for each name.
+                        if before
+                            .as_ref()
+                            .is_none_or(|b| b.range.start != found.range.start)
+                        {
+                            self.chat.update(cx, |chat, _| chat.list_image_packs());
+                        }
+                    }
+                }
+            }
+        }
+        self.open.lookup = found;
+        if self.open.lookup != before {
+            cx.notify();
+        }
+    }
+
+    /// The name being typed at `cursor` in the composer's `text`.
+    fn lookup_at(&self, text: &str, cursor: usize, cx: &gpui::App) -> Option<Lookup> {
+        let chat = self.chat.read(cx);
+        let group = chat
+            .active()
+            .zip(chat.active_conversation.as_ref())
+            .and_then(|(account, id)| account.conversations.get(id))
+            .is_some_and(|c| c.kind == ConversationKind::Group);
+        let member = group.then(|| mention::query_at(text, cursor)).flatten();
+        let (kind, (range, query)) = match member {
+            Some(found) => (LookupKind::Member, found),
+            None => (LookupKind::Emoji, shortcode::query_at(text, cursor)?),
+        };
+        Some(Lookup { kind, range, query })
+    }
+
+    /// Puts the emoji in place of a ":name:" whose last colon was just typed,
+    /// `before` being what was looked up until then. One that came to be
+    /// otherwise, as by undoing this, stays. So does that of a custom emoji,
+    /// which is sent as its picture. Returns whether it did.
+    fn finish_shortcode(
+        &mut self,
+        before: Option<&Lookup>,
+        text: &str,
+        cursor: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some((range, name)) = shortcode::finished_at(text, cursor) else {
+            return false;
+        };
+        let typed =
+            before.is_some_and(|b| b.kind == LookupKind::Emoji && b.range.start == range.start);
+        if !typed || shortcode::custom(&name, self.chat.read(cx).image_packs()).is_some() {
+            return false;
+        }
+        let missing = self.picker.missing.as_ref();
+        let Some(emoji) =
+            shortcode::emoji(&name).filter(|emoji| missing.is_none_or(|m| m.draws(emoji)))
+        else {
+            return false;
+        };
+        self.write_emoji(emoji, range, "", window, cx);
+        true
+    }
+
+    /// Puts `emoji`, in the skin tone chosen, and `after` in place of what is
+    /// at `range` in the composer.
+    fn write_emoji(
+        &mut self,
+        emoji: &'static emojis::Emoji,
+        range: Range<usize>,
+        after: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let emoji = self.in_chosen_tone(emoji, cx);
+        self.chat.update(cx, |chat, _| chat.used_emoji(emoji));
+        self.replace_typed(range, format!("{emoji}{after}"), window, cx);
+    }
+
+    /// Puts `text` in place of what was typed at `range` in the composer.
+    fn replace_typed(
+        &mut self,
+        range: Range<usize>,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.composer.update(cx, |composer, cx| {
+            // On-screen keyboards compose the word being typed, and only that
+            // would be replaced.
+            composer.unmark_text(window, cx);
+            // Not by selecting it first, as undoing this would then leave it
+            // selected, for the next key to replace.
+            let at = |offset| composer.text().offset_to_offset_utf16(offset);
+            let range = at(range.start)..at(range.end);
+            composer.replace_text_in_range(Some(range), &text, window, cx);
+        });
+    }
+
+    /// What the name being typed may mean, the best first.
+    fn suggestions(&self, cx: &gpui::App) -> Vec<Suggestion> {
+        let Some(lookup) = &self.open.lookup else {
+            return Vec::new();
+        };
+        let chat = self.chat.read(cx);
+        match lookup.kind {
+            LookupKind::Member => {
+                let members = chat.member_matches(&lookup.query).iter();
+                members.cloned().map(Suggestion::Member).collect()
+            }
+            LookupKind::Emoji => {
+                let missing = self.picker.missing.as_ref();
+                let draws = |emoji| missing.is_none_or(|m| m.draws(emoji));
+                let recent = chat.recent_emoji();
+                // An on-screen keyboard leaves less room.
+                let most = if crate::layout::touch_screen() { 5 } else { 8 };
+                shortcode::find(&lookup.query, chat.image_packs(), &recent, draws)
+                    .into_iter()
+                    .take(most)
+                    .map(|(name, found)| match found {
+                        Found::Emoji(emoji) => Suggestion::Emoji { name, emoji },
+                        Found::Custom(image) => Suggestion::Custom(image.clone()),
+                    })
+                    .collect()
+            }
+        }
+    }
+
+    /// The one of them that Enter and Tab pick.
+    pub(super) fn chosen_suggestion(&self, cx: &gpui::App) -> Option<Suggestion> {
+        let suggestions = self.suggestions(cx);
+        let last = suggestions.len().checked_sub(1)?;
+        suggestions
+            .into_iter()
+            .nth(self.open.suggestion_chosen.min(last))
+    }
+
+    /// Chooses the suggestion below the chosen one, or above it. Returns
+    /// whether any show.
+    fn step_suggestion(&mut self, down: bool, cx: &mut Context<Self>) -> bool {
+        let count = self.suggestions(cx).len();
+        if count == 0 {
+            return false;
+        }
+        let at = self.open.suggestion_chosen.min(count - 1);
+        let by = if down { 1 } else { count - 1 };
+        self.open.suggestion_chosen = (at + by) % count;
+        cx.notify();
+        true
+    }
+
+    /// Closes the suggestions until another name is typed. Returns whether
+    /// any showed.
+    fn dismiss_suggestions(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.suggestions(cx).is_empty() {
+            return false;
+        }
+        self.open.suggestions_dismissed = self.open.lookup.take().map(|found| found.range.start);
+        cx.notify();
+        true
+    }
+
+    /// Puts `suggestion` in place of the name being typed. A member is
+    /// mentioned when the message is sent, and a custom emoji goes as its
+    /// picture then.
+    pub(super) fn pick_suggestion(
+        &mut self,
+        suggestion: Suggestion,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(Lookup { range, .. }) = self.open.lookup.take() else {
             return;
         };
-        let name = format!("{} ", member.name);
-        self.composer.update(cx, |composer, cx| {
-            composer.set_selected_range(range, cx);
-            composer.replace(name, window, cx);
-            composer.focus(window, cx);
-        });
-        if !self.along.mentions.iter().any(|m| m.id == member.id) {
-            self.along.mentions.push(member);
+        match suggestion {
+            Suggestion::Member(member) => {
+                self.replace_typed(range, format!("{} ", member.name), window, cx);
+                if !self.along.mentions.iter().any(|m| m.id == member.id) {
+                    self.along.mentions.push(member);
+                }
+            }
+            Suggestion::Emoji { emoji, .. } => self.write_emoji(emoji, range, " ", window, cx),
+            Suggestion::Custom(image) => {
+                self.replace_typed(range, format!(":{}: ", image.shortcode), window, cx)
+            }
         }
+        self.composer.update(cx, |s, cx| s.focus(window, cx));
         cx.notify();
     }
 
@@ -412,7 +574,7 @@ impl CaelumApp {
             .px_4()
             .pt_1()
             .pb(px(16. + handles + keyboard))
-            .children(self.render_mentions(palette, cx))
+            .children(self.render_suggestions(palette, cx))
             .child(
                 div()
                     .relative()
@@ -499,13 +661,13 @@ impl CaelumApp {
                             cx.stop_propagation();
                         }
                     }))
-                    // With members to mention showing, the arrows choose
+                    // With suggestions for a name showing, the arrows choose
                     // one, Tab picks it and Esc closes the list. Otherwise
                     // Up in an empty composer edits the last message the
                     // user sent.
                     .capture_action(cx.listener(move |this, _: &input::MoveUp, window, cx| {
                         let empty = this.composer.read(cx).value().is_empty();
-                        if this.step_mention(false, cx) {
+                        if this.step_suggestion(false, cx) {
                             cx.stop_propagation();
                         } else if empty
                             && this.open.editing.is_none()
@@ -516,18 +678,18 @@ impl CaelumApp {
                         }
                     }))
                     .capture_action(cx.listener(|this, _: &input::MoveDown, _, cx| {
-                        if this.step_mention(true, cx) {
+                        if this.step_suggestion(true, cx) {
                             cx.stop_propagation();
                         }
                     }))
                     .capture_action(cx.listener(|this, _: &input::IndentInline, window, cx| {
-                        if let Some(member) = this.chosen_mention(cx) {
-                            this.pick_mention(member, window, cx);
+                        if let Some(suggestion) = this.chosen_suggestion(cx) {
+                            this.pick_suggestion(suggestion, window, cx);
                             cx.stop_propagation();
                         }
                     }))
                     .capture_action(cx.listener(|this, _: &input::Escape, _, cx| {
-                        if this.dismiss_mentions(cx) {
+                        if this.dismiss_suggestions(cx) {
                             cx.stop_propagation();
                         }
                     }))
@@ -605,71 +767,16 @@ impl CaelumApp {
         }
     }
 
-    /// The members that fit the "@name" being typed.
-    fn render_mentions(&self, palette: &Palette, cx: &Context<Self>) -> Option<gpui::Div> {
-        let choices = self.mention_choices(cx);
-        if choices.is_empty() {
+    /// What the name being typed may mean, to pick from.
+    fn render_suggestions(&self, palette: &Palette, cx: &Context<Self>) -> Option<gpui::Div> {
+        let suggestions = self.suggestions(cx);
+        if suggestions.is_empty() {
             return None;
         }
-        let chosen = self.open.mention_chosen.min(choices.len() - 1);
-        let list = div()
-            .flex()
-            .flex_col()
-            .children(choices.into_iter().enumerate().map(|(ix, member)| {
-                // An XMPP occupant's address is just the room and nickname.
-                let address = match member.is_everyone() {
-                    true => Some("Everyone here".to_owned()),
-                    false => (!member.id.ends_with(&format!("/{}", member.name)))
-                        .then(|| member.id.clone()),
-                };
-                let rest = match ix == chosen {
-                    true => palette.fill_selected,
-                    false => gpui::transparent_black(),
-                };
-                Button::new(("mention", ix))
-                    .accessibility_label(format!("Mention {}", member.name))
-                    .selected(ix == chosen)
-                    .flex()
-                    .items_center()
-                    .justify_start()
-                    .gap_2()
-                    .w_full()
-                    .px_2()
-                    .py(px(6.))
-                    .min_h(target_size(space::FIELD))
-                    .rounded(px(6.))
-                    .cursor_pointer()
-                    .hover_fade(rest, palette.fill_hover)
-                    .child(avatar(
-                        crate::widgets::Face::Person(&member.id),
-                        &member.name,
-                        24.,
-                        palette,
-                    ))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .truncate()
-                                    .t_name()
-                                    .text_color(palette.foreground)
-                                    .child(member.name.clone()),
-                            )
-                            .children(address.map(|address| {
-                                div()
-                                    .truncate()
-                                    .t_meta()
-                                    .text_color(palette.muted_foreground)
-                                    .child(address)
-                            })),
-                    )
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.pick_mention(member.clone(), window, cx)
-                    }))
-            }));
+        let chosen = self.open.suggestion_chosen.min(suggestions.len() - 1);
+        let rows = suggestions.into_iter().enumerate().map(|(ix, suggestion)| {
+            self.render_suggestion(ix, suggestion, ix == chosen, palette, cx)
+        });
         Some(
             div()
                 .p_1()
@@ -678,8 +785,113 @@ impl CaelumApp {
                 .border_color(palette.border)
                 .bg(palette.elevated)
                 .shadow(palette.popover_shadow())
-                .child(list),
+                .child(div().flex().flex_col().children(rows)),
         )
+    }
+
+    fn render_suggestion(
+        &self,
+        ix: usize,
+        suggestion: Suggestion,
+        chosen: bool,
+        palette: &Palette,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let chat = self.chat.read(cx);
+        // An emoji, as wide as a member's picture.
+        let glyph = || {
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(px(24.))
+        };
+        let (id, label, picture, name, detail) = match &suggestion {
+            Suggestion::Member(member) => {
+                // An XMPP occupant's address is just the room and nickname.
+                let address = match member.is_everyone() {
+                    true => Some("Everyone here".to_owned()),
+                    false => (!member.id.ends_with(&format!("/{}", member.name)))
+                        .then(|| member.id.clone()),
+                };
+                let face = crate::widgets::Face::Person(&member.id);
+                (
+                    "mention",
+                    format!("Mention {}", member.name),
+                    avatar(face, &member.name, 24., palette).into_any_element(),
+                    member.name.clone(),
+                    address,
+                )
+            }
+            Suggestion::Emoji { name, emoji } => {
+                let toned = self.in_chosen_tone(emoji, cx);
+                (
+                    "emoji-suggestion",
+                    format!("Write {}", emoji.name()),
+                    // layout: the emoji is a picture
+                    glyph().text_lg().child(toned).into_any_element(),
+                    format!(":{name}:"),
+                    None,
+                )
+            }
+            Suggestion::Custom(image) => {
+                let picture = chat.active().and_then(|a| a.avatar_image(Some(&image.key)));
+                let name = format!(":{}:", image.shortcode);
+                (
+                    "emoji-suggestion",
+                    format!("Write {name}"),
+                    glyph()
+                        .children(picture.map(|picture| picture.contain(22., 22.)))
+                        .into_any_element(),
+                    name,
+                    None,
+                )
+            }
+        };
+        let rest = match chosen {
+            true => palette.fill_selected,
+            false => gpui::transparent_black(),
+        };
+        Button::new((id, ix))
+            .accessibility_label(label)
+            .selected(chosen)
+            .flex()
+            .items_center()
+            .justify_start()
+            .gap_2()
+            .w_full()
+            .px_2()
+            .py(px(6.))
+            .min_h(target_size(space::FIELD))
+            .rounded(px(6.))
+            .cursor_pointer()
+            .hover_fade(rest, palette.fill_hover)
+            .child(picture)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .truncate()
+                            .t_name()
+                            .text_color(palette.foreground)
+                            .child(name),
+                    )
+                    .children(detail.map(|detail| {
+                        div()
+                            .truncate()
+                            .t_meta()
+                            .text_color(palette.muted_foreground)
+                            .child(detail)
+                    })),
+            )
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.pick_suggestion(suggestion.clone(), window, cx)
+            }))
+            .into_any_element()
     }
 
     fn render_reply_strip(&self, palette: &Palette, cx: &Context<Self>) -> Option<gpui::Div> {

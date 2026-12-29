@@ -77,6 +77,11 @@ What both apps do is below. Their READMEs say what each does besides:
   device's font draws: all up to 18.0 on Android, whose apps bring their own.
   The browser version leaves out some that are joined from others, such as
   couples, as it cannot draw them.
+- Emojis by name while you write: `:sob:` becomes 😭 once you type its last
+  colon, and from two letters on, such as `:so`, the emojis that fit show above
+  the composer. The arrows choose one, and `Enter`, `Tab` or a tap writes it.
+  The names are those of GitHub and Unicode. Undo brings the text back, and
+  code keeps it.
 - Spoilers: write `||like this||` to hide text until readers tap it.
 - A button on a block of code copies all of it.
 - **Voice and video calls**, from the handset in a conversation's header,

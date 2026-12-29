@@ -305,10 +305,7 @@ impl CaelumApp {
             self.open.emoji = Some(target);
             self.picker.stickers = false;
             self.picker.editor = None;
-            if self.picker.missing.is_none() {
-                let draws = self.hooks.draws_emoji.as_deref();
-                self.picker.missing = Some(Missing::find(draws, window, cx));
-            }
+            self.find_missing_emoji(window, cx);
             self.chat.update(cx, |chat, _| chat.list_image_packs());
             self.picker.input.update(cx, |input, cx| {
                 input.set_value("", window, cx);
@@ -322,6 +319,25 @@ impl CaelumApp {
             self.picker.scroll.scroll_to_item(0, ScrollStrategy::Top);
         }
         cx.notify();
+    }
+
+    /// Finds out which emojis not to offer, the first time some are.
+    pub(super) fn find_missing_emoji(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.picker.missing.is_none() {
+            let draws = self.hooks.draws_emoji.as_deref();
+            self.picker.missing = Some(Missing::find(draws, window, cx));
+        }
+    }
+
+    /// `emoji` as the picker shows it.
+    pub(super) fn in_chosen_tone(
+        &self,
+        emoji: &'static emojis::Emoji,
+        cx: &gpui::App,
+    ) -> &'static str {
+        let missing = self.picker.missing.as_ref();
+        let tone = self.chat.read(cx).skin_tone();
+        toned(emoji, tone, missing.unwrap_or(&Missing::default()))
     }
 
     pub(super) fn fit_emoji(&mut self, pane: f32, cx: &mut Context<Self>) {

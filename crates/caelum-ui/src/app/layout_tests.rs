@@ -344,6 +344,17 @@ fn rows_that_repeat_are_as_high(cx: &mut TestAppContext) {
             assert_eq!(pair[0].size.height, pair[1].size.height);
             assert_eq!(pair[0].bottom(), pair[1].top());
         }
+        screen.show(|app, window, cx| {
+            app.set_composer(String::new(), window, cx);
+            app.demo_shortcode(window, cx)
+        });
+        let emojis: Vec<_> = (0..3)
+            .map(|ix| screen.at(&format!("emoji-suggestion-{ix}")))
+            .collect();
+        for pair in emojis.windows(2) {
+            assert_eq!(pair[0].size.height, pair[1].size.height);
+            assert_eq!(pair[0].bottom(), pair[1].top());
+        }
 
         let touch = crate::layout::touch_screen();
         screen

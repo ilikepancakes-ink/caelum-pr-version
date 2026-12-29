@@ -118,8 +118,9 @@ spec features and MSCs one by one.
   `$$x^2$$` for one on a line of its own.
 - Custom emoji and stickers from image packs: the room's, its spaces', and
   those you enabled everywhere. The emoji picker lists them after the recently
-  used emoji; a custom emoji goes in a message as its `:shortcode:`, which is
-  sent as its picture, or as a reaction. The sticker button in the picker
+  used emoji, and typing `:` and the start of a name offers them too; a custom
+  emoji goes in a message as its `:shortcode:`, which is sent as its picture,
+  or as a reaction. The sticker button in the picker
   switches to the stickers, sent with a tap. A message of custom emoji alone
   shows their pictures large; among words they show a line tall, and copy as
   their shortcodes. In rooms where you may, the picker's + makes a pack and

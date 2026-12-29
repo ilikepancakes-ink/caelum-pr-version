@@ -127,6 +127,25 @@ pub(super) enum MenuPage {
     Reactions,
 }
 
+/// What a name being typed in the composer is of.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) enum LookupKind {
+    /// "@name", in a group chat.
+    Member,
+    /// ":name".
+    Emoji,
+}
+
+/// A name being typed in the composer that may mean several things.
+#[derive(Clone, PartialEq, Debug)]
+pub(super) struct Lookup {
+    pub kind: LookupKind,
+    /// Where it is, in bytes, with its "@" or ":".
+    pub range: Range<usize>,
+    /// The name so far.
+    pub query: String,
+}
+
 /// State that belongs to the conversation being shown, and is forgotten as a
 /// whole when another one opens. What a field is for does not matter there,
 /// so nothing has to be reset by hand: anything about one conversation
@@ -158,13 +177,12 @@ pub(super) struct OpenConversation {
     pub location: Option<LocationDraft>,
     /// The own message whose text the composer is editing.
     pub editing: Option<String>,
-    /// The "@name" being typed in the composer of a group chat: its byte
-    /// range and the name so far.
-    pub mention_at: Option<(Range<usize>, String)>,
-    /// Which of the members it may mean is chosen.
-    pub mention_chosen: usize,
-    /// Where the "@" is whose members the user closed the list of.
-    pub mention_dismissed: Option<usize>,
+    /// The "@name" or ":name" being typed in the composer.
+    pub lookup: Option<Lookup>,
+    /// Which of those it may mean is chosen.
+    pub suggestion_chosen: usize,
+    /// Where the "@" or ":" is whose suggestions the user closed.
+    pub suggestions_dismissed: Option<usize>,
     /// The Send button was pressed while the composer was typed in, which
     /// goes on after.
     pub sending_from_field: bool,

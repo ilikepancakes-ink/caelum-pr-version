@@ -6509,6 +6509,7 @@ fn shortcuts_work_when_nothing_has_focus(cx: &mut TestAppContext) {
 /// The members an "@name" may mean are chosen from with the keyboard alone.
 #[gpui::test]
 fn a_member_to_mention_is_chosen_with_the_arrows(cx: &mut TestAppContext) {
+    use super::composer::Suggestion;
     use caelum_core::Member;
     let (mut cx, app, chat, _rx, _dir, id) = chat_fixture(cx);
     cx.update(|_, cx| bind_keys(cx));
@@ -6532,7 +6533,10 @@ fn a_member_to_mention_is_chosen_with_the_arrows(cx: &mut TestAppContext) {
         })
     };
     let chosen = |cx: &VisualTestContext| {
-        app.read_with(cx, |app, cx| app.chosen_mention(cx).map(|m| m.name))
+        app.read_with(cx, |app, cx| match app.chosen_suggestion(cx) {
+            Some(Suggestion::Member(member)) => Some(member.name),
+            _ => None,
+        })
     };
     let open = |cx: &mut VisualTestContext| {
         app.update_in(cx, |app, window, cx| {
@@ -6571,6 +6575,174 @@ fn a_member_to_mention_is_chosen_with_the_arrows(cx: &mut TestAppContext) {
     cx.simulate_input(" @an");
     answer(&mut cx, "an");
     assert_eq!(chosen(&cx).as_deref(), Some("Ann"));
+}
+
+/// What the composer holds, after `typed` in it when it was empty.
+fn typed_in_composer(cx: &mut VisualTestContext, app: &Entity<CaelumApp>, typed: &str) -> String {
+    app.update_in(cx, |app, window, cx| {
+        app.set_composer(String::new(), window, cx);
+        app.composer.update(cx, |s, cx| s.focus(window, cx));
+    });
+    draw(cx);
+    cx.simulate_input(typed);
+    draw(cx);
+    composer_text(cx, app)
+}
+
+fn composer_text(cx: &VisualTestContext, app: &Entity<CaelumApp>) -> String {
+    app.read_with(cx, |app, cx| app.composer.read(cx).value().to_string())
+}
+
+/// `:sob:` becomes the emoji with its last colon, and undoing that brings the
+/// text back to stay.
+#[gpui::test]
+fn an_emoji_can_be_written_by_its_name(cx: &mut TestAppContext) {
+    let (mut cx, app, chat, _rx, _dir, _id) = chat_fixture(cx);
+    let cx = &mut cx;
+    cx.update(|_, cx| bind_keys(cx));
+    assert_eq!(typed_in_composer(cx, &app, "oh no :sob:"), "oh no 😭");
+    chat.read_with(cx, |chat, _| assert_eq!(chat.recent_emoji()[0], "😭"));
+    cx.simulate_input(" ok");
+    assert_eq!(
+        composer_text(cx, &app),
+        "oh no 😭 ok",
+        "typing goes on after it"
+    );
+
+    assert_eq!(typed_in_composer(cx, &app, ":sob:"), "😭");
+    cx.simulate_keystrokes("ctrl-z");
+    draw(cx);
+    assert_eq!(composer_text(cx, &app), ":sob:");
+    cx.simulate_input(" ");
+    assert_eq!(composer_text(cx, &app), ":sob: ");
+
+    assert_eq!(typed_in_composer(cx, &app, ":sob::+1:"), "😭👍");
+    for text in [":nosuchemoji:", "`:sob:`", "at 10:30:00", "main.rs:100:"] {
+        assert_eq!(typed_in_composer(cx, &app, text), text);
+    }
+    chat.update(cx, |chat, cx| chat.set_skin_tone(Some(5), cx));
+    assert_eq!(typed_in_composer(cx, &app, ":+1:"), "👍🏿");
+}
+
+/// The emojis a ":name" may mean are offered as it is typed.
+#[gpui::test]
+fn emojis_are_suggested_by_name(cx: &mut TestAppContext) {
+    let (mut cx, app, _chat, _rx, _dir, _id) = chat_fixture(cx);
+    let cx = &mut cx;
+    cx.update(|_, cx| bind_keys(cx));
+    let offered = |cx: &mut VisualTestContext| shown(cx, "emoji-suggestion-0").is_some();
+
+    typed_in_composer(cx, &app, ":s");
+    assert!(!offered(cx), "one letter may be a smiley");
+    typed_in_composer(cx, &app, "well :sob");
+    assert!(offered(cx));
+    // A simulated Enter is typed as well, which the platforms leave out.
+    cx.simulate_keystrokes("enter");
+    assert_eq!(composer_text(cx, &app).trim_end(), "well 😭");
+    draw(cx);
+    assert!(!offered(cx));
+
+    typed_in_composer(cx, &app, ":joy");
+    cx.simulate_keystrokes("down tab");
+    assert_eq!(composer_text(cx, &app), "😹 ");
+    typed_in_composer(cx, &app, ":sob");
+    press(cx, "emoji-suggestion-0");
+    assert_eq!(composer_text(cx, &app), "😭 ");
+
+    // Closed, it stays closed for that name, which then is left as typed.
+    typed_in_composer(cx, &app, ":so");
+    cx.simulate_keystrokes("escape");
+    cx.simulate_input("b");
+    draw(cx);
+    assert!(!offered(cx));
+    cx.simulate_input(": :so");
+    draw(cx);
+    assert!(offered(cx));
+    assert_eq!(composer_text(cx, &app), ":sob: :so");
+}
+
+/// A room's own emoji are offered too, and go in the text by their names, as
+/// it is sent with their pictures.
+#[gpui::test]
+fn custom_emoji_are_suggested_by_name(cx: &mut TestAppContext) {
+    use caelum_core::{ImagePack, MediaCommand, PackImage};
+    let (mut cx, app, chat, rx, _dir, id) = chat_fixture(cx);
+    let cx = &mut cx;
+    cx.update(|_, cx| bind_keys(cx));
+    while rx.try_recv().is_ok() {}
+    typed_in_composer(cx, &app, ":blo");
+    let mut asked = 0;
+    while let Ok(command) = rx.try_recv() {
+        if matches!(
+            command,
+            BackendCommand::Media(MediaCommand::ListImagePacks(_))
+        ) {
+            asked += 1;
+        }
+    }
+    assert_eq!(asked, 1);
+    let image = |shortcode: &str| PackImage {
+        shortcode: shortcode.into(),
+        body: shortcode.into(),
+        key: format!("mxc://example.org/{shortcode}"),
+        emoticon: true,
+        sticker: false,
+    };
+    let event = BackendEvent::Media(MediaEvent::ImagePacks {
+        conversation: ConversationId("!a:example.org".into()),
+        packs: vec![ImagePack {
+            id: "!a:example.org/blobs".into(),
+            name: "Blobs".into(),
+            avatar: None,
+            own_avatar: false,
+            usage: None,
+            images: vec![image("blobcat"), image("sob")],
+            can_edit: false,
+            everywhere: None,
+        }],
+        can_create: false,
+    });
+    chat.update(cx, |chat, cx| chat.apply_test_event(id, event, cx));
+    draw(cx);
+    cx.simulate_keystrokes("tab");
+    assert_eq!(composer_text(cx, &app), ":blobcat: ");
+    assert_eq!(typed_in_composer(cx, &app, ":sob:"), ":sob:", "the room's");
+    assert_eq!(typed_in_composer(cx, &app, ":joy:"), "😂");
+}
+
+/// On-screen keyboards mark the word being typed as not final. All of the
+/// name is replaced then too.
+#[gpui::test]
+fn a_name_still_being_composed_is_replaced_whole(cx: &mut TestAppContext) {
+    use gpui::EntityInputHandler as _;
+    let (mut cx, app, _chat, _rx, _dir, _id) = chat_fixture(cx);
+    let cx = &mut cx;
+    cx.update(|_, cx| bind_keys(cx));
+    typed_in_composer(cx, &app, "hi :");
+    app.update_in(cx, |app, window, cx| {
+        app.composer.update(cx, |s, cx| {
+            s.replace_and_mark_text_in_range(None, "sob", None, window, cx)
+        });
+    });
+    draw(cx);
+    press(cx, "emoji-suggestion-0");
+    assert_eq!(composer_text(cx, &app), "hi 😭 ");
+
+    // And the colon that ends it may come while it is composed.
+    typed_in_composer(cx, &app, ":");
+    app.update_in(cx, |app, window, cx| {
+        app.composer.update(cx, |s, cx| {
+            s.replace_and_mark_text_in_range(None, "sob", None, window, cx)
+        });
+    });
+    draw(cx);
+    app.update_in(cx, |app, window, cx| {
+        app.composer.update(cx, |s, cx| {
+            s.replace_text_in_range(None, "sob:", window, cx)
+        });
+    });
+    draw(cx);
+    assert_eq!(composer_text(cx, &app), "😭");
 }
 
 /// Up in an empty composer corrects the last message, as no member to

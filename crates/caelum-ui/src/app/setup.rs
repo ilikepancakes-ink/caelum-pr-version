@@ -186,6 +186,9 @@ impl CaelumApp {
         subscriptions.push(picker.subscription(cx));
         subscriptions.push(switcher.subscription(window, cx));
         subscriptions.push(Self::follow_composer_input(&composer, window, cx));
+        subscriptions.push(cx.observe_in(&composer, window, |this, _, window, cx| {
+            this.composer_composing(window, cx)
+        }));
         subscriptions.extend(Self::follow_chat(&chat, window, cx));
         subscriptions.extend([
             cx.observe(&security, |_, _, cx| cx.notify()),
@@ -471,14 +474,13 @@ impl CaelumApp {
             |this, _, event: &InputEvent, window, cx| match event {
                 // gpui-base also reports the Enter that inserted a newline.
                 InputEvent::PressEnter { shift: false, .. } if ENTER_SENDS => {
-                    // With members to mention showing, Enter picks the
-                    // chosen one.
-                    match this.chosen_mention(cx) {
-                        Some(member) => this.pick_mention(member, window, cx),
+                    // With suggestions showing, Enter picks the chosen one.
+                    match this.chosen_suggestion(cx) {
+                        Some(suggestion) => this.pick_suggestion(suggestion, window, cx),
                         None => this.send(window, cx),
                     }
                 }
-                InputEvent::Change => this.composer_changed(cx),
+                InputEvent::Change => this.composer_changed(window, cx),
                 _ => {}
             },
         )

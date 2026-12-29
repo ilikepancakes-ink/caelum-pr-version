@@ -381,6 +381,13 @@ impl CaelumApp {
         });
     }
 
+    /// Writes `:so`, which several emojis fit.
+    pub fn demo_shortcode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.composer.update(cx, |composer, cx| {
+            composer.replace("That was close :so", window, cx);
+        });
+    }
+
     /// Lists the rooms of a space, as if its name were clicked.
     pub fn demo_space(
         &mut self,
