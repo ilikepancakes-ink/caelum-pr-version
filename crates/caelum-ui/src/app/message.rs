@@ -485,8 +485,87 @@ impl CaelumApp {
                         .children(tail)
                 }
             })
+            .children(self.render_translation(message, palette, cx))
             .children(reactions)
             .children(thread)
+    }
+
+    /// A translation asked for, under the message it came from, as
+    /// "(translated from Croatian - Dismiss)"; waiting shows that it
+    /// is translating. Dismissing takes it away.
+    fn render_translation(
+        &self,
+        message: &Message,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::Div> {
+        let asked = self.translations.get(&message.id)?;
+        let muted = palette.muted_foreground;
+        let mut column = div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .mt(px(2.))
+            .debug_selector(|| format!("msg-translation-{}", message.id));
+        match asked {
+            None => {
+                column = column.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .text_color(muted)
+                        .child(icon(Icon::Globe, 14., muted).flex_none())
+                        .child(
+                            div()
+                                .t_body()
+                                .italic()
+                                .child(self.chat.read(cx).t(crate::i18n::Str::Translating)),
+                        ),
+                );
+            }
+            Some((text, source)) => {
+                let id = message.id.clone();
+                column = column
+                    .child(
+                        div()
+                            .flex()
+                            .items_start()
+                            .gap_2()
+                            .text_color(muted)
+                            .child(icon(Icon::Globe, 14., muted).flex_none())
+                            .child(div().min_w_0().t_body().italic().child(text.clone())),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .pl(px(22.))
+                            .t_small()
+                            .italic()
+                            .text_color(muted)
+                            .child(format!("(translated from {source} - "))
+                            .child(
+                                Button::new(gpui::ElementId::Name(
+                                    format!("dismiss-translation-{id}").into(),
+                                ))
+                                .accessibility_label("Dismiss translation")
+                                .cursor_pointer()
+                                .text_color(palette.brand)
+                                .child("Dismiss")
+                                .on_click(cx.listener(
+                                    move |this, _, _, cx| {
+                                        this.translations.remove(&id);
+                                        cx.notify();
+                                    },
+                                )),
+                            )
+                            .child(")"),
+                    );
+            }
+        }
+        Some(column)
     }
 
     pub(super) fn render_message_text(

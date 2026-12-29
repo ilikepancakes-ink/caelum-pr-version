@@ -275,6 +275,7 @@ impl CaelumApp {
             editing_draft: None,
             composer_target: None,
             downloads: HashMap::new(),
+            translations: HashMap::new(),
             media: Default::default(),
             viewer: None,
             call,

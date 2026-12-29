@@ -371,10 +371,11 @@ fn pick<T>(
 pub type Locator = Arc<dyn Fn() -> async_channel::Receiver<Result<caelum_core::Location, String>>>;
 
 /// See [`PlatformHooks::translate`]. It is told the text and the
-/// language to make it, by its tag; the receiver gets the translation,
-/// or an error for the user. The text is read on the device only.
+/// language to make it, by its tag; the receiver gets the translation
+/// and the name of the language it was in, or an error for the user.
+/// The text is read on the device only.
 pub type Translator =
-    Arc<dyn Fn(String, String) -> async_channel::Receiver<Result<String, String>>>;
+    Arc<dyn Fn(String, String) -> async_channel::Receiver<Result<(String, String), String>>>;
 
 /// See [`PlatformHooks::pick_file`]. It is told whether the user may pick
 /// several files. The receiver gets the picked ones, copied where

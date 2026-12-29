@@ -26,26 +26,26 @@ public final class Translate {
     public static void translate(long id, String text, String target) {
         String wanted = TranslateLanguage.fromLanguageTag(target);
         if (wanted == null) {
-            translated(id, null, "On-device translation does not know that language yet.");
+            translated(id, null, null, "On-device translation does not know that language yet.");
             return;
         }
         LanguageIdentifier identifier;
         try {
             identifier = LanguageIdentification.getClient();
         } catch (Throwable e) {
-            translated(id, null, unavailable());
+            translated(id, null, null, unavailable());
             return;
         }
         identifier.identifyLanguage(text)
                 .addOnSuccessListener(source -> {
                     identifier.close();
                     if (source == null || source.equals("und")) {
-                        translated(id, null,
+                        translated(id, null, null,
                                 "The language of this message could not be told.");
                     } else if (source.equals(wanted)) {
-                        translated(id, text, null);
+                        translated(id, text, name(source), null);
                     } else if (TranslateLanguage.fromLanguageTag(source) == null) {
-                        translated(id, null,
+                        translated(id, null, null,
                                 "On-device translation does not know this message's "
                                         + "language yet.");
                     } else {
@@ -54,7 +54,7 @@ public final class Translate {
                 })
                 .addOnFailureListener(e -> {
                     identifier.close();
-                    translated(id, null, unavailable());
+                    translated(id, null, null, unavailable());
                 });
     }
 
@@ -66,26 +66,33 @@ public final class Translate {
                     .setTargetLanguage(target)
                     .build());
         } catch (Throwable e) {
-            translated(id, null, unavailable());
+            translated(id, null, null, unavailable());
             return;
         }
         translator.downloadModelIfNeeded(new DownloadConditions.Builder().build())
                 .addOnSuccessListener(unused -> translator.translate(text)
                         .addOnSuccessListener(done -> {
                             translator.close();
-                            translated(id, done, null);
+                            translated(id, done, name(source), null);
                         })
                         .addOnFailureListener(e -> {
                             translator.close();
-                            translated(id, null,
+                            translated(id, null, null,
                                     "This message could not be translated.");
                         }))
                 .addOnFailureListener(e -> {
                     translator.close();
-                    translated(id, null,
+                    translated(id, null, null,
                             "The translation model could not be downloaded. "
                                     + "Check the connection and try again.");
                 });
+    }
+
+    /** A language's name in English, for "(translated from Croatian)". */
+    private static String name(String tag) {
+        String name = java.util.Locale.forLanguageTag(tag)
+                .getDisplayLanguage(java.util.Locale.ENGLISH);
+        return name == null || name.isEmpty() ? tag : name;
     }
 
     private static String unavailable() {
@@ -97,5 +104,5 @@ public final class Translate {
      * The translation of the message {@code id} asked about, or, with a
      * problem, what to tell the user instead.
      */
-    private static native void translated(long id, String text, String problem);
+    private static native void translated(long id, String text, String source, String problem);
 }

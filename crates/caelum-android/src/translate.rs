@@ -14,7 +14,7 @@ use caelum_ui::Translator;
 /// Who waits for each translation, by the number it was given.
 struct Waiting {
     last: i64,
-    each: HashMap<i64, async_channel::Sender<Result<String, String>>>,
+    each: HashMap<i64, async_channel::Sender<Result<(String, String), String>>>,
 }
 
 static WAITING: LazyLock<Mutex<Waiting>> = LazyLock::new(|| {
@@ -61,7 +61,7 @@ pub fn translator() -> Translator {
     })
 }
 
-fn answer(id: i64, done: Result<String, String>) {
+fn answer(id: i64, done: Result<(String, String), String>) {
     let sender = WAITING
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -80,6 +80,7 @@ extern "system" fn Java_im_caelum_app_Translate_translated<'local>(
     _class: JClass<'local>,
     id: ::jni::sys::jlong,
     text: JString<'local>,
+    source: JString<'local>,
     problem: JString<'local>,
 ) {
     let read = |env: &mut ::jni::EnvUnowned<'local>, value: &JString<'local>| {
@@ -93,11 +94,12 @@ extern "system" fn Java_im_caelum_app_Translate_translated<'local>(
     };
     let problem = read(&mut env, &problem);
     let text = read(&mut env, &text);
+    let source = read(&mut env, &source).unwrap_or_default();
     answer(
         id,
         match (problem, text) {
             (Some(problem), _) => Err(problem),
-            (None, Some(text)) => Ok(text),
+            (None, Some(text)) => Ok((text, source)),
             (None, None) => Err("This message could not be translated.".to_owned()),
         },
     );

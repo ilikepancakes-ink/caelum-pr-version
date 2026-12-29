@@ -276,6 +276,9 @@ pub struct CaelumApp {
     /// Files being saved for the platform to move into the user's
     /// downloads, with the names they get there (Android).
     downloads: HashMap<PathBuf, String>,
+    /// Translations asked for, by message id, shown under the message
+    /// until dismissed: waiting, or the text and its language.
+    translations: HashMap<String, Option<(String, String)>>,
     /// Audio playing, attachments downloading to play or open, and the
     /// voice message being recorded.
     media: media::MediaState,
