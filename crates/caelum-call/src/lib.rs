@@ -12,6 +12,8 @@ pub use caelum_core::{
 };
 
 #[cfg(not(target_family = "wasm"))]
+mod decode;
+#[cfg(not(target_family = "wasm"))]
 mod group;
 #[cfg(not(target_family = "wasm"))]
 mod links;

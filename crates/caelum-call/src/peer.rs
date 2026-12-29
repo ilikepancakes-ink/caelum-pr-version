@@ -15,7 +15,7 @@ use anyhow::{Context as _, Result, anyhow, bail};
 use str0m::bwe::{Bitrate, BweKind};
 use str0m::change::{SdpAnswer, SdpOffer, SdpPendingOffer};
 use str0m::config::DtlsCert;
-use str0m::format::Codec;
+use str0m::format::{Codec as Format, CodecExtra};
 use str0m::media::{
     Direction, Frequency, KeyframeRequestKind, MediaKind, MediaTime, Mid, Rid, Simulcast,
     SimulcastLayer,
@@ -107,6 +107,7 @@ pub enum Input {
     /// pictures that go out in several.
     Write {
         track: Mid,
+        codec: Codec,
         layer: Option<Layer>,
         time: u64,
         loudness: Option<i8>,
@@ -134,13 +135,37 @@ pub enum Turned {
     ThreeQuarters,
 }
 
+/// What a frame is encoded with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Codec {
+    Opus,
+    Vp8,
+    H264,
+    Vp9,
+    Av1,
+}
+
+impl Codec {
+    /// What this device sends.
+    pub fn own(kind: Kind) -> Self {
+        match kind {
+            Kind::Audio => Self::Opus,
+            Kind::Video => Self::Vp8,
+        }
+    }
+}
+
 /// An encoded frame that arrived.
 #[derive(Debug)]
 pub struct Frame {
     pub track: Mid,
-    pub kind: Kind,
+    pub codec: Codec,
     pub time: u64,
-    pub data: Arc<[u8]>,
+    /// One, unless the picture has several sizes that build on each other
+    /// (VP9): then one for each, the smallest first.
+    pub parts: Vec<Arc<[u8]>>,
+    /// It needs none before it.
+    pub alone: bool,
     /// Nothing is missing between it and the one before.
     pub follows: bool,
     pub turned: Turned,
@@ -337,6 +362,21 @@ struct Asked {
     bytes: Vec<u8>,
 }
 
+/// The parts of a picture that end at these places.
+fn sizes(data: Arc<[u8]>, ends: &[Option<usize>]) -> Vec<Arc<[u8]>> {
+    let ends: Vec<usize> = ends.iter().flatten().copied().collect();
+    if ends.len() < 2 {
+        return vec![data];
+    }
+    let mut start = 0;
+    ends.into_iter()
+        .filter_map(|end| {
+            let part = data.get(std::mem::replace(&mut start, end)..end)?;
+            Some(part.into())
+        })
+        .collect()
+}
+
 struct Task {
     rtc: Rtc,
     events: mpsc::UnboundedSender<Event>,
@@ -385,7 +425,12 @@ impl Task {
         let mut builder = Rtc::builder()
             .clear_codecs()
             .enable_opus(true, false)
+            // The first is the one to send and to be sent, where both sides
+            // know it.
             .enable_vp8(true)
+            .enable_h264(true)
+            .enable_vp9(true)
+            .enable_av1(true)
             .enable_bwe(Some(Bitrate::bps(FIRST_BITRATE)))
             // A lost packet of sound is not worth waiting long for.
             .set_reordering_size_audio(5);
@@ -655,14 +700,18 @@ impl Task {
                 self.note_track(changed.mid);
             }
             RtcEvent::MediaData(data) => {
-                let kind = match data.params.spec().codec {
-                    Codec::Opus => Kind::Audio,
-                    Codec::Vp8 => Kind::Video,
+                let codec = match data.params.spec().codec {
+                    Format::Opus => Codec::Opus,
+                    Format::Vp8 => Codec::Vp8,
+                    Format::H264 => Codec::H264,
+                    Format::Vp9 => Codec::Vp9,
+                    Format::Av1 => Codec::Av1,
                     _ => return,
                 };
                 self.emit(Event::Frame(Frame {
                     track: data.mid,
-                    kind,
+                    codec,
+                    alone: data.is_keyframe(),
                     time: data.time.numer(),
                     follows: data.contiguous,
                     turned: match data.ext_vals.video_orientation {
@@ -671,7 +720,10 @@ impl Task {
                         Some(VideoOrientation::Deg270) => Turned::ThreeQuarters,
                         _ => Turned::Upright,
                     },
-                    data: data.data,
+                    parts: match data.codec_extra {
+                        CodecExtra::Vp9(extra) => sizes(data.data, &extra.layers_scheme),
+                        _ => vec![data.data],
+                    },
                 }));
             }
             RtcEvent::KeyframeRequest(request) => {
@@ -858,20 +910,21 @@ impl Task {
             }
             Input::Write {
                 track,
+                codec,
                 layer,
                 time,
                 loudness,
                 data,
             } => {
-                let Some(kind) = self.rtc.media(track).map(|m| m.kind()) else {
-                    return Ok(());
-                };
-                let (codec, time) = match kind {
-                    MediaKind::Audio => (
-                        Codec::Opus,
+                let (codec, time) = match codec {
+                    Codec::Opus => (
+                        Format::Opus,
                         MediaTime::new(time, Frequency::FORTY_EIGHT_KHZ),
                     ),
-                    MediaKind::Video => (Codec::Vp8, MediaTime::from_90khz(time)),
+                    Codec::Vp8 => (Format::Vp8, MediaTime::from_90khz(time)),
+                    Codec::H264 => (Format::H264, MediaTime::from_90khz(time)),
+                    Codec::Vp9 => (Format::Vp9, MediaTime::from_90khz(time)),
+                    Codec::Av1 => (Format::Av1, MediaTime::from_90khz(time)),
                 };
                 let Some(writer) = self.rtc.writer(track) else {
                     return Ok(());
@@ -1521,7 +1574,7 @@ mod tests {
         caller.send(Input::Offer(vec![track(Kind::Audio), track(Kind::Video)]));
 
         let mut tracks: [HashMap<Kind, Mid>; 2] = Default::default();
-        let mut got: [HashMap<Kind, Vec<u8>>; 2] = Default::default();
+        let mut got: [HashMap<Codec, Vec<u8>>; 2] = Default::default();
         let mut connected = [false; 2];
         // A picture larger than a packet.
         let mut picture = vec![0x10, 0, 0, 0x9d, 0x01, 0x2a, 64, 0, 64, 0];
@@ -1542,7 +1595,14 @@ mod tests {
                                     Kind::Audio => (time * 960, vec![0xf8, 0xff, 0xfe, side as u8]),
                                     Kind::Video => (time * 1800, picture.clone()),
                                 };
-                                peer.send(Input::Write { track: *id, layer: None, time, loudness: None, data });
+                                peer.send(Input::Write {
+                                    track: *id,
+                                    codec: Codec::own(*kind),
+                                    layer: None,
+                                    time,
+                                    loudness: None,
+                                    data,
+                                });
                             }
                         }
                         continue;
@@ -1560,7 +1620,7 @@ mod tests {
                     }
                     Event::Connected => connected[from] = true,
                     Event::Frame(frame) => {
-                        got[from].insert(frame.kind, frame.data.to_vec());
+                        got[from].insert(frame.codec, frame.parts.concat());
                     }
                     Event::Ended(why) => panic!("side {from} ended: {why:?}"),
                     _ => {}
@@ -1570,10 +1630,10 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(20), test)
             .await
             .expect("frames within 20 seconds");
-        assert_eq!(got[0][&Kind::Audio], [0xf8, 0xff, 0xfe, 1]);
-        assert_eq!(got[1][&Kind::Audio], [0xf8, 0xff, 0xfe, 0]);
-        assert_eq!(got[0][&Kind::Video], picture);
-        assert_eq!(got[1][&Kind::Video], picture);
+        assert_eq!(got[0][&Codec::Opus], [0xf8, 0xff, 0xfe, 1]);
+        assert_eq!(got[1][&Codec::Opus], [0xf8, 0xff, 0xfe, 0]);
+        assert_eq!(got[0][&Codec::Vp8], picture);
+        assert_eq!(got[1][&Codec::Vp8], picture);
 
         caller.send(Input::Close);
         let ended = async {
@@ -1585,5 +1645,89 @@ mod tests {
         };
         let why = tokio::time::timeout(Duration::from_secs(2), ended).await;
         assert_eq!(why, Ok(None));
+    }
+
+    /// Pictures of every codec that this device shows, though it sends VP8
+    /// only.
+    #[tokio::test]
+    async fn pictures_of_other_codecs_arrive() {
+        use crate::decode::{
+            Decoder,
+            tests::{assert_shown, sample},
+        };
+
+        let config = Config {
+            network: Network::loopback(),
+            ..Config::default()
+        };
+        let (caller, mut from_caller) = Peer::start(config.clone());
+        let (callee, mut from_callee) = Peer::start(config);
+        caller.send(Input::Offer(vec![track(Kind::Video)]));
+        let samples = [Codec::H264, Codec::Vp9, Codec::Av1]
+            .map(|codec| (codec, sample(codec), Decoder::new(codec).unwrap()));
+        let mut to_send: Vec<(Codec, Vec<u8>)> = (samples.iter())
+            .flat_map(|(codec, frames, _)| frames.iter().map(|frame| (*codec, frame.clone())))
+            .rev()
+            .collect();
+        let mut decoders = samples.map(|(codec, frames, decoder)| (codec, frames.len(), decoder));
+        let mut tick = tokio::time::interval(Duration::from_millis(33));
+        let (mut line, mut connected, mut time) = (None, false, 0);
+        let test = async {
+            while decoders.iter().any(|(_, left, _)| *left > 0) {
+                tokio::select! {
+                    Some(event) = from_caller.recv() => match event {
+                        Event::Description { kind, sdp } => callee.send(Input::Remote { kind, sdp }),
+                        Event::Candidate(c) => callee.send(Input::Candidate(c.candidate)),
+                        Event::Track { id, .. } => line = Some(id),
+                        Event::Connected => connected = true,
+                        _ => {}
+                    },
+                    Some(event) = from_callee.recv() => match event {
+                        Event::Description { kind, sdp } => caller.send(Input::Remote { kind, sdp }),
+                        Event::Candidate(c) => caller.send(Input::Candidate(c.candidate)),
+                        Event::Frame(frame) => {
+                            let of = decoders.iter_mut().find(|(codec, ..)| *codec == frame.codec);
+                            let (codec, left, decoder) = of.expect("a codec that was sent");
+                            assert!(frame.follows, "{codec:?}");
+                            // The first of each stands alone.
+                            assert_eq!(frame.alone, *left == 6, "{codec:?} {left}");
+                            let shown = decoder.decode(&frame.parts);
+                            assert_shown(&shown.unwrap().expect("a picture"));
+                            *left -= 1;
+                        }
+                        _ => {}
+                    },
+                    _ = tick.tick() => {
+                        let Some(track) = line.filter(|_| connected) else { continue };
+                        let Some((codec, data)) = to_send.pop() else { continue };
+                        time += 3000;
+                        caller.send(Input::Write {
+                            track,
+                            codec,
+                            layer: None,
+                            time,
+                            loudness: None,
+                            data,
+                        });
+                    }
+                }
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(20), test)
+            .await
+            .expect("all pictures within 20 seconds");
+    }
+
+    #[test]
+    fn a_picture_of_several_sizes_comes_in_parts() {
+        let data: Arc<[u8]> = (0..9).collect();
+        let of = |ends| sizes(data.clone(), ends);
+        let whole = std::slice::from_ref(&data);
+        assert_eq!(of(&[None; 3]), whole);
+        assert_eq!(of(&[None, None, Some(9)]), whole);
+        let parts = of(&[Some(2), Some(5), Some(9)]);
+        assert_eq!(parts, [&data[..2], &data[2..5], &data[5..]].map(Arc::from));
+        // The server left the smallest out.
+        assert_eq!(of(&[None, Some(4), Some(9)]).concat(), *data);
     }
 }

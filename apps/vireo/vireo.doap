@@ -483,7 +483,7 @@
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0167.html"/>
         <xmpp:status>partial</xmpp:status>
         <xmpp:since>0.1.0</xmpp:since>
-        <xmpp:note xml:lang="en">Voice and video with Opus and VP8, and a shared screen beside the camera (XEP-0507) or in its place; no keypad tones</xmpp:note>
+        <xmpp:note xml:lang="en">Voice and video, sent with Opus and VP8 and shown in H.264, VP9 and AV1 too, and a shared screen beside the camera (XEP-0507) or in its place; no keypad tones</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
     <implements>
@@ -765,7 +765,7 @@
         <xmpp:xep rdf:resource="https://xmpp.org/extensions/xep-0299.html"/>
         <xmpp:status>partial</xmpp:status>
         <xmpp:since>0.1.0</xmpp:since>
-        <xmpp:note xml:lang="en">VP8 only</xmpp:note>
+        <xmpp:note xml:lang="en">Sends VP8 only; shows VP8, H.264, VP9 and AV1</xmpp:note>
       </xmpp:SupportedXep>
     </implements>
     <implements>

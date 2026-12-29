@@ -27,10 +27,39 @@ async function derive(secret) {
   return crypto.subtle.deriveKey(how, from, what, false, ['encrypt', 'decrypt']);
 }
 
-// The length of what stays in the clear, which says what kind of frame it is.
+// The length of what stays in the clear, which says what kind of frame it is:
+// for sound and VP8, which is all that this device sends.
 function clear(kind, frame) {
   const length = kind === 'audio' ? 1 : (frame[0] & 1) === 0 ? 10 : 3;
   return Math.min(length, frame.length);
+}
+
+// The same for H.264, which always starts with these zeros: up to the first
+// part with pixels. 0 if it is something else.
+function clearH264(frame) {
+  if (frame[0] || frame[1] || (frame[2] !== 1 && (frame[2] || frame[3] !== 1))) return 0;
+  for (let at = 0; at + 3 < frame.length; at++) {
+    if (frame[at] || frame[at + 1] || frame[at + 2] !== 1) continue;
+    if ([1, 5].includes(frame[at + 3] & 0x1f)) return at + 5;
+  }
+  return 0;
+}
+
+// Without what keeps the encrypted bytes of H.264 from looking like the start
+// of something: a 3 after each two zeros.
+function unescaped(data) {
+  const plain = new Uint8Array(data.length);
+  let length = 0;
+  let zeros = 0;
+  for (const byte of data) {
+    if (zeros >= 2 && byte === 3) {
+      zeros = 0;
+      continue;
+    }
+    zeros = byte ? 0 : zeros + 1;
+    plain[length++] = byte;
+  }
+  return plain.subarray(0, length);
 }
 
 function joined(...parts) {
@@ -64,6 +93,10 @@ async function unlock(id, kind, frame, ask) {
   const sender = senders.get(id);
   // What the server put in by itself.
   if (!sender || endsWith(frame, sender.injected)) return null;
+  const h264 = kind === 'video' ? clearH264(frame) : 0;
+  if (h264) {
+    frame = new Uint8Array(joined(frame.subarray(0, h264), unescaped(frame.subarray(h264))));
+  }
   const end = frame.length - 2 - NONCE;
   if (end < TAG || frame[frame.length - 2] !== NONCE) return null;
   const key = theirs.get(sender.identity)?.get(frame[frame.length - 1]);
@@ -71,15 +104,24 @@ async function unlock(id, kind, frame, ask) {
     if (kind === 'video') waiting.set(id, ask);
     return null;
   }
-  const header = frame.subarray(0, Math.min(clear(kind, frame), end));
   const nonce = frame.subarray(end, end + NONCE);
-  const how = { name: 'AES-GCM', iv: nonce, additionalData: header, tagLength: TAG * 8 };
-  try {
-    const open = await crypto.subtle.decrypt(how, key, frame.subarray(header.length, end));
-    return joined(header, new Uint8Array(open));
-  } catch {
-    return null;
+  // Not every browser says what a picture is encoded with. Of VP9 nothing
+  // stays in the clear, and only the right guess opens.
+  const usual = h264 || clear(kind, frame);
+  const guesses = kind === 'audio' || h264 ? [usual] : [usual, 0];
+  if (sender.nothingClear) guesses.reverse();
+  for (const length of guesses) {
+    const header = frame.subarray(0, Math.min(length, end));
+    const how = { name: 'AES-GCM', iv: nonce, additionalData: header, tagLength: TAG * 8 };
+    try {
+      const open = await crypto.subtle.decrypt(how, key, frame.subarray(header.length, end));
+      sender.nothingClear = length === 0;
+      return joined(header, new Uint8Array(open));
+    } catch {
+      // Another guess, or a key that is not theirs.
+    }
   }
+  return null;
 }
 
 function pipe({ readable, writable, options }, ask) {

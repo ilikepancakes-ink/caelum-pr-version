@@ -1400,6 +1400,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-channel",
+ "av1oxide",
  "aws-lc-rs",
  "base64 0.22.1",
  "caelum-core",
@@ -1414,7 +1415,9 @@ dependencies = [
  "md-5",
  "opus",
  "prost",
+ "rust_h264",
  "rustls-platform-verifier",
+ "rusty_vp9",
  "serde_json",
  "sha1 0.11.0",
  "sha2 0.11.3",

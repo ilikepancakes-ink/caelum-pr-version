@@ -17,7 +17,8 @@ use yuv::{
     YuvStandardMatrix,
 };
 
-use crate::peer::Turned;
+use crate::decode::Decoder;
+use crate::peer::{Frame, Turned};
 use crate::{Layer, Picture, View};
 
 /// The most pictures a second, of the camera and of the screen, where
@@ -49,8 +50,6 @@ const SCREEN_SIZES: [(u64, u32); 3] = [
 pub const MOST_BITRATE: u64 = 2_500_000;
 /// Encoding may take this much of the time between two pictures.
 const BUSY: f64 = 0.7;
-/// Larger ones than 4K do not come from a call.
-const MOST_PIXELS: u64 = 4096 * 2304;
 /// Pictures waiting to be decoded. More means that this device is too slow,
 /// and they are left out up to the next that stands alone.
 const MOST_WAITING: u64 = 12;
@@ -155,6 +154,32 @@ impl I420 {
             YuvConversionMode::Balanced,
         )
         .context("cannot convert the picture")?;
+        Ok(Self {
+            width,
+            height,
+            data,
+        })
+    }
+
+    /// From brightness and the two colors at half the size, each with lines
+    /// `strides` apart.
+    pub fn from_planes(
+        (width, height): (u32, u32),
+        planes: [&[u8]; 3],
+        strides: [usize; 3],
+    ) -> Result<Self> {
+        let mut data = Vec::with_capacity(Self::length(width, height));
+        let sizes = [
+            (width as usize, height as usize),
+            (half(width), half(height)),
+            (half(width), half(height)),
+        ];
+        for ((plane, stride), (width, height)) in planes.into_iter().zip(strides).zip(sizes) {
+            for y in 0..height {
+                let row = plane.get(y * stride..).and_then(|rest| rest.get(..width));
+                data.extend_from_slice(row.context("a picture of another size than it says")?);
+            }
+        }
         Ok(Self {
             width,
             height,
@@ -710,17 +735,9 @@ fn show_own(picture: &I420, mirror: bool, own: &View) {
     own.show(shown);
 }
 
-/// An encoded picture that arrived.
-pub struct Arrived {
-    pub data: Arc<[u8]>,
-    /// Nothing is missing between it and the one before.
-    pub follows: bool,
-    pub turned: Turned,
-}
-
 /// Decodes someone's pictures until it is dropped.
 pub struct Screen {
-    pictures: Sender<Arrived>,
+    pictures: Sender<Frame>,
     waiting: Arc<AtomicU64>,
 }
 
@@ -736,15 +753,14 @@ impl Screen {
         Ok(Self { pictures, waiting })
     }
 
-    pub fn receive(&self, picture: Arrived) {
+    pub fn receive(&self, picture: Frame) {
         self.waiting.fetch_add(1, Ordering::Relaxed);
         let _ = self.pictures.send(picture);
     }
 }
 
-fn show(arrived: &Receiver<Arrived>, waiting: &AtomicU64, view: &View, ask: &dyn Fn()) {
-    let mut decoder = vp8_decoder::Decoder::new();
-    decoder.set_max_pixels(MOST_PIXELS);
+fn show(arrived: &Receiver<Frame>, waiting: &AtomicU64, view: &View, ask: &dyn Fn()) {
+    let mut decoder = None;
     // Nothing can be made of the pictures until one stands alone.
     let mut lost = true;
     let mut asked: Option<Instant> = None;
@@ -756,29 +772,33 @@ fn show(arrived: &Receiver<Arrived>, waiting: &AtomicU64, view: &View, ask: &dyn
             Err(RecvTimeoutError::Disconnected) => return,
         };
         if let Ok(picture) = next {
-            let alone = picture.data.first().is_some_and(|b| b & 1 == 0);
+            // Who sends may change to another codec.
+            if (decoder.as_ref()).is_none_or(|(codec, _)| *codec != picture.codec) {
+                decoder = Decoder::new(picture.codec)
+                    .inspect_err(|e| log::error!("call: pictures cannot show: {e:#}"))
+                    .ok()
+                    .map(|decoder| (picture.codec, decoder));
+                lost = true;
+            }
             lost |= !picture.follows || left > MOST_WAITING;
-            if alone || !lost {
-                match decoder.decode(&picture.data) {
+            if let Some((_, decoder)) = &mut decoder
+                && (picture.alone || !lost)
+            {
+                match decoder.decode(&picture.parts) {
                     Ok(shown) => {
                         lost = false;
                         // Only the latest is worth showing.
                         if left < 3
                             && let Some(shown) = shown
                         {
-                            let i420 = I420 {
-                                width: shown.width,
-                                height: shown.height,
-                                data: shown.to_i420(),
-                            };
-                            match i420.upright(picture.turned).to_picture() {
+                            match shown.upright(picture.turned).to_picture() {
                                 Ok(picture) => view.show(picture),
                                 Err(e) => log::debug!("call: a picture cannot show: {e:#}"),
                             }
                         }
                     }
                     Err(e) => {
-                        log::debug!("call: a damaged picture: {e}");
+                        log::debug!("call: a damaged picture: {e:#}");
                         lost = true;
                     }
                 }
@@ -796,6 +816,7 @@ mod tests {
     use std::sync::Mutex;
 
     use super::*;
+    use crate::peer::Codec;
 
     /// A bright square on a dark ground, further right in each picture.
     fn scene(width: u32, height: u32, step: u32) -> I420 {
@@ -1003,8 +1024,12 @@ mod tests {
                     times.push(encoded.time);
                     assert!(times.is_sorted());
                     if count != 10 {
-                        screen.receive(Arrived {
-                            data: encoded.data.into(),
+                        screen.receive(Frame {
+                            track: "0".into(),
+                            codec: Codec::Vp8,
+                            time: encoded.time,
+                            alone: encoded.data[0] & 1 == 0,
+                            parts: vec![encoded.data.into()],
                             follows: count != 11,
                             turned: Turned::Upright,
                         });

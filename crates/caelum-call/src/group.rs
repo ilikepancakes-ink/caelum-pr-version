@@ -16,8 +16,8 @@ use tokio::sync::mpsc;
 use crate::livekit::crypt::Keys;
 use crate::livekit::room::{self, Room, Side};
 use crate::livekit::socket;
-use crate::peer::{self, Input, NewTrack, Peer};
-use crate::picture::{Arrived, Film, Filmed, MOST_BITRATE, Screen, Subject};
+use crate::peer::{self, Codec, Input, NewTrack, Peer};
+use crate::picture::{Film, Filmed, MOST_BITRATE, Screen, Subject};
 use crate::sound::{ScreenSound, Sound, Voice};
 use crate::{
     CallKey, Devices, Event, GroupSetup, Kind, Layer, MediaRoom, Participant, SdpKind, Source, View,
@@ -87,14 +87,16 @@ impl Outlets {
         let Some((peer, track)) = lock(&outlet.to).clone() else {
             return;
         };
+        let codec = Codec::own(source.kind());
         // Nothing goes out in the clear while the key is still to come.
         let data = match self.encrypted.load(Ordering::Relaxed) {
-            true => lock(&self.keys).lock(source.kind(), &data),
+            true => lock(&self.keys).lock(codec, &data),
             false => Some(data),
         };
         if let Some(data) = data {
             peer.send(Input::Write {
                 track,
+                codec,
                 layer,
                 time,
                 loudness,
@@ -962,35 +964,44 @@ impl Session {
         }
     }
 
-    fn frame(&mut self, ix: usize, frame: peer::Frame) {
+    fn frame(&mut self, ix: usize, mut frame: peer::Frame) {
         let link = &mut self.links[ix];
         let Some(incoming) = link.incoming.get_mut(&frame.track) else {
             return;
         };
         let injected = &link.room.injected;
-        if !injected.is_empty() && frame.data.ends_with(injected) {
+        let last = frame.parts.last();
+        if !injected.is_empty() && last.is_some_and(|part| part.ends_with(injected)) {
             return;
         }
         let track = &incoming.track;
         // In an encrypted call, what is not was not sent by who it says.
-        let data = match (link.media.encrypted, track.encrypted) {
-            (_, true) => lock(&self.outlets.keys)
-                .unlock(&track.identity, frame.kind, &frame.data)
-                .map(Arc::from),
+        let parts = match (link.media.encrypted, track.encrypted) {
+            (_, true) => {
+                let keys = lock(&self.outlets.keys);
+                let unlock = |part: &Arc<[u8]>| {
+                    let open = keys.unlock(&track.identity, frame.codec, part)?;
+                    Some(open.into())
+                };
+                frame.parts.iter().map(unlock).collect()
+            }
             (true, false) => None,
-            (false, false) => Some(frame.data),
+            (false, false) => Some(std::mem::take(&mut frame.parts)),
         };
-        let Some(data) = data else {
+        let Some(mut parts) = parts else {
             incoming.gap = true;
             return;
         };
-        if frame.kind == Kind::Audio {
-            if let Some(sound) = &*lock(&self.shared.sound) {
+        if frame.codec == Codec::Opus {
+            if let Some(sound) = &*lock(&self.shared.sound)
+                && let Some(data) = parts.pop()
+            {
                 sound.receive(incoming.voice, frame.time, data);
             }
             return;
         }
-        let follows = frame.follows && !std::mem::take(&mut incoming.gap);
+        frame.parts = parts;
+        frame.follows &= !std::mem::take(&mut incoming.gap);
         let screen = match &incoming.screen {
             Some(screen) => screen,
             None => {
@@ -1008,10 +1019,6 @@ impl Session {
                 }
             }
         };
-        screen.receive(Arrived {
-            data,
-            follows,
-            turned: frame.turned,
-        });
+        screen.receive(frame);
     }
 }

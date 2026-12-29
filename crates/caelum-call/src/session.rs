@@ -14,9 +14,9 @@ use str0m::media::Mid;
 use tokio::sync::mpsc;
 
 use crate::links::{Links, MAIN, Track};
-use crate::peer::{self, Input, Network, Peer};
+use crate::peer::{self, Codec, Input, Network, Peer};
 use crate::picture::{
-    Arrived, Encoded, Film, Filmed, MOST_BITRATE, OpenCamera, OpenScreen, Screen, Subject,
+    Encoded, Film, Filmed, MOST_BITRATE, OpenCamera, OpenScreen, Screen, Subject,
 };
 use crate::sound::{self, Sound};
 use crate::{
@@ -125,6 +125,7 @@ impl Outlets {
         {
             peer.send(Input::Write {
                 track: *track,
+                codec: Codec::Vp8,
                 layer: picture.layer,
                 time: picture.time,
                 loudness: None,
@@ -663,6 +664,7 @@ impl Session {
         let sound = Sound::start(self.devices.sound.clone(), !self.sound, move |packet| {
             peer.send(Input::Write {
                 track,
+                codec: Codec::Opus,
                 layer: None,
                 time: packet.time,
                 loudness: Some(packet.loudness),
@@ -739,17 +741,19 @@ impl Session {
                     self.offered |= self.restarting;
                 }
             }
-            peer::Event::Frame(frame) => match frame.kind {
-                Kind::Audio => {
+            peer::Event::Frame(mut frame) => match frame.codec {
+                Codec::Opus => {
                     let voice = match self.their_screens.contains(&frame.track) {
                         true => THEIR_SCREEN,
                         false => THEIRS,
                     };
-                    if let Some(sound) = &*lock(&self.shared.sound) {
-                        sound.receive(voice, frame.time, frame.data);
+                    if let Some(sound) = &*lock(&self.shared.sound)
+                        && let Some(data) = frame.parts.pop()
+                    {
+                        sound.receive(voice, frame.time, data);
                     }
                 }
-                Kind::Video => self.show(link, frame),
+                _ => self.show(link, frame),
             },
             peer::Event::KeyframeWanted(id, layer) => {
                 for source in PICTURES {
@@ -824,11 +828,7 @@ impl Session {
                 }
             }
         }
-        self.screens[&id].1.receive(Arrived {
-            data: frame.data,
-            follows: frame.follows,
-            turned: frame.turned,
-        });
+        self.screens[&id].1.receive(frame);
     }
 }
 
