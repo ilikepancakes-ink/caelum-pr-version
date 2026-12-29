@@ -60,9 +60,13 @@ jobs:
           ref: ${{ needs.commit.outputs.sha }}
           persist-credentials: false
       - run: rustup toolchain install && rustup target add wasm32-unknown-unknown
+      # Cargo.lock decides the version the build gets, not Cargo.toml.
       - name: The version of wasm-bindgen in Cargo.lock
         id: wasm-bindgen
-        run: sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/version=\1/p;}' Cargo.lock >> "$GITHUB_OUTPUT"
+        run: >
+          echo "version=$(cargo metadata --format-version 1 --locked
+          | python3 -c 'import sys, json; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "wasm-bindgen"))')"
+          >> "$GITHUB_OUTPUT"
       - uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
         with:
           tool: wasm-bindgen@${{ steps.wasm-bindgen.outputs.version }}
