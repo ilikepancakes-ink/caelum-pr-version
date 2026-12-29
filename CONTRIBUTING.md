@@ -90,8 +90,6 @@ Signed-off-by: Your Name <you@example.org>
 - The address has to be the one you commit with. Both stay public in the
   history for good; GitHub's `noreply` address will do if you want to keep
   yours private.
-- Only sign off for yourself. A tool, an AI included, can't certify anything:
-  if one helped you, the sign-off is still yours, for all of the change.
 - If you pass on someone else's commit, keep their name as its author and their
   sign-off, and add your own.
 - Signing a commit with an SSH or GPG key does not replace this.
