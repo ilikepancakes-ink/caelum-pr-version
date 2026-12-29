@@ -254,6 +254,11 @@ jobs:
           - { name: Arch x86_64, os: ubuntu-24.04, arch: x86_64, distro: arch, image: archlinux:latest, format: arch }
           - { name: Arch arm64, os: ubuntu-24.04-arm, arch: aarch64, distro: arch, image: archlinux:latest, format: arch }
     container: ${{ matrix.image }}
+    # Root's homes, for every step: the runner's HOME=/github/home is
+    # not where rustup installs in a container running as root.
+    env:
+      CARGO_HOME: /root/.cargo
+      RUSTUP_HOME: /root/.rustup
     steps:
       # The dependency names are each distribution's own (checked against
       # the README's lists and current releases; openSUSE's differ from
@@ -278,9 +283,15 @@ jobs:
           esac
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Rust, at the version rust-toolchain.toml names
+        # The container runs as root, whose home is /root, but the
+        # runner sets HOME=/github/home: rustup installs under the
+        # real home and warns, and $HOME/.cargo/bin is then the wrong
+        # path. Name both homes, and put cargo on PATH for this step
+        # too; GITHUB_PATH only reaches the steps after it.
         run: |
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain none --profile minimal
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
+          export PATH="$CARGO_HOME/bin:$PATH"
           rustup toolchain install
       # No rust-cache here: ten one-off caches of release builds would crowd
       # out the shared 10 GB that clippy and the tests save into.
