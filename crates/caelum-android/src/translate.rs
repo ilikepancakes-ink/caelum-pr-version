@@ -6,7 +6,7 @@
 //! the text translated there, so nothing is sent anywhere to be read.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use ::jni::objects::{JClass, JString, JValue};
 use caelum_ui::Translator;
@@ -17,9 +17,11 @@ struct Waiting {
     each: HashMap<i64, async_channel::Sender<Result<String, String>>>,
 }
 
-static WAITING: Mutex<Waiting> = Mutex::new(Waiting {
-    last: 0,
-    each: HashMap::new(),
+static WAITING: LazyLock<Mutex<Waiting>> = LazyLock::new(|| {
+    Mutex::new(Waiting {
+        last: 0,
+        each: HashMap::new(),
+    })
 });
 
 const UNAVAILABLE: &str =
@@ -32,8 +34,9 @@ pub fn translator() -> Translator {
         let id = {
             let mut waiting = WAITING.lock().unwrap_or_else(|e| e.into_inner());
             waiting.last += 1;
-            waiting.each.insert(waiting.last, sender);
-            waiting.last
+            let id = waiting.last;
+            waiting.each.insert(id, sender);
+            id
         };
         let asked = crate::audio::with_class("im.caelum.app.Translate", |env, class| {
             let text = env.new_string(&text)?;
