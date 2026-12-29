@@ -141,8 +141,8 @@ impl Session {
     /// A contact's status message: that of their most available resource
     /// that gives one.
     pub(crate) fn contact_status_text(&self, jid: &BareJid) -> Option<String> {
-        let statuses = self.statuses.get(jid)?;
-        let resources = self.resources.get(jid)?;
+        let statuses = self.contacts.statuses.get(jid)?;
+        let resources = self.contacts.resources.get(jid)?;
         resources
             .iter()
             .filter_map(|(resource, available)| Some((available, statuses.get(resource)?)))

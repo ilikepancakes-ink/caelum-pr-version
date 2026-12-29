@@ -345,7 +345,11 @@ impl Session {
         let in_threads = messages
             .iter()
             .any(|m| m.thread.is_some() || m.in_thread.is_some());
-        let paging = self.history.get(conversation).is_some_and(|h| h.in_flight);
+        let paging = self
+            .archive
+            .history
+            .get(conversation)
+            .is_some_and(|h| h.in_flight);
         if let Some(open) = &self.threads.open
             && open.conversation == *conversation
         {
@@ -413,7 +417,11 @@ impl Session {
         if self.threads.list.as_ref() != Some(conversation) {
             return;
         }
-        let complete = self.history.get(conversation).is_some_and(|h| h.complete);
+        let complete = self
+            .archive
+            .history
+            .get(conversation)
+            .is_some_and(|h| h.complete);
         let entries = self.all_threads(conversation);
         self.ctx.events.send(TimelineEvent::ThreadList {
             conversation: ConversationId(conversation.to_string()),
@@ -452,7 +460,11 @@ impl Session {
     pub(crate) async fn list_threads(&mut self, conversation: BareJid, more: bool) -> Result<()> {
         self.threads.list = Some(conversation.clone());
         let reachable = self.reachable(&conversation);
-        let history = self.history.entry(conversation.clone()).or_default();
+        let history = self
+            .archive
+            .history
+            .entry(conversation.clone())
+            .or_default();
         // With the end of the page that is coming.
         if history.in_flight {
             return Ok(());
@@ -503,7 +515,11 @@ impl Session {
         let Some(pages) = open.pages else {
             return Ok(());
         };
-        let history = self.history.entry(conversation.clone()).or_default();
+        let history = self
+            .archive
+            .history
+            .entry(conversation.clone())
+            .or_default();
         let start = history.complete
             || pages == 0 && !start_missing
             || self.timelines.thread_starts_here(conversation, &open.root);
@@ -539,9 +555,10 @@ impl Session {
 
     /// The pages asked for on a stream that is lost never come.
     pub(crate) fn forget_pages(&mut self) {
-        self.mam_queries.clear();
-        self.mam_iqs.clear();
+        self.archive.queries.clear();
+        self.archive.iqs.clear();
         let waiting: Vec<BareJid> = self
+            .archive
             .history
             .iter_mut()
             .filter_map(|(jid, history)| {

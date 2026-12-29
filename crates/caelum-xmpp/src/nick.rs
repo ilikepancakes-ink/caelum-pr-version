@@ -28,6 +28,15 @@ const LONGEST: usize = 80;
 /// Keeps what others call themselves.
 const NICKNAMES: &str = "xmpp-nicknames.json";
 
+/// What people call themselves.
+#[derive(Default)]
+pub(crate) struct NickSession {
+    /// The user included.
+    names: HashMap<BareJid, String>,
+    /// Contacts to ask for theirs.
+    pub unnamed: Vec<BareJid>,
+}
+
 /// The name in a `<nick/>`, on one line and without characters that turn
 /// the text around it; `None` for an empty one, which takes a name back.
 fn read(nick: &Element) -> Option<String> {
@@ -59,11 +68,11 @@ fn carried(payloads: &[Element]) -> Option<String> {
 impl Session {
     pub(crate) fn load_nicknames(&mut self) {
         let saved: HashMap<String, String> = self.ctx.load(NICKNAMES).unwrap_or_default();
-        self.nicknames = saved
+        self.nicks.names = saved
             .into_iter()
             .filter_map(|(jid, name)| Some((BareJid::new(&jid).ok()?, name)))
             .collect();
-        if let Some(own) = self.nicknames.get(&self.own) {
+        if let Some(own) = self.nicks.names.get(&self.own) {
             self.ctx
                 .events
                 .send(AccountEvent::OwnName(Some(own.clone())));
@@ -72,7 +81,8 @@ impl Session {
 
     fn save_nicknames(&self) {
         let names: HashMap<String, &String> = self
-            .nicknames
+            .nicks
+            .names
             .iter()
             .map(|(jid, name)| (jid.to_string(), name))
             .collect();
@@ -83,11 +93,11 @@ impl Session {
     /// themselves, else by their address. The name of someone outside the
     /// contacts comes with their address, as anyone may take any name.
     pub(crate) fn name_of(&self, jid: &BareJid) -> String {
-        let listed = self.listed.get(jid);
+        let listed = self.contacts.listed.get(jid);
         if let Some(name) = listed.and_then(|l| l.name.clone()) {
             return name;
         }
-        match self.nicknames.get(jid) {
+        match self.nicks.names.get(jid) {
             Some(name) if listed.is_some() => name.clone(),
             Some(name) => format!("{name} ({jid})"),
             None => jid.to_string(),
@@ -123,7 +133,7 @@ impl Session {
     /// begun to see, or who begin to see the user's. The server pushes
     /// later changes, but may have pushed the name before that.
     pub(crate) async fn ask_new_names(&mut self) -> Result<()> {
-        for contact in std::mem::take(&mut self.unnamed) {
+        for contact in std::mem::take(&mut self.nicks.unnamed) {
             let request = Element::builder("pubsub", ns::PUBSUB)
                 .append(
                     Element::builder("items", ns::PUBSUB)
@@ -157,19 +167,19 @@ impl Session {
     /// are not in the contacts, whose names come through PEP.
     pub(crate) fn on_request_name(&mut self, from: &BareJid, presence: &Presence) {
         if let Some(name) = carried(&presence.payloads)
-            && !self.nicknames.contains_key(from)
+            && !self.nicks.names.contains_key(from)
         {
             self.chose_name(from.clone(), Some(name));
         }
     }
 
     pub(crate) fn chose_name(&mut self, jid: BareJid, name: Option<String>) {
-        if self.nicknames.get(&jid) == name.as_ref() {
+        if self.nicks.names.get(&jid) == name.as_ref() {
             return;
         }
         match &name {
-            Some(name) => self.nicknames.insert(jid.clone(), name.clone()),
-            None => self.nicknames.remove(&jid),
+            Some(name) => self.nicks.names.insert(jid.clone(), name.clone()),
+            None => self.nicks.names.remove(&jid),
         };
         self.save_nicknames();
         if jid == self.own {
@@ -202,7 +212,7 @@ impl Session {
     /// A request to see someone's presence, with the user's name.
     pub(crate) fn contact_request_to(&self, jid: &BareJid) -> Presence {
         let mut request = Presence::subscribe().with_to(jid.clone());
-        if let Some(name) = self.nicknames.get(&self.own) {
+        if let Some(name) = self.nicks.names.get(&self.own) {
             request.payloads.push(element(name));
         }
         request

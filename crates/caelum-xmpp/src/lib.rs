@@ -11,6 +11,8 @@
 //! retractions, reactions and replies.
 
 mod account;
+mod archive;
+mod attachments;
 mod avatar;
 mod blocking;
 mod bosh;
@@ -20,6 +22,7 @@ mod commands;
 mod connection;
 mod connector;
 mod contact_notify;
+mod contacts;
 mod directory;
 mod error;
 mod framing;
@@ -52,93 +55,73 @@ mod serial;
 mod sharing;
 mod spoiler;
 mod stickers;
+mod stream;
 mod threads;
 mod timeline;
+mod typing;
 mod unknown_encryption;
+mod uploads;
 mod voice;
 mod websocket;
 mod xml;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-use web_time::Instant;
-
 use anyhow::{Context as _, Result, anyhow};
-use caelum_core::{AccountEvent, MediaEvent, RoomEvent, TimelineEvent, media::PREVIEW_LIMIT};
 use caelum_core::{
-    Attachment, AttachmentKind, BackendCommand, BackendContext, BackendEvent, ContactStatus,
-    Conversation, ConversationId, ConversationKind, LocalFile, Member, Message, MessageKind,
-    MessageState, NotificationQueue, NotifyLevel, Presence as Availability, Protocol, StartMode,
-    StoredAccount, format_size, now_ms, secret_keys,
+    BackendCommand, BackendContext, BackendEvent, Conversation, ConversationId, Member, Message,
+    MessageKind, MessageState, NotificationQueue, NotifyLevel, Presence as Availability, StartMode,
+    now_ms, secret_keys,
 };
+use caelum_core::{RoomEvent, TimelineEvent};
 use futures_util::StreamExt as _;
 use tokio::sync::mpsc;
-use tokio_xmpp::jid::{BareJid, FullJid, Jid};
+use tokio_xmpp::Stanza;
+use tokio_xmpp::jid::{BareJid, Jid};
 use tokio_xmpp::minidom::Element;
 use tokio_xmpp::minidom::rxml::xml_ncname;
-use tokio_xmpp::parsers::carbons;
 use tokio_xmpp::parsers::chatstates::ChatState;
-use tokio_xmpp::parsers::data_forms::{DataForm, DataFormType, Field};
-use tokio_xmpp::parsers::disco::{
-    DiscoInfoQuery, DiscoInfoResult, DiscoItemsQuery, DiscoItemsResult, Identity,
-};
+use tokio_xmpp::parsers::disco::{DiscoInfoQuery, DiscoInfoResult, DiscoItemsResult, Identity};
 use tokio_xmpp::parsers::displayed_markers::{Displayed, Markable};
-use tokio_xmpp::parsers::hashes::Algo;
-use tokio_xmpp::parsers::http_upload::{SlotRequest, SlotResult};
 use tokio_xmpp::parsers::iq::Iq;
-use tokio_xmpp::parsers::mam;
 use tokio_xmpp::parsers::message::{Id as MessageId, Lang, Message as XmppMessage, MessageType};
 use tokio_xmpp::parsers::message_correct::Replace;
 use tokio_xmpp::parsers::ns;
-use tokio_xmpp::parsers::oob::Oob;
-use tokio_xmpp::parsers::presence::{Presence, Show, Type as PresenceType};
+use tokio_xmpp::parsers::presence::Show;
 use tokio_xmpp::parsers::reactions::{Reaction as XmppReaction, Reactions};
 use tokio_xmpp::parsers::receipts;
-use tokio_xmpp::parsers::roster::{Ask, Item as RosterItem, Roster, Subscription};
-use tokio_xmpp::parsers::rsm::SetQuery;
-use tokio_xmpp::parsers::sasl2::UserAgent;
+use tokio_xmpp::parsers::roster::Roster;
 use tokio_xmpp::parsers::stanza_error::{DefinedCondition, ErrorType, StanzaError};
 use tokio_xmpp::parsers::stanza_id::OriginId;
 use tokio_xmpp::parsers::stream_error::ReceivedStreamError;
-use tokio_xmpp::{Event, FastToken, Sasl2, Stanza};
 
 use crate::catch_up::CatchUp;
 use crate::connection::Connection;
-use crate::connector::{Attempt, ReportingConnector};
 use crate::error::reason;
 use crate::muc::{MucSession, Room};
 use crate::omemo::{Incoming, OmemoSession, QueuedSend};
 use crate::parse::{
     Action, Envelope, NS_FALLBACK, NS_REPLY, NS_RETRACT, ParseContext, Parsed, ReplyRef, Unwrapped,
 };
-use crate::sharing::{Remote, Share};
+use crate::sharing::Share;
 use crate::spoiler::{Text, Written};
+use crate::stream::{connect, connection_lost, sasl2};
 use crate::timeline::Timelines;
+use crate::uploads::{Outgoing, UPLOAD_ITEMS};
 
-/// Messages requested per MAM page.
-const MAM_PAGE: usize = 30;
-/// The content type of encrypted uploads.
-const ENCRYPTED_MIME: &str = "application/octet-stream";
 /// Names Vireo in entity capabilities (XEP-0115), which every contact
 /// sees.
 const CAPS_NODE: &str = "https://caelum.im/vireo";
 /// How long a send may wait for the transport before it counts as failed.
 const SEND_TIMEOUT: Duration = Duration::from_secs(30);
-/// A "composing" chat state older than this is treated as stale: senders
-/// switch to "paused" after 30 s (XEP-0085 §5.2), unless they went away.
-const TYPING_EXPIRY: Duration = Duration::from_secs(40);
 /// Message Processing Hints (XEP-0334).
 const NS_HINTS: &str = "urn:xmpp:hints";
 /// Message Reactions (XEP-0444).
 const NS_REACTIONS: &str = "urn:xmpp:reactions:0";
 /// Last Message Correction (XEP-0308).
 const NS_CORRECT: &str = "urn:xmpp:message-correct:0";
-/// IQ id of the server's disco#items query for an upload service.
-const UPLOAD_ITEMS: &str = "upload-items";
 /// The body a retraction carries for clients without XEP-0424.
 const RETRACT_FALLBACK: &str =
     "This person attempted to retract a previous message, but it's unsupported by your client.";
@@ -176,54 +159,6 @@ pub async fn run(ctx: BackendContext) {
     }
 }
 
-/// Paging state of one conversation's archive.
-#[derive(Default)]
-struct History_ {
-    /// Archive id of the oldest message fetched so far.
-    oldest: Option<String>,
-    complete: bool,
-    in_flight: bool,
-    /// When the oldest message fetched so far was sent.
-    reached: Option<i64>,
-    /// Pages asked for.
-    pages: u32,
-}
-
-struct MamQuery {
-    conversation: BareJid,
-    /// The archive the results must come from.
-    archive: BareJid,
-}
-
-/// An HTTP File Upload (XEP-0363) service.
-#[derive(Clone)]
-struct UploadService {
-    jid: Jid,
-    /// Largest file it accepts, if it says.
-    max_size: Option<u64>,
-}
-
-/// A file waiting for its upload slot.
-struct PendingUpload {
-    conversation: BareJid,
-    /// The id of its local echo, which the sent message keeps.
-    id: String,
-    file: LocalFile,
-    duration_ms: Option<u64>,
-    /// Encrypt the file and share it in an OMEMO message (XEP-0454,
-    /// XEP-0448).
-    encrypt: bool,
-    /// The message it goes in.
-    draft: Box<Draft>,
-}
-
-/// How the user listed a contact, as the roster keeps it.
-#[derive(Clone, Default)]
-struct Listed {
-    name: Option<String>,
-    groups: Vec<tokio_xmpp::parsers::roster::Group>,
-}
-
 /// A text to send, as the user wrote it.
 #[derive(Clone)]
 struct Wrote {
@@ -240,35 +175,6 @@ enum Asked {
     File(Outgoing),
 }
 
-/// A file to send, and what goes with it.
-#[derive(Clone)]
-struct Outgoing {
-    path: PathBuf,
-    caption: String,
-    reply_to: Option<String>,
-    /// The thread to send it in, by a message in it, or that starts it.
-    thread: Option<String>,
-    mentions: Vec<Member>,
-    voice: Option<Recording>,
-    /// The message that failed, if this tries again.
-    again: Option<String>,
-}
-
-impl Outgoing {
-    /// A file with nothing but this caption, which may be empty.
-    fn new(path: PathBuf, caption: String) -> Self {
-        Self {
-            path,
-            caption,
-            reply_to: None,
-            thread: None,
-            mentions: Vec::new(),
-            voice: None,
-            again: None,
-        }
-    }
-}
-
 /// The text of a message as its sender typed it.
 fn typed(message: &Message) -> String {
     match message.kind {
@@ -283,13 +189,6 @@ struct Draft {
     stanza: XmppMessage,
     /// The body; empty for a file without a caption.
     body: String,
-}
-
-/// Where an attachment's content is.
-enum MediaSource {
-    /// An own upload, still on disk.
-    Local(PathBuf),
-    Remote(Remote),
 }
 
 /// How long a voice message is, in milliseconds, and its waveform.
@@ -327,26 +226,15 @@ struct Session {
     ever_online: bool,
     /// There is a stream now: what is sent need not wait for one.
     online: bool,
-    /// Connection attempts reported by [`ReportingConnector`].
-    attempts: mpsc::UnboundedReceiver<Attempt>,
-    /// Attempts started since the stream was last online.
-    attempts_since_online: u32,
-    /// Lost connections the user was told of while a stanza waited to be
-    /// sent, whose events are yet to come.
-    drops_told: u32,
-    /// Whether the latest attempt already reported its own failure.
-    last_attempt_failed: bool,
+    attempts: stream::Attempts,
     roster: BTreeMap<BareJid, Conversation>,
     /// Which message supplies the preview, independent of its timestamp.
     latest: HashMap<BareJid, String>,
     answers: notify::Answers,
     rooms: HashMap<BareJid, Room>,
     open: HashSet<BareJid>,
-    history: HashMap<BareJid, History_>,
-    /// MAM queries in flight, by query id.
-    mam_queries: HashMap<String, MamQuery>,
-    /// Query id by IQ id, to match the final `<fin/>` result.
-    mam_iqs: HashMap<String, String>,
+    /// The messages asked for from the archive (XEP-0313).
+    archive: archive::ArchiveSession,
     /// Sent messages not yet confirmed, for error reporting.
     pending: HashMap<String, BareJid>,
     /// What the messages sent in this run were sent from, by message id.
@@ -358,53 +246,28 @@ struct Session {
     /// Conversations read while offline, for others to be told.
     read_offline: HashSet<BareJid>,
     http: reqwest::Client,
-    upload: Option<UploadService>,
-    /// disco#info queries looking for an upload service.
-    upload_probes: HashSet<String>,
-    /// The server has not yet said what services it offers.
-    awaiting_items: bool,
-    /// Files to send once the server's upload service is known.
-    waiting_files: Vec<(BareJid, Outgoing)>,
+    /// Files on their way to the server (XEP-0363).
+    uploads: uploads::UploadSession,
     /// Attachments the UI asked for whose address the sender has yet to
     /// send: the message, and whether as a thumbnail.
     waiting_media: Vec<(ConversationId, String, bool)>,
-    /// Uploads waiting for a slot, by IQ id.
-    slots: HashMap<String, PendingUpload>,
-    /// The local file of each own upload, by message id, so it shows
-    /// without downloading it again.
-    uploads: HashMap<String, PathBuf>,
     internal_tx: mpsc::UnboundedSender<Internal>,
     internal: mpsc::UnboundedReceiver<Internal>,
-    /// Roster subscription of each contact.
-    subscriptions: HashMap<BareJid, Subscription>,
-    /// The roster groups of each contact, kept when renaming them.
-    listed: HashMap<BareJid, Listed>,
-    /// What people call themselves, the user included.
-    nicknames: HashMap<BareJid, String>,
-    /// Contacts to ask for theirs.
-    unnamed: Vec<BareJid>,
+    /// What the user and their contacts let each other see.
+    contacts: contacts::ContactSession,
+    /// What people call themselves.
+    nicks: nick::NickSession,
     people: people::PeopleSession,
-    /// Contacts we asked to see the presence of, who have not answered.
-    asking: HashSet<BareJid>,
-    /// Who asked to see our presence and waits for the user's answer. The
-    /// server delivers these again with every new stream until answered.
-    requests: HashSet<BareJid>,
-    /// The available resources of each contact, with their availability.
-    resources: HashMap<BareJid, HashMap<String, Availability>>,
-    /// The status messages of contacts' resources that give one.
-    statuses: HashMap<BareJid, HashMap<String, String>>,
     /// The availability and status message the user chose.
     own_presence: caelum_core::OwnPresence,
     /// The app is in the background, so the server may hold back presence
     /// and chat states (XEP-0352).
     in_background: bool,
-    /// Who is typing in each conversation, and since when.
-    typing: HashMap<BareJid, Vec<(String, Instant)>>,
+    /// Who is typing.
+    typing: typing::TypingSession,
     /// The id of the latest markable message per conversation that has not
     /// been marked displayed yet.
     unmarked: HashMap<BareJid, String>,
-    /// The chat state last sent to each conversation.
-    sent_states: HashMap<BareJid, ChatState>,
     /// OMEMO state and the fetches and messages waiting on it.
     e2e: OmemoSession,
     /// Room lookups, invitations and bookmarks.
@@ -493,50 +356,33 @@ impl Session {
             password,
             ever_online: false,
             online: false,
-            attempts,
-            attempts_since_online: 0,
-            drops_told: 0,
-            last_attempt_failed: false,
+            attempts: stream::Attempts::new(attempts),
             roster: BTreeMap::new(),
             latest: HashMap::new(),
             answers: Default::default(),
             rooms: HashMap::new(),
             open: HashSet::new(),
-            history: HashMap::new(),
-            mam_queries: HashMap::new(),
-            mam_iqs: HashMap::new(),
+            archive: Default::default(),
             pending: HashMap::new(),
             asked: HashMap::new(),
             timelines: Timelines::default(),
             messages: Default::default(),
             read_offline: HashSet::new(),
             http: media::client(),
-            upload: None,
-            upload_probes: HashSet::new(),
-            awaiting_items: false,
-            waiting_files: Vec::new(),
+            uploads: Default::default(),
             waiting_media: Vec::new(),
-            slots: HashMap::new(),
-            uploads: HashMap::new(),
             internal_tx,
             internal,
-            subscriptions: HashMap::new(),
-            listed: HashMap::new(),
-            nicknames: HashMap::new(),
-            unnamed: Vec::new(),
+            contacts: Default::default(),
+            nicks: Default::default(),
             people: people::PeopleSession::default(),
-            asking: HashSet::new(),
-            requests: HashSet::new(),
-            resources: HashMap::new(),
-            statuses: HashMap::new(),
             own_presence: caelum_core::OwnPresence {
                 presence: Availability::Online,
                 status: None,
             },
             in_background: false,
-            typing: HashMap::new(),
+            typing: Default::default(),
             unmarked: HashMap::new(),
-            sent_states: HashMap::new(),
             e2e: OmemoSession::default(),
             muc: MucSession::default(),
             notify_levels: HashMap::new(),
@@ -610,7 +456,7 @@ impl Session {
                         self.ctx.events.error(format!("{e:#}"));
                     }
                 }
-                Some(attempt) = self.attempts.recv() => {
+                Some(attempt) = self.attempts.arriving.recv() => {
                     if !self.on_attempt(attempt) {
                         return;
                     }
@@ -650,296 +496,6 @@ impl Session {
             self.forget_session();
             self.client.send_end().await;
         }
-    }
-
-    /// Turns connection attempts into sign-in failures or status text, since
-    /// tokio-xmpp retries every failure silently. Returns `false` when the
-    /// session must end.
-    fn on_attempt(&mut self, attempt: Attempt) -> bool {
-        let failure = match attempt {
-            Attempt::Started => {
-                self.attempts_since_online += 1;
-                let previous_failed = std::mem::take(&mut self.last_attempt_failed);
-                if self.attempts_since_online < 2 || previous_failed {
-                    return true;
-                }
-                // The previous attempt connected but never went online: the
-                // server refused authentication or resource binding.
-                "the server did not accept the sign-in; check the JID and password".to_owned()
-            }
-            Attempt::Token(token) => {
-                self.keep_token(token);
-                return true;
-            }
-            Attempt::Failed(reason) => {
-                self.last_attempt_failed = true;
-                reason
-            }
-        };
-        if !self.ever_online && matches!(self.ctx.mode, StartMode::Login(_)) {
-            self.ctx.events.send(BackendEvent::LoginFailed(failure));
-            return false;
-        }
-        self.ctx
-            .events
-            .send(BackendEvent::Status(format!("Retrying: {failure}")));
-        true
-    }
-
-    /// Keeps the token to sign in with for the next run, or forgets it.
-    fn keep_token(&self, token: Option<FastToken>) {
-        let (storage, account) = (&self.ctx.storage, &self.ctx.account);
-        let Some(FastToken { mechanism, token }) = token else {
-            storage.delete_secret(account, secret_keys::XMPP_TOKEN);
-            return;
-        };
-        let token = format!("{mechanism} {token}");
-        if let Err(e) = storage.set_secret(account, secret_keys::XMPP_TOKEN, &token) {
-            log::warn!("keeping the token to sign in with: {e:#}");
-        }
-    }
-
-    /// Returns `false` when the session must end.
-    async fn handle_event(&mut self, event: Event) -> Result<bool> {
-        match event {
-            Event::Online { resumed, .. } => {
-                self.online = true;
-                self.attempts_since_online = 0;
-                self.last_attempt_failed = false;
-                let reconnected = self.ever_online;
-                if !self.ever_online {
-                    self.ever_online = true;
-                    self.on_first_login()?;
-                    self.open_omemo();
-                }
-                self.ctx.events.send(BackendEvent::Status(String::new()));
-                let saved = self.saved_session.take();
-                if !resumed {
-                    if reconnected {
-                        self.forget_stream_state();
-                    }
-                    self.push_stream_started();
-                    self.on_new_stream().await?;
-                } else if let Some(saved) = saved {
-                    // A stream an earlier run left to the server.
-                    log::info!("resumed the session left to the server");
-                    self.restore_session(saved);
-                    self.push_stream_started();
-                    self.catch_up.stream_started();
-                    self.on_resumed_stream().await?;
-                } else {
-                    self.catch_up.stream_started();
-                    self.catch_up().await?;
-                }
-                self.catch_up_open().await?;
-            }
-            // The connection dropped (see `Connection`). Sign-in failures
-            // come from the connection attempts instead. The stream may
-            // still resume, so its state is kept until a new one starts.
-            Event::Disconnected(error) => {
-                self.online = false;
-                // A server may close the stream of an account it closed
-                // instead of answering (XEP-0077 §3.2).
-                if self.account.removing() {
-                    self.account.removed = true;
-                    return Ok(true);
-                }
-                if self.drops_told > 0 {
-                    self.drops_told -= 1;
-                    return Ok(true);
-                }
-                let error = match &error {
-                    tokio_xmpp::Error::StreamError(error) => Some(error),
-                    _ => None,
-                };
-                if let Some(event) = connection_lost(error, self.ever_online) {
-                    self.ctx.events.send(event);
-                }
-            }
-            Event::Stanza(Stanza::Message(message)) => self.on_message(message).await?,
-            Event::Stanza(Stanza::Iq(iq)) => self.on_iq(iq).await?,
-            Event::Stanza(Stanza::Presence(presence)) => self.on_presence(presence).await?,
-        }
-        Ok(true)
-    }
-
-    /// Forgets what a lost stream told us, before a new one starts in its
-    /// place: rooms must be joined again, and contacts' presence and typing
-    /// come anew. (A resumed stream keeps all of it: the server replays
-    /// what was missed.)
-    fn forget_stream_state(&mut self) {
-        for room in self.rooms.values_mut() {
-            room.joined = false;
-            room.info_ready = false;
-            room.occupants.clear();
-            room.powers.clear();
-            room.visitors.clear();
-            room.ids.clear();
-        }
-        self.muc.bookmarks = None;
-        self.answers.roster_ready = false;
-        self.resources.clear();
-        self.statuses.clear();
-        let contacts: Vec<BareJid> = self.roster.keys().cloned().collect();
-        for jid in contacts {
-            self.update_contact(&jid);
-        }
-        for (jid, typing) in std::mem::take(&mut self.typing) {
-            if !typing.is_empty() {
-                self.send_typing(&jid);
-            }
-        }
-        self.sent_states.clear();
-        self.stickers.stream_started();
-        self.forget_pages();
-        self.fail_unanswered();
-    }
-
-    /// Nobody answers for what was on its way as the stream was lost. If a
-    /// message did arrive, its copy from the archive says so.
-    fn fail_unanswered(&mut self) {
-        let uploads = self.slots.drain().map(|(_, u)| (u.id, u.conversation));
-        let unsent = uploads.chain(self.pending.clone()).filter(|(id, to)| {
-            let message = self.timelines.get(to, id);
-            message.is_some_and(|m| m.state == MessageState::Sending)
-        });
-        for (id, to) in unsent.collect::<Vec<_>>() {
-            self.pending.remove(&id);
-            self.show_failed(&to, &id, Some("The connection was lost".to_owned()));
-        }
-    }
-
-    fn on_first_login(&mut self) -> Result<()> {
-        if let StartMode::Login(_) = self.ctx.mode {
-            self.ctx.storage.set_secret(
-                &self.ctx.account,
-                secret_keys::XMPP_PASSWORD,
-                &self.password,
-            )?;
-            self.ctx.storage.save_account(StoredAccount {
-                id: self.ctx.account.clone(),
-                protocol: Protocol::Xmpp,
-                user_id: self.own.to_string(),
-                server: self.server.clone(),
-            })?;
-        }
-        self.ctx.events.send(BackendEvent::LoggedIn {
-            user_id: self.own.to_string(),
-        });
-        // Vireo changes the password and closes the account itself.
-        self.ctx.events.send(AccountEvent::AccountPage(None));
-        Ok(())
-    }
-
-    /// Takes up the stream again with the password just changed, so that
-    /// later reconnections sign in with it: the current stream is left to
-    /// the server and resumed by a connection that knows the new password,
-    /// or replaced by a new one where it cannot be resumed.
-    fn reconnect_with_password(&mut self) -> Result<()> {
-        let saved = self.client.resumption();
-        let resource = hibernate::resource(&self.ctx.account);
-        // The server takes back its tokens when the password changes.
-        self.keep_token(None);
-        let (client, attempts) = connect(
-            &self.own,
-            &resource,
-            &self.server,
-            &self.password,
-            sasl2(&self.ctx, &self.catch_up),
-            saved,
-        )?;
-        let old = std::mem::replace(&mut self.client, client);
-        self.client
-            .set_inactive(self.in_background || self.push.woken);
-        self.attempts = attempts;
-        self.attempts_since_online = 0;
-        self.drops_told = 0;
-        self.last_attempt_failed = false;
-        caelum_core::rt::spawn(old.hibernate());
-        Ok(())
-    }
-
-    /// Session setup after a fresh (not resumed) stream: presence, roster,
-    /// carbons, and rejoining rooms.
-    async fn on_new_stream(&mut self) -> Result<()> {
-        self.catch_up.stream_started();
-        let presence = self.own_available();
-        self.send(presence.into()).await?;
-        self.send(
-            Iq::from_get(
-                "roster",
-                Roster {
-                    ver: None,
-                    items: vec![],
-                },
-            )
-            .into(),
-        )
-        .await?;
-        self.send(Iq::from_set("carbons", carbons::Enable).into())
-            .await?;
-        self.discover_services().await?;
-        self.ask_account_features().await?;
-        self.blocking_stream_started().await?;
-        self.rooms_stream_started().await?;
-        self.mds_stream_started().await?;
-        self.contact_notify_stream_started().await?;
-        self.omemo_stream_started().await
-    }
-
-    /// Setup after resuming a stream an earlier run left, which keeps our
-    /// presence, Message Carbons and rooms: learn the rest anew.
-    async fn on_resumed_stream(&mut self) -> Result<()> {
-        self.send(
-            Iq::from_get(
-                "roster",
-                Roster {
-                    ver: None,
-                    items: vec![],
-                },
-            )
-            .into(),
-        )
-        .await?;
-        self.discover_services().await?;
-        self.ask_account_features().await?;
-        // Blocks made while this run was away came as pushes to no one.
-        self.blocking_stream_started().await?;
-        // Joins only rooms the session is not in, such as new bookmarks.
-        self.rooms_stream_started().await?;
-        let joined: Vec<BareJid> = self
-            .rooms
-            .iter()
-            .filter(|(_, room)| room.joined)
-            .map(|(jid, _)| jid.clone())
-            .collect();
-        for jid in joined {
-            self.request_room_info(&jid).await?;
-        }
-        self.mds_stream_started().await?;
-        self.contact_notify_stream_started().await?;
-        self.omemo_stream_started().await
-    }
-
-    /// Looks for the server's services, such as HTTP File Upload and push.
-    async fn discover_services(&mut self) -> Result<()> {
-        // Look for an HTTP File Upload service: the server itself, or one
-        // of its items (XEP-0363 §2).
-        let domain = Jid::from(BareJid::from_parts(None, self.own.domain()));
-        self.awaiting_items = true;
-        self.send(
-            Iq::from_get(
-                UPLOAD_ITEMS,
-                DiscoItemsQuery {
-                    node: None,
-                    rsm: None,
-                },
-            )
-            .with_to(domain.clone())
-            .into(),
-        )
-        .await?;
-        self.probe_upload(domain).await
     }
 
     async fn on_message(&mut self, message: XmppMessage) -> Result<()> {
@@ -1005,7 +561,7 @@ impl Session {
             && missed.is_none()
         {
             // Only accept results for queries we made, from the archive we asked.
-            let Some(query) = query_id.as_ref().and_then(|q| self.mam_queries.get(q)) else {
+            let Some(query) = query_id.as_ref().and_then(|q| self.archive.queries.get(q)) else {
                 return Ok(());
             };
             if &query.archive != archive {
@@ -1075,7 +631,7 @@ impl Session {
         }
         self.load_messages(&parsed.conversation);
         if archive_query.is_some()
-            && let Some(history) = self.history.get_mut(&parsed.conversation)
+            && let Some(history) = self.archive.history.get_mut(&parsed.conversation)
         {
             let at = parsed.message.timestamp_ms;
             history.reached = Some(history.reached.map_or(at, |reached| reached.min(at)));
@@ -1203,7 +759,7 @@ impl Session {
         for message in &messages {
             let deleted = message.kind == caelum_core::MessageKind::Redacted;
             if deleted && message.own {
-                self.uploads.remove(&message.id);
+                self.uploads.files.remove(&message.id);
             }
             let call = matches!(message.kind, caelum_core::MessageKind::Call(_));
             if (deleted || message.edited || call)
@@ -1518,141 +1074,6 @@ impl Session {
         Ok(())
     }
 
-    fn contact_name(&self, jid: &BareJid) -> String {
-        self.roster
-            .get(jid)
-            .map(|c| c.name.clone())
-            .unwrap_or_else(|| self.name_of(jid))
-    }
-
-    /// Records whether `name` is typing in `conversation`, and tells the UI
-    /// if that changed.
-    fn set_typing(&mut self, conversation: &BareJid, name: String, typing: bool) {
-        let list = self.typing.entry(conversation.clone()).or_default();
-        let was = list.iter().any(|(n, _)| *n == name);
-        list.retain(|(n, _)| *n != name);
-        if typing {
-            list.push((name, Instant::now()));
-        }
-        if was != typing {
-            self.send_typing(conversation);
-        }
-    }
-
-    fn send_typing(&self, conversation: &BareJid) {
-        let users = self
-            .typing
-            .get(conversation)
-            .map(|list| list.iter().map(|(name, _)| name.clone()).collect())
-            .unwrap_or_default();
-        self.ctx.events.send(TimelineEvent::Typing {
-            conversation: ConversationId(conversation.to_string()),
-            users,
-        });
-    }
-
-    /// Forgets "composing" states the sender never ended.
-    fn expire_typing(&mut self) {
-        let mut changed = Vec::new();
-        for (jid, list) in &mut self.typing {
-            let before = list.len();
-            list.retain(|(_, since)| since.elapsed() < TYPING_EXPIRY);
-            if list.len() != before {
-                changed.push(jid.clone());
-            }
-        }
-        for jid in changed {
-            self.send_typing(&jid);
-        }
-    }
-
-    /// Whether the contact may see our presence. Typing notifications,
-    /// receipts and markers reveal that we are online, so only such
-    /// contacts get them (XEP-0184 §8).
-    fn shares_presence(&self, jid: &BareJid) -> bool {
-        matches!(
-            self.subscriptions.get(jid),
-            Some(Subscription::From | Subscription::Both)
-        )
-    }
-
-    /// A contact's availability: the most available of their resources, or
-    /// offline when we are subscribed but none is online.
-    fn availability(&self, jid: &BareJid) -> Option<Availability> {
-        let online = self
-            .resources
-            .get(jid)
-            .and_then(|resources| resources.values().max().copied());
-        let subscribed = matches!(
-            self.subscriptions.get(jid),
-            Some(Subscription::To | Subscription::Both)
-        );
-        online.or(subscribed.then_some(Availability::Offline))
-    }
-
-    /// Whether the user added a contact, asked to, or neither.
-    fn contact_status(&self, jid: &BareJid) -> ContactStatus {
-        match self.subscriptions.get(jid) {
-            Some(Subscription::To | Subscription::Both) => ContactStatus::Added,
-            _ if self.asking.contains(jid) => ContactStatus::Requested,
-            _ => ContactStatus::NotAdded,
-        }
-    }
-
-    /// A new one-to-one conversation with what we know of the contact.
-    fn direct_conversation(&self, jid: &BareJid, name: &str) -> Conversation {
-        if let Some(occupant) = pm::occupant(jid) {
-            // Not a contact: nothing to add or ask, nor presence to share.
-            let mut conversation = Conversation::new(
-                jid.as_str(),
-                self.private_chat_name(&occupant),
-                ConversationKind::Direct,
-            );
-            conversation.notify = self.notify_level(jid);
-            return conversation;
-        }
-        let mut conversation = Conversation::new(jid.as_str(), name, ConversationKind::Direct);
-        conversation.presence = self.availability(jid);
-        conversation.status = self.contact_status_text(jid);
-        conversation.contact = Some(self.contact_status(jid));
-        conversation.contact_request = self.requests.contains(jid);
-        conversation.encrypted = self.encryption_enabled(jid);
-        conversation.notify = self.notify_level(jid);
-        conversation.avatar = self.avatar_of(jid);
-        if let Some(listed) = self.listed.get(jid) {
-            conversation.tags = listed.groups.iter().map(|g| g.0.clone()).collect();
-        }
-        conversation
-    }
-
-    /// Recomputes a one-to-one conversation's presence and contact state,
-    /// and reports a change.
-    fn update_contact(&mut self, jid: &BareJid) {
-        if pm::occupant(jid).is_some() {
-            return;
-        }
-        let presence = self.availability(jid);
-        let status = self.contact_status_text(jid);
-        let contact = Some(self.contact_status(jid));
-        let request = self.requests.contains(jid);
-        if let Some(entry) = self.roster.get_mut(jid)
-            && (
-                entry.presence,
-                &entry.status,
-                entry.contact,
-                entry.contact_request,
-            ) != (presence, &status, contact, request)
-        {
-            entry.presence = presence;
-            entry.status = status;
-            entry.contact = contact;
-            entry.contact_request = request;
-            self.ctx
-                .events
-                .send(RoomEvent::ConversationUpserted(entry.clone()));
-        }
-    }
-
     fn on_message_error(&mut self, message: &XmppMessage) {
         let Some(id) = message.id.as_ref().map(|i| i.0.clone()) else {
             return;
@@ -1763,29 +1184,29 @@ impl Session {
                     self.flush_answers().await;
                     self.hear_waiting_calls().await?;
                 } else if id == UPLOAD_ITEMS {
-                    self.awaiting_items = false;
+                    self.uploads.awaiting_items = false;
                     if let Some(items) = payload.and_then(|p| DiscoItemsResult::try_from(p).ok()) {
                         for item in items.items {
                             self.probe_upload(item.jid).await?;
                         }
                     }
-                } else if self.upload_probes.remove(&id) {
+                } else if self.uploads.probes.remove(&id) {
                     if let (Some(info), Some(from)) = (
                         payload.and_then(|p| DiscoInfoResult::try_from(p).ok()),
                         from,
                     ) {
                         self.found_service(from, info);
                     }
-                } else if let Some(upload) = self.slots.remove(&id) {
+                } else if let Some(upload) = self.uploads.slots.remove(&id) {
                     self.on_slot(upload, payload);
-                } else if let Some(query_id) = self.mam_iqs.remove(&id) {
+                } else if let Some(query_id) = self.archive.iqs.remove(&id) {
                     self.on_mam_fin(&query_id, payload, from).await?;
                 }
             }
             Iq::Error { id, error, .. } => {
-                self.upload_probes.remove(&id);
+                self.uploads.probes.remove(&id);
                 if id == UPLOAD_ITEMS {
-                    self.awaiting_items = false;
+                    self.uploads.awaiting_items = false;
                 }
                 if let Some(kind) = self.e2e.iqs.remove(&id) {
                     self.on_omemo_iq(kind, Err(error)).await?;
@@ -1816,7 +1237,7 @@ impl Session {
                 } else if id == "roster" {
                     // An unavailable roster grants no permission to send
                     // displayed markers. Replies still have a destination.
-                    self.subscriptions.clear();
+                    self.contacts.subscriptions.clear();
                     self.answers.roster_ready = true;
                     self.flush_answers().await;
                     self.hear_waiting_calls().await?;
@@ -1828,18 +1249,22 @@ impl Session {
                     self.on_block_iq(kind, Err(error));
                 } else if let Some(kind) = self.account.iqs.remove(&id) {
                     self.on_account_iq(kind, Err(error)).await?;
-                } else if let Some(upload) = self.slots.remove(&id) {
+                } else if let Some(upload) = self.uploads.slots.remove(&id) {
                     let reason = reason(&error);
                     self.upload_failed(
                         &upload.conversation,
                         &upload.id,
                         &format!("The server refused to store {}: {reason}", upload.file.name),
                     );
-                } else if let Some(query_id) = self.mam_iqs.remove(&id) {
+                } else if let Some(query_id) = self.archive.iqs.remove(&id) {
                     // No archive (or no access): treat as the start of history.
-                    if let Some(query) = self.mam_queries.remove(&query_id) {
+                    if let Some(query) = self.archive.queries.remove(&query_id) {
                         log::info!("MAM query for {} failed: {error:?}", query.conversation);
-                        let history = self.history.entry(query.conversation.clone()).or_default();
+                        let history = self
+                            .archive
+                            .history
+                            .entry(query.conversation.clone())
+                            .or_default();
                         history.complete = true;
                         history.in_flight = false;
                         self.archive_answered(&query.conversation).await?;
@@ -1888,7 +1313,7 @@ impl Session {
         if !self.discovering() {
             self.create_waiting_rooms().await?;
             self.push_services_found().await;
-            for (to, file) in std::mem::take(&mut self.waiting_files) {
+            for (to, file) in std::mem::take(&mut self.uploads.waiting) {
                 if let Err(e) = self.send_file(to, file).await {
                     self.ctx.events.error(format!("{e:#}"));
                 }
@@ -1896,146 +1321,6 @@ impl Session {
             self.next_pack_edit().await;
         }
         Ok(())
-    }
-
-    /// The server's services are still being looked for.
-    fn discovering(&self) -> bool {
-        self.awaiting_items || !self.upload_probes.is_empty()
-    }
-
-    async fn probe_upload(&mut self, jid: Jid) -> Result<()> {
-        let id = self.next_id("upload-info");
-        self.upload_probes.insert(id.clone());
-        self.send(
-            Iq::from_get(id, DiscoInfoQuery { node: None })
-                .with_to(jid)
-                .into(),
-        )
-        .await
-    }
-
-    fn found_service(&mut self, jid: Jid, info: DiscoInfoResult) {
-        let rooms = info
-            .identities
-            .iter()
-            .any(|i| i.category == "conference" && i.type_ == "text");
-        if rooms && self.muc.service.is_none() && jid.node().is_none() {
-            log::info!("group chat service: {jid}");
-            self.muc.service = Some(jid.to_bare());
-        }
-        if people::is_directory(&info) && self.people.directory.is_none() {
-            log::info!("people directory: {jid}");
-            self.people.directory = Some(jid.clone());
-        }
-        if info.features.contains(push::NS_PUSH) && jid.node().is_none() {
-            log::info!("push app server: {jid}");
-            self.push.local_service = Some(jid.to_bare());
-            self.push.local_key = push::signing_key(&info);
-        }
-        if self.upload.is_some() || !info.features.contains(ns::HTTP_UPLOAD) {
-            return;
-        }
-        let max_size = info
-            .extensions
-            .iter()
-            .filter(|form| form.form_type() == Some(ns::HTTP_UPLOAD))
-            .flat_map(|form| &form.fields)
-            .find(|field| field.var.as_deref() == Some("max-file-size"))
-            .and_then(|field| field.values.first())
-            .and_then(|value| value.parse().ok());
-        log::info!("HTTP upload service: {jid}");
-        self.upload = Some(UploadService { jid, max_size });
-    }
-
-    /// Uploads a file once the service granted a slot.
-    fn on_slot(&mut self, upload: PendingUpload, payload: Option<Element>) {
-        let Some(slot) = payload.and_then(|p| SlotResult::try_from(p).ok()) else {
-            self.upload_failed(
-                &upload.conversation,
-                &upload.id,
-                &format!("The server gave no upload address for {}", upload.file.name),
-            );
-            return;
-        };
-        let http = self.http.clone();
-        let done = self.internal_tx.clone();
-        let stills = self.ctx.read_still.clone();
-        let events = self.ctx.events.clone();
-        caelum_core::rt::spawn(async move {
-            let headers: Vec<(&'static str, String)> = slot
-                .put
-                .headers
-                .iter()
-                .map(|h| (h.name.as_str(), h.value.clone()))
-                .collect();
-            let result = async {
-                let path = upload.file.path.clone();
-                let encrypt = upload.encrypt;
-                let kind = upload.file.kind;
-                let still = match &stills {
-                    Some(stills) if kind == AttachmentKind::Video => {
-                        caelum_core::media::still(stills, &path, sharing::LARGEST_THUMBNAIL).await
-                    }
-                    _ => None,
-                };
-                let (dimensions, duration_ms) = match &still {
-                    Some(still) => (Some(still.size), still.duration_ms),
-                    None => (upload.file.dimensions, upload.duration_ms),
-                };
-                let sealed = caelum_core::rt::spawn_blocking(move || {
-                    let body = caelum_core::fs::read(path)?;
-                    let thumbnail = match &still {
-                        Some(still) => sharing::video_thumbnail(still),
-                        None if kind == AttachmentKind::Image => sharing::thumbnail(&body),
-                        None => None,
-                    };
-                    let size = body.len() as u64;
-                    let hash = sharing::hash(&body, &Algo::Sha_256);
-                    std::io::Result::Ok(if encrypt {
-                        let (sealed, key) = caelum_omemo::payload::seal_file(&body);
-                        (sealed, size, hash, Some(key), thumbnail)
-                    } else {
-                        (body, size, hash, None, thumbnail)
-                    })
-                });
-                let (body, size, hash, key, thumbnail) = sealed.await?;
-                let mime = match key {
-                    Some(_) => ENCRYPTED_MIME,
-                    None => &upload.file.mime,
-                };
-                let watch = media::Upload {
-                    events,
-                    conversation: ConversationId(upload.conversation.to_string()),
-                    message_id: upload.id.clone(),
-                };
-                media::upload(&http, &slot.put.url, &headers, body, mime, Some(watch)).await?;
-                anyhow::Ok(Share {
-                    name: upload.file.name.clone(),
-                    mime: upload.file.mime.clone(),
-                    size,
-                    hash,
-                    dimensions,
-                    duration_ms,
-                    url: slot.get.url,
-                    key,
-                    thumbnail,
-                })
-            }
-            .await;
-            let _ = done.send(match result {
-                Ok(share) => Internal::Uploaded {
-                    conversation: upload.conversation,
-                    id: upload.id,
-                    share: Box::new(share),
-                    draft: upload.draft,
-                },
-                Err(e) => Internal::UploadFailed {
-                    conversation: upload.conversation,
-                    id: upload.id,
-                    error: format!("Could not upload {}: {e:#}", upload.file.name),
-                },
-            });
-        });
     }
 
     async fn on_internal(&mut self, internal: Internal) -> Result<()> {
@@ -2057,70 +1342,6 @@ impl Session {
             } => self.upload_failed(&conversation, &id, &error),
         }
         Ok(())
-    }
-
-    /// Sends the message of an uploaded file. One with a caption is
-    /// followed by the link, for clients that do not know the file from its
-    /// description.
-    async fn send_uploaded(
-        &mut self,
-        to: BareJid,
-        id: String,
-        share: Share,
-        draft: Box<Draft>,
-    ) -> Result<()> {
-        let encrypted = share.key.is_some();
-        let link = match &share.key {
-            Some(key) => match media::encrypted_link(&share.url, &key.fragment()) {
-                Ok(link) => link,
-                Err(e) => {
-                    self.upload_failed(&to, &id, &format!("{e:#}"));
-                    return Ok(());
-                }
-            },
-            None => share.url.clone(),
-        };
-        self.timelines
-            .set_media(&to, &id, Remote::link(link.clone()));
-        let group = self.rooms.contains_key(&to);
-        let Draft {
-            mut stanza,
-            body: caption,
-        } = *draft;
-        if let Some(file) = share.as_read(!caption.is_empty()) {
-            self.timelines.describe(&to, &id, file);
-        }
-        stanza.payloads.push(ChatState::Active.into());
-        if !group {
-            stanza.payloads.push(receipts::Request.into());
-        }
-        if self.wants_markers(&to) {
-            stanza.payloads.push(Markable.into());
-        }
-        // An out-of-band link would tell the server where the file is.
-        let oob = (!encrypted).then(|| {
-            Element::from(Oob {
-                url: link.clone(),
-                desc: None,
-            })
-        });
-        let (body, then) = if caption.is_empty() {
-            stanza.payloads.extend(oob);
-            stanza.payloads.extend(share.elements());
-            (link, None)
-        } else {
-            stanza.payloads.push(share.captioned());
-            let (link_id, mut second) = self.stanza_to(&to);
-            second.thread = stanza.thread.clone();
-            second.payloads.extend(oob);
-            second.payloads.extend(share.link(&id));
-            if !group {
-                // In a room it comes back, with the id that counts there.
-                self.timelines.link_sent(&to, &id, &link_id, now_ms());
-            }
-            (caption, Some((link_id, second, link)))
-        };
-        self.dispatch(to, id, stanza, body, encrypted, then).await
     }
 
     /// Sends a message that shows here already, with its body, encrypted or
@@ -2182,11 +1403,6 @@ impl Session {
         }
     }
 
-    fn upload_failed(&mut self, conversation: &BareJid, id: &str, error: &str) {
-        self.show_failed(conversation, id, Some(error.to_owned()));
-        self.ctx.events.error(error);
-    }
-
     /// An own message did not go out, and why, where that is known.
     fn show_failed(&mut self, conversation: &BareJid, id: &str, reason: Option<String>) {
         self.timelines.set_failure(conversation, id, reason);
@@ -2246,622 +1462,10 @@ impl Session {
         }
     }
 
-    /// Shows the file as an own message and asks for an upload slot. A
-    /// voice message comes with how long it lasts and its waveform, which
-    /// only the own message shows.
-    async fn send_file(&mut self, to: BareJid, outgoing: Outgoing) -> Result<()> {
-        self.require_sendable(&to)?;
-        if self.upload.is_none() && self.discovering() {
-            self.waiting_files.push((to, outgoing));
-            return Ok(());
-        }
-        let asked = Asked::File(outgoing.clone());
-        let Outgoing {
-            path,
-            caption,
-            reply_to,
-            thread,
-            mentions,
-            voice,
-            again,
-        } = outgoing;
-        let file = LocalFile::read(&path)?;
-        let service = self
-            .upload
-            .clone()
-            .ok_or_else(|| anyhow!("your server does not offer file upload (XEP-0363)"))?;
-        let encrypt = self.encryption_enabled(&to);
-        // AES-GCM adds its 16-byte tag.
-        let upload_size = if encrypt { file.size + 16 } else { file.size };
-        if let Some(max) = service.max_size
-            && upload_size > max
-        {
-            anyhow::bail!(
-                "{} is {}; your server accepts files up to {}",
-                file.name,
-                format_size(file.size),
-                format_size(max)
-            );
-        }
-        let group = self.rooms.contains_key(&to);
-        let id = again.clone().unwrap_or_else(|| self.next_id("msg"));
-        let (draft, shown, reply) = self.compose(&to, &id, caption, reply_to, thread, &mentions)?;
-        self.asked.insert(id.clone(), asked);
-        let own_sender = self.own_sender(&to);
-        let mut echo = Message::text(id.clone(), own_sender, shown.body, now_ms());
-        echo.kind = shown.kind;
-        echo.formatted = shown.formatted;
-        echo.own = true;
-        echo.state = MessageState::Sending;
-        echo.encrypted = encrypt;
-        let voice_message = voice.is_some();
-        let (duration_ms, waveform) = voice.unzip();
-        echo.attachment = Some(Attachment {
-            kind: file.kind,
-            name: file.name.clone(),
-            mime: Some(file.mime.clone()),
-            size: Some(file.size),
-            dimensions: file.dimensions,
-            duration_ms,
-            waveform: waveform.unwrap_or_default(),
-            voice: voice_message,
-            ..Default::default()
-        });
-        if let Some(room) = self.rooms.get(&to) {
-            echo.sender_name = room.nick.clone();
-        }
-        if again.is_some() {
-            self.timelines.renew(&to, &echo);
-        }
-        self.touch_conversation(&to, group, &echo, false, false);
-        self.apply(Parsed {
-            stanza_id: Some(id.clone()),
-            reply,
-            thread: draft.stanza.thread.as_ref().map(|t| t.id.clone()),
-            ..Parsed::own(to.clone(), group, echo, Action::New)
-        });
-        self.uploads.insert(id.clone(), path);
-        let iq_id = self.next_id("slot");
-        // An encrypted upload gets a random name that keeps only the
-        // extension, which receivers go by to show it (as Conversations does).
-        let request = if encrypt {
-            let mut random = [0u8; 12];
-            getrandom::fill(&mut random).map_err(|e| anyhow!("no random source: {e}"))?;
-            let stem: String = random.iter().map(|b| format!("{b:02x}")).collect();
-            let extension = std::path::Path::new(&file.name)
-                .extension()
-                .and_then(|e| e.to_str())
-                .filter(|e| e.chars().all(|c| c.is_ascii_alphanumeric()) && e.len() <= 8)
-                .map(str::to_ascii_lowercase)
-                .unwrap_or_else(|| "bin".to_owned());
-            SlotRequest {
-                filename: format!("{stem}.{extension}"),
-                size: upload_size,
-                content_type: Some(ENCRYPTED_MIME.to_owned()),
-            }
-        } else {
-            SlotRequest {
-                filename: file.name.clone(),
-                size: file.size,
-                content_type: Some(file.mime.clone()),
-            }
-        };
-        self.slots.insert(
-            iq_id.clone(),
-            PendingUpload {
-                conversation: to,
-                id,
-                file,
-                duration_ms,
-                encrypt,
-                draft: Box::new(draft),
-            },
-        );
-        let request = Iq::from_get(iq_id.clone(), request).with_to(service.jid);
-        if let Err(e) = self.send(request.into()).await
-            && let Some(upload) = self.slots.remove(&iq_id)
-        {
-            let error = format!("Could not upload {}: {e:#}", upload.file.name);
-            self.upload_failed(&upload.conversation, &upload.id, &error);
-        }
-        Ok(())
-    }
-
-    /// Loads an attachment for the UI: an own upload from its file, others
-    /// from their URL. Previews from people not in the roster wait for the
-    /// user to ask, since loading one tells the file's host our address.
-    fn fetch_media(
-        &mut self,
-        conversation: ConversationId,
-        message_id: String,
-        thumbnail: bool,
-    ) -> Result<()> {
-        let jid = BareJid::new(&conversation.0)?;
-        let message = self.timelines.get(&jid, &message_id);
-        let file = message.and_then(|m| m.file(&message_id)?.attachment);
-        let picture = file.is_some_and(|file| file.kind == AttachmentKind::Image);
-        // The small picture its message holds, if any, shows at once, and
-        // alone where the file does not load by itself. An own picture is
-        // at hand itself.
-        let held = thumbnail
-            .then(|| self.timelines.thumbnail(&jid, &message_id))
-            .flatten()
-            .filter(|_| !picture || !self.uploads.contains_key(&message_id));
-        let shown = held.is_some();
-        if let Some(data) = held {
-            self.ctx.events.send(MediaEvent::Media {
-                conversation: conversation.clone(),
-                message_id: message_id.clone(),
-                thumbnail,
-                whole: false,
-                result: Ok(data),
-            });
-            if !picture {
-                return Ok(());
-            }
-        }
-        if self.awaits_address(&conversation, &message_id) {
-            self.waiting_media
-                .push((conversation, message_id, thumbnail));
-            return Ok(());
-        }
-        let source = self.media_source(&conversation, &message_id)?;
-        if thumbnail && let MediaSource::Remote(_) = source {
-            let trusted = self.rooms.contains_key(&jid)
-                || self.roster.contains_key(&jid) && self.subscriptions.contains_key(&jid);
-            if !trusted && shown {
-                return Ok(());
-            }
-            if !trusted {
-                self.ctx.events.send(MediaEvent::Media {
-                    conversation,
-                    message_id,
-                    thumbnail,
-                    whole: false,
-                    result: Err(
-                        "Not loaded automatically from someone outside your contacts".to_owned(),
-                    ),
-                });
-                return Ok(());
-            }
-        }
-        let http = self.http.clone();
-        let events = self.ctx.events.clone();
-        caelum_core::rt::spawn(async move {
-            let result = match source {
-                MediaSource::Local(path) => {
-                    caelum_core::rt::spawn_blocking(move || caelum_core::fs::read(path))
-                        .await
-                        .map_err(Into::into)
-                }
-                MediaSource::Remote(remote) => {
-                    media::download(&http, &remote, thumbnail.then_some(PREVIEW_LIMIT)).await
-                }
-            };
-            // The small picture stays where the file is too large, or gone.
-            if let Err(e) = &result
-                && shown
-            {
-                log::info!("the picture behind a thumbnail: {e:#}");
-                return;
-            }
-            events.send(MediaEvent::Media {
-                conversation,
-                message_id,
-                thumbnail,
-                whole: true,
-                result: result.map(Arc::new).map_err(|e| format!("{e:#}")),
-            });
-        });
-        Ok(())
-    }
-
-    /// Whether a message shares a file whose address the sender has yet to
-    /// send.
-    fn awaits_address(&self, conversation: &ConversationId, id: &str) -> bool {
-        BareJid::new(&conversation.0).is_ok_and(|jid| {
-            self.timelines
-                .get(&jid, id)
-                .is_some_and(|m| m.attachment.is_some())
-                && self.timelines.media(&jid, id).is_none()
-        }) && !self.uploads.contains_key(id)
-    }
-
-    /// Loads the attachments asked for whose address came since.
-    fn fetch_waiting_media(&mut self) {
-        let (waiting, there) = std::mem::take(&mut self.waiting_media)
-            .into_iter()
-            .partition(|(conversation, id, _)| self.awaits_address(conversation, id));
-        self.waiting_media = waiting;
-        for (conversation, id, thumbnail) in there {
-            if let Err(e) = self.fetch_media(conversation, id, thumbnail) {
-                log::info!("an attachment asked for: {e:#}");
-            }
-        }
-    }
-
-    fn save_media(
-        &self,
-        conversation: ConversationId,
-        message_id: String,
-        path: PathBuf,
-        early: bool,
-    ) {
-        let source = self.media_source(&conversation, &message_id);
-        let http = self.http.clone();
-        let events = self.ctx.events.clone();
-        let watch = media::Watch {
-            download: caelum_core::Download::new(events.clone(), conversation, message_id),
-            early: early.then(|| path.clone()),
-        };
-        caelum_core::rt::spawn(async move {
-            let saved = async {
-                match source? {
-                    MediaSource::Local(from) => {
-                        caelum_core::media::save_attachment(&path, move |file| {
-                            let mut source = caelum_core::fs::open(from)?;
-                            std::io::copy(&mut source, file)?;
-                            Ok(())
-                        })
-                        .await?;
-                    }
-                    MediaSource::Remote(remote) => {
-                        let bytes = media::download_watched(&http, &remote, watch).await?;
-                        caelum_core::media::save_attachment(&path, move |file| {
-                            std::io::Write::write_all(file, &bytes)
-                        })
-                        .await?;
-                    }
-                }
-                anyhow::Ok(())
-            };
-            match saved.await {
-                Ok(()) => events.send(MediaEvent::Saved(path)),
-                Err(e) => events.send(MediaEvent::SaveFailed {
-                    path,
-                    error: format!("Could not save the file: {e:#}"),
-                }),
-            }
-        });
-    }
-
-    /// Sends a copy of a message to another conversation: its text again,
-    /// or its file uploaded again. A file is downloaded first (and
-    /// decrypted, if it came encrypted), so the copy is encrypted for the
-    /// conversation it goes to, and an encrypted file's key never goes out
-    /// where the original was not encrypted.
-    async fn forward(
-        &mut self,
-        from: ConversationId,
-        message_id: String,
-        to: BareJid,
-    ) -> Result<()> {
-        let jid = BareJid::new(&from.0)?;
-        let further: Vec<Message> = self
-            .timelines
-            .get(&jid, &message_id)
-            .map(|m| m.further_files().collect())
-            .unwrap_or_default();
-        self.forward_one(from.clone(), message_id, to.clone())
-            .await?;
-        for file in further {
-            self.forward_one(from.clone(), file.id, to.clone()).await?;
-        }
-        Ok(())
-    }
-
-    /// Forwards a message with its first file, or a further file of one.
-    async fn forward_one(
-        &mut self,
-        from: ConversationId,
-        message_id: String,
-        to: BareJid,
-    ) -> Result<()> {
-        let jid = BareJid::new(&from.0)?;
-        let message = self
-            .timelines
-            .get(&jid, &message_id)
-            .and_then(|m| m.file(&message_id))
-            .ok_or_else(|| anyhow!("that message is no longer loaded"))?;
-        if matches!(
-            message.kind,
-            MessageKind::Redacted
-                | MessageKind::Undecryptable
-                | MessageKind::Unsupported
-                | MessageKind::Call(_)
-        ) {
-            anyhow::bail!("that message cannot be forwarded");
-        }
-        let body = typed(&message);
-        let Some(attachment) = message.attachment else {
-            return self.send_text(to, body, None, None, &[]).await;
-        };
-        let remote = match self.media_source(&from, &message_id)? {
-            MediaSource::Local(path) => {
-                return self.send_file(to, Outgoing::new(path, body)).await;
-            }
-            MediaSource::Remote(remote) => remote,
-        };
-        // Kept with the account, as the copy's own upload is shown from it.
-        let name = std::path::Path::new(&attachment.name)
-            .file_name()
-            .and_then(|n| n.to_str())
-            .filter(|n| !n.trim().is_empty())
-            .unwrap_or("file")
-            .to_owned();
-        let dir = self
-            .ctx
-            .storage
-            .account_dir(&self.ctx.account)?
-            .join("forwarded")
-            .join(self.next_id("fwd"));
-        let http = self.http.clone();
-        let internal = self.internal_tx.clone();
-        let events = self.ctx.events.clone();
-        caelum_core::rt::spawn(async move {
-            let downloaded = async {
-                let bytes = media::download(&http, &remote, None).await?;
-                let path = dir.join(&name);
-                caelum_core::fs::create_dir_all(&dir)?;
-                caelum_core::fs::write(&path, bytes)?;
-                anyhow::Ok(path)
-            };
-            match downloaded.await {
-                Ok(path) => {
-                    let _ = internal.send(Internal::Forward {
-                        to,
-                        path,
-                        caption: body,
-                    });
-                }
-                Err(e) => {
-                    events.error(format!("Could not forward {name}: {e:#}"));
-                }
-            }
-        });
-        Ok(())
-    }
-
-    fn media_source(&self, conversation: &ConversationId, message_id: &str) -> Result<MediaSource> {
-        if let Some(path) = self.uploads.get(message_id) {
-            return Ok(MediaSource::Local(path.clone()));
-        }
-        let jid = BareJid::new(&conversation.0)?;
-        self.timelines
-            .media(&jid, message_id)
-            .map(MediaSource::Remote)
-            .ok_or_else(|| anyhow!("that message has no attachment"))
-    }
-
-    fn set_roster(&mut self, roster: Roster, full: bool) {
-        if full {
-            // Those removed on another device meanwhile.
-            let listed: HashSet<&BareJid> = roster.items.iter().map(|item| &item.jid).collect();
-            let gone: Vec<BareJid> = self
-                .subscriptions
-                .keys()
-                .filter(|jid| !listed.contains(jid))
-                .cloned()
-                .collect();
-            for jid in gone {
-                self.roster.remove(&jid);
-                self.subscriptions.remove(&jid);
-                self.listed.remove(&jid);
-                self.asking.remove(&jid);
-            }
-        }
-        for item in roster.items {
-            if item.subscription == Subscription::Remove {
-                self.roster.remove(&item.jid);
-                self.subscriptions.remove(&item.jid);
-                self.listed.remove(&item.jid);
-                self.asking.remove(&item.jid);
-                self.ctx
-                    .events
-                    .send(RoomEvent::ConversationRemoved(ConversationId(
-                        item.jid.to_string(),
-                    )));
-                continue;
-            }
-            let sees = matches!(item.subscription, Subscription::To | Subscription::Both);
-            let before = self
-                .subscriptions
-                .insert(item.jid.clone(), item.subscription.clone());
-            if !full && sees && before.is_some_and(|before| before != item.subscription) {
-                self.unnamed.push(item.jid.clone());
-            }
-            let listed = Listed {
-                name: item.name.filter(|name| !name.trim().is_empty()),
-                groups: item.groups,
-            };
-            self.listed.insert(item.jid.clone(), listed);
-            let name = self.name_of(&item.jid);
-            if item.ask == Ask::Subscribe {
-                self.asking.insert(item.jid.clone());
-            } else {
-                self.asking.remove(&item.jid);
-            }
-            let fresh = self.direct_conversation(&item.jid, &name);
-            let entry = self.roster.entry(item.jid.clone()).or_insert(fresh.clone());
-            entry.name = name;
-            entry.presence = fresh.presence;
-            entry.encrypted = fresh.encrypted;
-            entry.contact = fresh.contact;
-            entry.contact_request = fresh.contact_request;
-            entry.avatar = fresh.avatar;
-            entry.tags = fresh.tags;
-            if !full {
-                self.ctx
-                    .events
-                    .send(RoomEvent::ConversationUpserted(entry.clone()));
-            }
-            self.send_details(&item.jid);
-        }
-        if full {
-            self.publish_conversations();
-        }
-    }
-
     fn publish_conversations(&self) {
         let mut list: Vec<Conversation> = self.roster.values().cloned().collect();
         list.extend(self.room_conversations());
         self.ctx.events.send(RoomEvent::ConversationsReset(list));
-    }
-
-    async fn on_presence(&mut self, presence: Presence) -> Result<()> {
-        let Some(from) = presence.from.clone() else {
-            return Ok(());
-        };
-        let bare = from.to_bare();
-        if self.rooms.contains_key(&bare) {
-            return self.on_room_presence(from, bare, presence).await;
-        }
-        if presence.type_ == PresenceType::None {
-            self.on_vcard_update(&bare, &presence);
-        }
-        if bare == self.own {
-            return self.own_photo_named(&presence).await;
-        }
-        match presence.type_ {
-            PresenceType::Subscribe => {
-                self.on_request_name(&bare, &presence);
-                return self.on_contact_request(bare).await;
-            }
-            // They withdrew a request the user has not answered.
-            PresenceType::Unsubscribe => {
-                if self.requests.remove(&bare) {
-                    self.update_contact(&bare);
-                }
-                return Ok(());
-            }
-            _ => {}
-        }
-        let resource = from.resource().map(|r| r.to_string());
-        let resources = self.resources.entry(bare.clone()).or_default();
-        let statuses = self.statuses.entry(bare.clone()).or_default();
-        let status = presence::status_of(&presence);
-        match (presence.type_, resource) {
-            (PresenceType::None, Some(resource)) => {
-                resources.insert(resource.clone(), availability(presence.show.as_ref()));
-                match status {
-                    Some(status) => statuses.insert(resource, status),
-                    None => statuses.remove(&resource),
-                };
-            }
-            (PresenceType::Unavailable, Some(resource)) => {
-                resources.remove(&resource);
-                statuses.remove(&resource);
-            }
-            // Unavailable from the bare JID: every resource is gone.
-            (PresenceType::Unavailable, None) => {
-                resources.clear();
-                statuses.clear();
-            }
-            // Subscription answers change the roster, which the server
-            // pushes.
-            _ => return Ok(()),
-        }
-        if resources.is_empty() {
-            // Nobody left to finish typing.
-            let name = self.contact_name(&bare);
-            self.set_typing(&bare, name, false);
-        }
-        self.update_contact(&bare);
-        Ok(())
-    }
-
-    /// Someone asked to see our presence (RFC 6121 §3.1.3).
-    async fn on_contact_request(&mut self, jid: BareJid) -> Result<()> {
-        // Someone the user added, or asked to add, is expected to ask back,
-        // and one who sees our presence already has the user's consent.
-        if self.contact_status(&jid) != ContactStatus::NotAdded || self.shares_presence(&jid) {
-            return self.send(Presence::subscribed().with_to(jid).into()).await;
-        }
-        let new = self.requests.insert(jid.clone());
-        if self.roster.contains_key(&jid) {
-            self.update_contact(&jid);
-        } else {
-            let conversation = self.direct_conversation(&jid, &self.name_of(&jid));
-            self.roster.insert(jid.clone(), conversation.clone());
-            self.ctx
-                .events
-                .send(RoomEvent::ConversationUpserted(conversation));
-        }
-        if new {
-            self.notify_contact_request(&jid).await?;
-        }
-        Ok(())
-    }
-
-    /// Adds a contact to the roster and asks to see their presence.
-    async fn add_contact(&mut self, address: &str) -> Result<()> {
-        // A room's occupant, from its members list: a private chat.
-        if let Ok(occupant) = FullJid::new(address.trim())
-            && self.rooms.contains_key(&occupant.to_bare())
-        {
-            return self.open_private_chat(&occupant);
-        }
-        let jid = BareJid::new(address.trim())
-            .ok()
-            .filter(|jid| jid.node().is_some())
-            .ok_or_else(|| anyhow!("enter an address like friend@example.org"))?;
-        if jid == self.own {
-            anyhow::bail!("that is your own address");
-        }
-        if self.rooms.contains_key(&jid) {
-            anyhow::bail!("{jid} is a room you joined");
-        }
-        if !self.subscriptions.contains_key(&jid) {
-            // Into the roster first, so the contact shows before they
-            // answer. (A roster set replaces an item, name included, so
-            // only for new ones.)
-            let item = RosterItem {
-                jid: jid.clone(),
-                name: None,
-                subscription: Subscription::None,
-                ask: Ask::None,
-                groups: vec![],
-                approved: None,
-            };
-            let id = self.next_id("roster-add");
-            let roster = Roster {
-                ver: None,
-                items: vec![item],
-            };
-            self.send(Iq::from_set(id, roster).into()).await?;
-        }
-        // Adding someone who asked to add the user accepts them too.
-        if self.requests.remove(&jid) {
-            self.send(Presence::subscribed().with_to(jid.clone()).into())
-                .await?;
-        }
-        if self.contact_status(&jid) == ContactStatus::NotAdded {
-            self.send(self.contact_request_to(&jid).into()).await?;
-        }
-        self.update_contact(&jid);
-        self.ctx
-            .events
-            .send(RoomEvent::ConversationReady(ConversationId(
-                jid.to_string(),
-            )));
-        Ok(())
-    }
-
-    async fn answer_contact_request(&mut self, jid: BareJid, accept: bool) -> Result<()> {
-        self.requests.remove(&jid);
-        if accept {
-            self.send(Presence::subscribed().with_to(jid.clone()).into())
-                .await?;
-            // Add them back, as they presumably expect.
-            if self.contact_status(&jid) == ContactStatus::NotAdded {
-                self.send(self.contact_request_to(&jid).into()).await?;
-            }
-        } else {
-            let decline = Presence::new(PresenceType::Unsubscribed).with_to(jid.clone());
-            self.send(decline.into()).await?;
-        }
-        self.update_contact(&jid);
-        Ok(())
     }
 
     /// Marks the conversation read, here and, through a displayed marker,
@@ -3006,7 +1610,7 @@ impl Session {
         );
         let encrypted = self.encryption_enabled(&to);
         stanza.payloads.push(ChatState::Active.into());
-        self.sent_states.insert(to.clone(), ChatState::Active);
+        self.typing.sent.insert(to.clone(), ChatState::Active);
         if !group {
             stanza.payloads.push(receipts::Request.into());
         }
@@ -3039,123 +1643,6 @@ impl Session {
             .await
     }
 
-    /// Sends "composing" or "paused" (XEP-0085) when it changes. Contacts
-    /// that cannot see our presence and rooms not joined get nothing, and
-    /// "paused" only follows "composing".
-    async fn set_own_typing(&mut self, to: BareJid, typing: bool) -> Result<()> {
-        if !self.online {
-            return Ok(());
-        }
-        let group = match self.rooms.get(&to) {
-            Some(room) if room.joined => true,
-            Some(_) => return Ok(()),
-            None if self.shares_presence(&to) => false,
-            None => return Ok(()),
-        };
-        let previous = self.sent_states.get(&to).cloned();
-        let state = if typing {
-            ChatState::Composing
-        } else if previous == Some(ChatState::Composing) {
-            ChatState::Paused
-        } else {
-            return Ok(());
-        };
-        if previous.as_ref() == Some(&state) {
-            return Ok(());
-        }
-        self.sent_states.insert(to.clone(), state.clone());
-        let stanza = if group {
-            XmppMessage::groupchat(Some(Jid::from(to)))
-        } else {
-            XmppMessage::chat(Some(self.address(&to)))
-        };
-        let stanza = stanza.with_payloads(vec![state.into(), hint("no-store")]);
-        self.send(stanza.into()).await
-    }
-
-    /// Requests the page of archived messages before the oldest one seen.
-    async fn query_archive(&mut self, conversation: BareJid) -> Result<()> {
-        let group = self.rooms.contains_key(&conversation);
-        let history = self.history.entry(conversation.clone()).or_default();
-        history.in_flight = true;
-        history.pages += 1;
-        let before = history.oldest.clone().unwrap_or_default();
-
-        let query_id = self.next_id("q");
-        let iq_id = self.next_id("mam");
-        let fields = if group {
-            vec![]
-        } else {
-            vec![Field::text_single(
-                "with",
-                &self.address(&conversation).to_string(),
-            )]
-        };
-        let query = mam::Query {
-            queryid: Some(mam::QueryId(query_id.clone())),
-            node: None,
-            form: Some(DataForm::new(DataFormType::Submit, ns::MAM, fields)),
-            set: Some(SetQuery {
-                max: Some(MAM_PAGE),
-                after: None,
-                before: Some(before),
-                index: None,
-            }),
-            flip_page: false,
-        };
-        let archive = if group {
-            conversation.clone()
-        } else {
-            self.own.clone()
-        };
-        let mut iq = Iq::from_set(iq_id.clone(), query);
-        if group {
-            iq = iq.with_to(Jid::from(conversation.clone()));
-        }
-        self.mam_queries.insert(
-            query_id.clone(),
-            MamQuery {
-                conversation,
-                archive,
-            },
-        );
-        self.mam_iqs.insert(iq_id, query_id);
-        self.send(iq.into()).await
-    }
-
-    async fn on_mam_fin(
-        &mut self,
-        query_id: &str,
-        payload: Option<Element>,
-        from: Option<Jid>,
-    ) -> Result<()> {
-        let Some(query) = self.mam_queries.remove(query_id) else {
-            return Ok(());
-        };
-        self.save_omemo_history();
-        let from_archive = from
-            .map(|f| f.to_bare())
-            .unwrap_or_else(|| self.own.clone());
-        if from_archive != query.archive {
-            return Ok(());
-        }
-        let fin = payload.and_then(|p| mam::Fin::try_from(p).ok());
-        let history = self.history.entry(query.conversation.clone()).or_default();
-        history.in_flight = false;
-        match fin {
-            Some(fin) => {
-                if let Some(first) = fin.set.first {
-                    history.oldest = Some(first.item);
-                }
-                if fin.complete || fin.set.count == Some(0) || history.oldest.is_none() {
-                    history.complete = true;
-                }
-            }
-            None => history.complete = true,
-        }
-        self.archive_answered(&query.conversation).await
-    }
-
     async fn logout(self) {
         // A closed account's stream is gone already, and a clean close
         // would wait for reconnections that cannot sign in.
@@ -3175,7 +1662,7 @@ impl Session {
             if removing {
                 return;
             }
-            self.drops_told += 1;
+            self.attempts.drops_told += 1;
             self.online = false;
             if let Some(event) = connection_lost(error, self.ever_online) {
                 self.ctx.events.send(event);
@@ -3199,96 +1686,6 @@ impl Session {
             self.counter,
             u64::from_le_bytes(random)
         )
-    }
-}
-
-/// What to tell the user when the connection dropped, or the server ended the
-/// stream with an error. Without one, sign-in failures say it better.
-fn connection_lost(error: Option<&ReceivedStreamError>, ever_online: bool) -> Option<BackendEvent> {
-    let reason = match error {
-        Some(error) => {
-            log::warn!("xmpp: {error}");
-            stream_error_reason(error)
-        }
-        None if ever_online => "connection lost; reconnecting".to_owned(),
-        None => return None,
-    };
-    Some(BackendEvent::Disconnected(reason))
-}
-
-/// What to tell the user when the server ended the stream with an error.
-fn stream_error_reason(error: &ReceivedStreamError) -> String {
-    let error = &error.0;
-    // The stream stays down: reconnecting would push the other connection
-    // off in turn (see the patched tokio-xmpp).
-    if error.condition == tokio_xmpp::parsers::stream_error::DefinedCondition::Conflict {
-        return "another connection took over this session, perhaps Vireo running \
-                elsewhere with the same data; restart Vireo to connect again"
-            .into();
-    }
-    let text = error
-        .get_best_text(vec!["en"])
-        .map_or_else(|| error.condition.to_string(), |(_, text)| text.clone());
-    format!("the server closed the connection ({text}); reconnecting")
-}
-
-fn connect(
-    own: &BareJid,
-    resource: &str,
-    server: &str,
-    password: &str,
-    sasl2: SignIn,
-    saved: Option<connection::SavedStream>,
-) -> Result<(Connection, mpsc::UnboundedReceiver<Attempt>)> {
-    set_tls_config();
-    let (connector, attempts) = ReportingConnector::new(server)?;
-    let jid = own.with_resource_str(resource)?;
-    let told = connector.attempts();
-    let sasl2 = Sasl2::new(
-        sasl2.client,
-        "Vireo".to_owned(),
-        sasl2.may_bind,
-        sasl2.token,
-        Arc::new(move |token| {
-            let _ = told.send(Attempt::Token(token.cloned()));
-        }),
-    );
-    let client = Connection::new(jid.into(), password.to_owned(), sasl2, connector, saved);
-    Ok((client, attempts))
-}
-
-/// What signing in with SASL2 (XEP-0388) takes besides the password.
-struct SignIn {
-    client: UserAgent,
-    /// Whether to bind with Bind 2 (XEP-0386).
-    may_bind: Arc<AtomicBool>,
-    /// Used instead of the password (XEP-0484).
-    token: Option<FastToken>,
-}
-
-fn sasl2(ctx: &BackendContext, catch_up: &CatchUp) -> SignIn {
-    let client = Element::builder("user-agent", ns::SASL2)
-        .attr(xml_ncname!("id").into(), hibernate::client_id(&ctx.account))
-        .append(
-            Element::builder("software", ns::SASL2)
-                .append("Vireo")
-                .build(),
-        )
-        .build();
-    let token = match ctx.mode {
-        StartMode::Restore => ctx.storage.secret(&ctx.account, secret_keys::XMPP_TOKEN),
-        StartMode::Login(_) | StartMode::QrLogin(_) => None,
-    };
-    SignIn {
-        client: UserAgent::try_from(client).expect("a user agent with an id"),
-        may_bind: catch_up.may_bind(),
-        token: token.and_then(|t| {
-            let (mechanism, token) = t.split_once(' ')?;
-            Some(FastToken {
-                mechanism: mechanism.to_owned(),
-                token: token.to_owned(),
-            })
-        }),
     }
 }
 
@@ -3324,7 +1721,7 @@ fn set_tls_config() {
                 return;
             }
         };
-        tokio_xmpp::connect::tls_common::set_client_config(Arc::new(config));
+        tokio_xmpp::connect::tls_common::set_client_config(std::sync::Arc::new(config));
     });
 }
 
@@ -3449,11 +1846,13 @@ fn disco_info(node: Option<String>) -> DiscoInfoResult {
 mod tests {
     use std::time::Duration;
 
-    use caelum_core::{AccountId, LoginRequest, Protocol, StartMode, Storage, account_channels};
-
-    use caelum_core::ConversationCommand;
+    use caelum_core::{
+        AccountId, Attachment, ConversationCommand, LoginRequest, MediaEvent, Protocol, StartMode,
+        Storage, StoredAccount, account_channels,
+    };
 
     use super::*;
+    use crate::uploads::UploadService;
 
     /// tokio-xmpp retries failed connections forever; a first sign-in must
     /// fail promptly instead.
@@ -3537,7 +1936,7 @@ mod tests {
         let (dir, mut s, rx) = test_session();
         let p = dir.path().join("photo.jpg");
         std::fs::write(&p, b"original").unwrap();
-        s.uploads.insert("m1".into(), p.clone());
+        s.uploads.files.insert("m1".into(), p.clone());
         s.save_media(
             ConversationId("bo@example.org".into()),
             "m1".into(),
@@ -3756,8 +2155,8 @@ mod tests {
         let (dir, mut s, rx) = test_session();
         s.open_omemo();
         tokio::time::pause();
-        s.awaiting_items = false;
-        s.upload = Some(UploadService {
+        s.uploads.awaiting_items = false;
+        s.uploads.service = Some(UploadService {
             jid: Jid::new("upload.example.org").unwrap(),
             max_size: None,
         });
@@ -3768,7 +2167,7 @@ mod tests {
             .await
             .unwrap();
         let id = s.asked.keys().next().unwrap().clone();
-        assert!(s.slots.is_empty());
+        assert!(s.uploads.slots.is_empty());
         let failed = s.timelines.get(&to, &id).unwrap().clone();
         assert_eq!(failed.state, MessageState::Failed);
         assert!(failed.failure.unwrap().contains("notes.txt"));

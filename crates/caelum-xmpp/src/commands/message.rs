@@ -7,7 +7,8 @@ use anyhow::Result;
 use caelum_core::{MessageCommand, Protocol};
 use tokio_xmpp::jid::BareJid;
 
-use crate::{Outgoing, Session};
+use crate::Session;
+use crate::uploads::Outgoing;
 
 impl Session {
     pub(super) async fn message_command(&mut self, command: MessageCommand) -> Result<()> {

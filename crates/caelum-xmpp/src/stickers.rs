@@ -804,7 +804,7 @@ impl Session {
     /// find after connecting.
     pub(crate) async fn next_pack_edit(&mut self) {
         while self.stickers.packs.is_some()
-            && (self.upload.is_some() || !self.discovering())
+            && (self.uploads.service.is_some() || !self.discovering())
             && !self.stickers.busy()
             && let Some(edit) = self.stickers.edits.pop_front()
         {
@@ -878,7 +878,8 @@ impl Session {
     /// Uploads pictures, which then go into a pack together.
     async fn add_pictures(&mut self, into: Destination, paths: Vec<PathBuf>) -> Result<()> {
         let service = self
-            .upload
+            .uploads
+            .service
             .clone()
             .ok_or_else(|| anyhow!("your server does not offer file upload (XEP-0363)"))?;
         let mut files = Vec::new();

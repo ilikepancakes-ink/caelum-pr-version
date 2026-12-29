@@ -205,6 +205,7 @@ impl Session {
             })
             .collect();
         let contacts = self
+            .contacts
             .resources
             .iter()
             .map(|(jid, resources)| SavedContact {
@@ -214,6 +215,7 @@ impl Session {
                     .map(|(r, a)| (r.clone(), availability_name(*a).to_owned()))
                     .collect(),
                 statuses: self
+                    .contacts
                     .statuses
                     .get(jid)
                     .map(|s| s.iter().map(|(r, t)| (r.clone(), t.clone())).collect())
@@ -274,9 +276,10 @@ impl Session {
                 .into_iter()
                 .map(|(r, a)| (r, availability_from(&a)))
                 .collect();
-            self.statuses
+            self.contacts
+                .statuses
                 .insert(jid.clone(), contact.statuses.into_iter().collect());
-            self.resources.insert(jid, resources);
+            self.contacts.resources.insert(jid, resources);
         }
     }
 }

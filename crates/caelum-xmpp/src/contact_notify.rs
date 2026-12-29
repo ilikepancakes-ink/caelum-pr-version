@@ -185,7 +185,7 @@ impl Session {
                 let waiting: Vec<BareJid> = self
                     .notify_levels
                     .keys()
-                    .filter(|jid| self.listed.contains_key(*jid) && !known.contains(*jid))
+                    .filter(|jid| self.contacts.listed.contains_key(*jid) && !known.contains(*jid))
                     .chain(&self.contact_notify.unsaved)
                     .filter(|jid| !self.rooms.contains_key(*jid))
                     .cloned()

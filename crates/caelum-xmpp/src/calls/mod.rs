@@ -466,7 +466,7 @@ impl Session {
         let who = Caller {
             from,
             name: &name,
-            known: self.subscriptions.contains_key(&person),
+            known: self.contacts.subscriptions.contains_key(&person),
             near: self.shares_presence(&person),
         };
         let mine = person == self.own;
@@ -516,7 +516,7 @@ impl Session {
     ) -> Result<()> {
         let person = from.to_bare();
         // Strangers use up none of this side's keys.
-        let (seal, republish) = match self.subscriptions.contains_key(&person) {
+        let (seal, republish) = match self.contacts.subscriptions.contains_key(&person) {
             true => seal::open(&mut asked, self.e2e.omemo.as_mut(), &person),
             false => (Seal::Open, false),
         };
@@ -527,7 +527,7 @@ impl Session {
         let who = Caller {
             from: &from,
             name: &name,
-            known: self.subscriptions.contains_key(&person),
+            known: self.contacts.subscriptions.contains_key(&person),
             near: self.shares_presence(&person),
         };
         let answer: Stanza = match self.calls.calls.asked(who, &asked, seal, now_ms()) {

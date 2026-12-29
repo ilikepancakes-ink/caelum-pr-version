@@ -914,7 +914,7 @@ impl Session {
         self.save_rooms();
         self.change_legacy_bookmark(jid.clone()).await?;
         self.open.remove(jid);
-        self.history.remove(jid);
+        self.archive.history.remove(jid);
         self.ctx
             .events
             .send(RoomEvent::ConversationRemoved(ConversationId(

@@ -21,8 +21,9 @@ use tokio_xmpp::parsers::ns;
 use tokio_xmpp::parsers::roster::{Ask, Group, Item as RosterItem, Roster, Subscription};
 use tokio_xmpp::parsers::stanza_error::StanzaError;
 
+use crate::contacts::Listed;
 use crate::muc::{Creation, MucIq, Room, RoomChanges};
-use crate::{Listed, Session, reason};
+use crate::{Session, reason};
 
 const NS_MUC_OWNER: &str = "http://jabber.org/protocol/muc#owner";
 const NS_MUC_ADMIN: &str = "http://jabber.org/protocol/muc#admin";
@@ -609,7 +610,7 @@ impl Session {
     }
 
     fn listed(&self, jid: &BareJid) -> Result<Listed> {
-        let listed = self.listed.get(jid).cloned();
+        let listed = self.contacts.listed.get(jid).cloned();
         listed.with_context(|| format!("{jid} is not in your contacts"))
     }
 
@@ -618,7 +619,7 @@ impl Session {
     async fn list_contact(&mut self, jid: &BareJid, listed: Listed) -> Result<()> {
         // For a change made before that: a roster set replaces the whole
         // item.
-        self.listed.insert(jid.clone(), listed.clone());
+        self.contacts.listed.insert(jid.clone(), listed.clone());
         let item = RosterItem {
             jid: jid.clone(),
             name: listed.name,
@@ -685,7 +686,7 @@ impl Session {
     /// Removes a contact from the roster, which also ends the presence
     /// subscriptions both ways (RFC 6121 §2.5).
     pub(crate) async fn remove_contact(&mut self, jid: &BareJid) -> Result<()> {
-        if !self.subscriptions.contains_key(jid) {
+        if !self.contacts.subscriptions.contains_key(jid) {
             bail!("{jid} is not in your contacts");
         }
         let item = RosterItem {
@@ -727,7 +728,7 @@ impl Session {
                 ..Default::default()
             }
         } else {
-            let contact = self.subscriptions.contains_key(jid);
+            let contact = self.contacts.subscriptions.contains_key(jid);
             ConversationDetails {
                 conversation,
                 can_rename: contact,

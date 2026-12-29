@@ -22,9 +22,11 @@ use serde::{Deserialize, Serialize};
 use tokio_xmpp::jid::BareJid;
 use tokio_xmpp::parsers::roster::{Group, Subscription};
 
+use crate::Session;
+use crate::archive::MAM_PAGE;
+use crate::contacts::Listed;
 use crate::index::digest;
 use crate::timeline::SavedRecord;
-use crate::{Listed, MAM_PAGE, Session};
 
 /// Messages kept of each conversation, the newest. All of them are in memory
 /// once it is used, and in the browser the files are too.
@@ -270,11 +272,12 @@ impl Session {
             .roster
             .iter()
             .filter_map(|(jid, chat)| {
-                let listed = self.listed.get(jid)?;
+                let listed = self.contacts.listed.get(jid)?;
                 Some(SavedContact {
                     name: listed.name.clone(),
-                    subscription: subscription_name(self.subscriptions.get(jid)?).to_owned(),
-                    asking: self.asking.contains(jid),
+                    subscription: subscription_name(self.contacts.subscriptions.get(jid)?)
+                        .to_owned(),
+                    asking: self.contacts.asking.contains(jid),
                     groups: listed.groups.iter().map(|g| g.0.clone()).collect(),
                     preview: preview(jid, chat.last_message.clone(), chat.last_activity_ms),
                 })
@@ -318,14 +321,16 @@ impl Session {
                 continue;
             };
             let subscription = subscription_from(&contact.subscription);
-            self.subscriptions.insert(jid.clone(), subscription);
+            self.contacts
+                .subscriptions
+                .insert(jid.clone(), subscription);
             let listed = Listed {
                 name: contact.name,
                 groups: contact.groups.into_iter().map(Group).collect(),
             };
-            self.listed.insert(jid.clone(), listed);
+            self.contacts.listed.insert(jid.clone(), listed);
             if contact.asking {
-                self.asking.insert(jid.clone());
+                self.contacts.asking.insert(jid.clone());
             }
             let mut chat = self.direct_conversation(&jid, &self.name_of(&jid));
             chat.last_message = contact.preview.text;
@@ -382,7 +387,11 @@ impl Session {
     /// Tells that no more comes unless asked for, or at all.
     fn tell_page_end(&self, conversation: &BareJid) {
         let more = self.timelines.has_hidden(conversation);
-        let complete = self.history.get(conversation).is_some_and(|h| h.complete);
+        let complete = self
+            .archive
+            .history
+            .get(conversation)
+            .is_some_and(|h| h.complete);
         let id = ConversationId(conversation.to_string());
         self.ctx.events.send(match complete && !more {
             true => TimelineEvent::HistoryExhausted(id),
@@ -400,7 +409,11 @@ impl Session {
         if !self.reachable(conversation) || !self.open.contains(conversation) {
             return Ok(());
         }
-        let history = self.history.entry(conversation.clone()).or_default();
+        let history = self
+            .archive
+            .history
+            .entry(conversation.clone())
+            .or_default();
         if history.oldest.is_none() && !history.complete && !history.in_flight {
             self.query_archive(conversation.clone()).await?;
         }
@@ -411,7 +424,11 @@ impl Session {
     /// the same time, which the archive may lack, and goes on to the messages
     /// kept.
     pub(crate) async fn archive_answered(&mut self, conversation: &BareJid) -> Result<()> {
-        let reached = self.history.get(conversation).and_then(|h| h.reached);
+        let reached = self
+            .archive
+            .history
+            .get(conversation)
+            .and_then(|h| h.reached);
         if let Some(reached) = reached {
             let kept = self.timelines.reveal_since(conversation, reached);
             self.show_messages(conversation, kept);
@@ -420,7 +437,7 @@ impl Session {
         self.tell_page_end(conversation);
         self.publish_waiting(conversation).await?;
         self.page_finished(conversation).await?;
-        let Some(history) = self.history.get(conversation) else {
+        let Some(history) = self.archive.history.get(conversation) else {
             return Ok(());
         };
         let pages = history.pages;
@@ -587,7 +604,7 @@ mod tests {
         let (ids, end) = shown(&rx);
         assert_eq!((ids.len(), ids[0].as_str(), end), (10, "m0", false));
         // The server has no archive: this is all there is.
-        next.history.get_mut(&bo()).unwrap().complete = true;
+        next.archive.history.get_mut(&bo()).unwrap().complete = true;
         command(&mut next, ConversationCommand::LoadOlder(id))
             .await
             .unwrap();
@@ -609,7 +626,7 @@ mod tests {
     async fn a_page_with_nothing_to_show_ends_too() {
         let (_dir, mut s, rx) = test_session();
         s.open_omemo();
-        s.history.entry(bo()).or_default().oldest = Some("before".into());
+        s.archive.history.entry(bo()).or_default().oldest = Some("before".into());
         s.archive_answered(&bo()).await.unwrap();
         let ended = std::iter::from_fn(|| rx.try_recv().ok()).any(|(_, event)| {
             matches!(

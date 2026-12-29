@@ -43,7 +43,7 @@ impl Session {
             ConversationCommand::LoadOlder(id) => {
                 let jid = BareJid::new(&id.0)?;
                 let reachable = self.reachable(&jid);
-                let history = self.history.entry(jid.clone()).or_default();
+                let history = self.archive.history.entry(jid.clone()).or_default();
                 if history.complete || !reachable {
                     self.show_older_kept(&jid);
                 } else if !history.in_flight {
