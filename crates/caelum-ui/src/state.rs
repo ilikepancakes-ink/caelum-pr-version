@@ -3184,13 +3184,14 @@ impl ChatState {
     }
 
     /// Sends a sticker from one of the open conversation's packs, in the
-    /// open thread if there is one.
-    pub fn send_sticker(&mut self, pack: String, shortcode: String) {
+    /// open thread if there is one, or to answer a message.
+    pub fn send_sticker(&mut self, pack: String, shortcode: String, reply_to: Option<String>) {
         let thread = self.thread_root();
         self.send_to_open(|conversation| MessageCommand::SendSticker {
             conversation,
             pack,
             shortcode,
+            reply_to,
             thread,
         });
     }

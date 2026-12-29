@@ -19,9 +19,12 @@ use caelum_core::{
     AttachmentKind, ConversationId, ImagePack, LocalFile, PackChange, PackImage, PackUsage,
 };
 use matrix_sdk::Room;
+use matrix_sdk::ruma::OwnedEventId;
 use matrix_sdk::ruma::events::StateEventType;
 use matrix_sdk::ruma::events::room::ImageInfo;
-use matrix_sdk::ruma::events::room::message::{FormattedBody, MessageFormat, MessageType};
+use matrix_sdk::ruma::events::room::message::{
+    FormattedBody, MessageFormat, MessageType, Relation, RoomMessageEventContentWithoutRelation,
+};
 use matrix_sdk::ruma::events::sticker::StickerEventContent;
 use matrix_sdk_ui::Timeline;
 use matrix_sdk_ui::image_packs::{self, ImagePack as RoomPack};
@@ -453,14 +456,16 @@ fn pack_name(name: &str) -> Result<&str> {
     }
 }
 
-/// Sends the sticker `shortcode` of the pack `pack_id` that `room` can use.
+/// Sends the sticker `shortcode` of the pack `pack_id` that the room of
+/// `timeline` can use.
 pub async fn send_sticker(
     timeline: &Timeline,
-    room: &Room,
     spaces: &SpaceService,
     pack_id: &str,
     shortcode: &str,
+    in_reply_to: Option<OwnedEventId>,
 ) -> Result<()> {
+    let room = timeline.room();
     let packs = image_packs::available_image_packs(room, spaces)
         .await
         .into_anyhow()?;
@@ -475,8 +480,24 @@ pub async fn send_sticker(
         .ok_or_else(|| anyhow!("that sticker is no longer in its pack"))?;
     let body = image.body.clone().unwrap_or_else(|| shortcode.to_owned());
     let info = image.info.clone().unwrap_or_else(ImageInfo::new);
-    let content = StickerEventContent::new(body, info, image.url.clone());
-    crate::send_event(timeline, content.into(), None)
+    let mut content = StickerEventContent::new(body, info, image.url.clone());
+    let mut extra = None;
+    if let Some(event_id) = in_reply_to {
+        // The SDK knows how to answer with a message only. A sticker says the
+        // same of what it answers, and whom that notifies.
+        let text = RoomMessageEventContentWithoutRelation::text_plain("");
+        let answer = crate::answer(timeline, text, event_id).await?;
+        content.relates_to = match answer.relates_to {
+            Some(Relation::Reply(reply)) => Some(Relation::Reply(reply)),
+            Some(Relation::Thread(thread)) => Some(Relation::Thread(thread)),
+            _ => None,
+        };
+        if let Some(mentions) = answer.mentions {
+            let mentions = serde_json::to_value(mentions)?;
+            extra = Some(Map::from_iter([("m.mentions".to_owned(), mentions)]));
+        }
+    }
+    crate::send_event(timeline, content.into(), extra)
         .await
         .context("sending the sticker")
 }

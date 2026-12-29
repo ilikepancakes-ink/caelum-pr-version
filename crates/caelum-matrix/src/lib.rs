@@ -117,7 +117,7 @@ use matrix_sdk::ruma::events::key::verification::request::ToDeviceKeyVerificatio
 use matrix_sdk::ruma::events::media_preview_config::MediaPreviewConfigEventContent;
 use matrix_sdk::ruma::events::room::message::{
     AddMentions, MessageType, OriginalSyncRoomMessageEvent, ReplyWithinThread,
-    RoomMessageEventContentWithoutRelation,
+    RoomMessageEventContent, RoomMessageEventContentWithoutRelation,
 };
 use matrix_sdk::ruma::events::{
     AnyMessageLikeEventContent, AnySyncMessageLikeEvent, AnySyncTimelineEvent, RoomAccountDataEvent,
@@ -2742,21 +2742,29 @@ async fn send_with_extra(
 ) -> Result<()> {
     let content = match in_reply_to {
         None => content.with_relation(None),
-        Some(event_id) => {
-            let enforce_thread = match timeline.is_threaded() {
-                true => EnforceThread::Threaded(ReplyWithinThread::Yes),
-                false => EnforceThread::MaybeThreaded,
-            };
-            let reply = Reply {
-                event_id,
-                enforce_thread,
-                add_mentions: AddMentions::Yes,
-            };
-            let room = timeline.room();
-            room.make_reply_event(content, reply).await.into_anyhow()?
-        }
+        Some(event_id) => answer(timeline, content, event_id).await?,
     };
     send_event(timeline, content.into(), extra).await
+}
+
+/// `content` as the answer to the message `event_id`, in the thread of
+/// `timeline` if it is one's.
+async fn answer(
+    timeline: &Timeline,
+    content: RoomMessageEventContentWithoutRelation,
+    event_id: OwnedEventId,
+) -> Result<RoomMessageEventContent> {
+    let enforce_thread = match timeline.is_threaded() {
+        true => EnforceThread::Threaded(ReplyWithinThread::Yes),
+        false => EnforceThread::MaybeThreaded,
+    };
+    let reply = Reply {
+        event_id,
+        enforce_thread,
+        add_mentions: AddMentions::Yes,
+    };
+    let room = timeline.room();
+    room.make_reply_event(content, reply).await.into_anyhow()
 }
 
 /// Sends an event by a timeline, with fields that ruma does not have.

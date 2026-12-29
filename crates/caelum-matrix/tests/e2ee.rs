@@ -2161,14 +2161,15 @@ async fn custom_emoji_and_stickers_from_the_rooms_pack() {
     .await;
     assert_eq!(reacted, blob);
 
-    // And sending it as a sticker.
+    // And sending it as a sticker, to answer what the friend wrote.
     anemo.handle.send(MessageCommand::SendSticker {
         conversation: id.clone(),
         pack: pack.id.clone(),
         shortcode: "blob".into(),
+        reply_to: Some(alone.0.clone()),
         thread: None,
     });
-    let (body, url, width) = friend_sees(&room, "the sticker", |event| match event {
+    let (body, url, width, answers) = friend_sees(&room, "the sticker", |event| match event {
         AnySyncMessageLikeEvent::Sticker(SyncMessageLikeEvent::Original(sticker)) => {
             let url = match sticker.content.source {
                 matrix_sdk::ruma::events::sticker::StickerMediaSource::Plain(url) => {
@@ -2176,20 +2177,27 @@ async fn custom_emoji_and_stickers_from_the_rooms_pack() {
                 }
                 _ => String::new(),
             };
-            Some((sticker.content.body, url, sticker.content.info.width))
+            let answers = match sticker.content.relates_to {
+                Some(Relation::Reply(reply)) => Some(reply.in_reply_to.event_id),
+                _ => None,
+            };
+            let width = sticker.content.info.width;
+            Some((sticker.content.body, url, width, answers))
         }
         _ => None,
     })
     .await;
     assert_eq!((body.as_str(), url.as_str()), ("a blob", blob.as_str()));
     assert_eq!(width, Some(1u32.into()));
-    expect_timeline(&anemo, "the sticker, sent", &id, |messages| {
-        messages
-            .iter()
-            .find(|m| m.own && m.attachment.as_ref().is_some_and(|a| a.sticker))
-            .map(|_| ())
+    let quoted = expect_timeline(&anemo, "the sticker, sent", &id, |messages| {
+        let sticker = |m: &&Message| m.own && m.attachment.as_ref().is_some_and(|a| a.sticker);
+        let sticker = messages.iter().find(sticker)?;
+        sticker.event_id.as_ref()?;
+        Some((sticker.reply_to.clone()?, answers.clone()))
     })
     .await;
+    assert_eq!(quoted.0.id, quoted.1.map(|id| id.to_string()));
+    assert_eq!(quoted.0.body, ":blob:");
     anemo.stop().await;
 }
 

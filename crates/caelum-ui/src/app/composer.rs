@@ -310,6 +310,18 @@ impl CaelumApp {
         cx.notify();
     }
 
+    /// Sends a sticker, which answers the message that the composer replies
+    /// to. While a message is edited, that waits for the text.
+    pub(super) fn send_sticker(&mut self, pack: String, shortcode: String, cx: &mut Context<Self>) {
+        let reply_to = match self.open.editing {
+            Some(_) => None,
+            None => self.along.replying_to.take().map(|(id, _)| id),
+        };
+        self.chat
+            .update(cx, |chat, _| chat.send_sticker(pack, shortcode, reply_to));
+        self.messages.jump_to_end();
+    }
+
     pub(super) fn reply_to(
         &mut self,
         message: &Message,

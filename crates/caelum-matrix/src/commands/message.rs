@@ -237,10 +237,15 @@ impl Session {
                 conversation,
                 pack,
                 shortcode,
+                reply_to,
                 thread,
             } => {
                 let timeline = self.send_timeline(&conversation, thread).await?;
-                packs::send_sticker(&timeline, timeline.room(), &self.spaces, &pack, &shortcode)
+                let in_reply_to = match reply_to {
+                    Some(id) => Some(replied_to(&timeline, &id).await?),
+                    None => None,
+                };
+                packs::send_sticker(&timeline, &self.spaces, &pack, &shortcode, in_reply_to)
                     .await?;
             }
         }

@@ -1872,6 +1872,7 @@ async fn sticker_packs_are_made_sent_and_passed_on() {
     assert!(pack.images.iter().all(|i| i.sticker && !i.emoticon));
 
     let mut added = Vec::new();
+    let mut rain = String::new();
     for (encrypted, shortcode) in [(true, "cat wave"), (false, "rain")] {
         alice.send(EncryptionCommand::SetEncryption {
             conversation: conversation(&bob_jid),
@@ -1881,6 +1882,7 @@ async fn sticker_packs_are_made_sent_and_passed_on() {
             conversation: conversation(&bob_jid),
             pack: pack.id.clone(),
             shortcode: shortcode.into(),
+            reply_to: None,
             thread: None,
         });
         let got = bob
@@ -1908,6 +1910,7 @@ async fn sticker_packs_are_made_sent_and_passed_on() {
             .await
             .expect("download");
         assert!(bytes.starts_with(&pixel_png()));
+        rain = got.id.clone();
         if encrypted {
             bob.send(MediaCommand::AddStickerPack {
                 conversation: conversation(&alice_jid),
@@ -1934,13 +1937,16 @@ async fn sticker_packs_are_made_sent_and_passed_on() {
         conversation: conversation(&alice_jid),
         pack: pack.id.clone(),
         shortcode: "tea".into(),
+        reply_to: Some(rain),
         thread: None,
     });
-    alice
+    let answer = alice
         .message("Bob's sticker", &bob_jid, |m| {
             !m.own && m.attachment.as_ref().is_some_and(|a| a.sticker)
         })
         .await;
+    let answered = answer.reply_to.expect("an answer to Alice's sticker");
+    assert!(answered.body.contains("rain"), "{answered:?}");
 
     // The server has the one pack, until it is removed.
     let alice = alice.restart().await;

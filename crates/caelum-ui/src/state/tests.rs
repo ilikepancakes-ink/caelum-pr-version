@@ -874,11 +874,11 @@ fn custom_emoji_are_fetched_for_the_picker_messages_and_reactions(cx: &mut TestA
             ["mxc://example.org/cat", "mxc://example.org/party"]
         );
 
-        chat.send_sticker(pack.id.clone(), "blob".into());
+        chat.send_sticker(pack.id.clone(), "blob".into(), Some("$1".into()));
         assert!(matches!(
             commands.try_recv(),
-            Ok(BackendCommand::Message(MessageCommand::SendSticker { conversation, pack, shortcode, thread: None }))
-                if conversation == room && pack == "!room:example.org/" && shortcode == "blob"
+            Ok(BackendCommand::Message(MessageCommand::SendSticker { conversation, pack, shortcode, reply_to, thread: None }))
+                if conversation == room && pack == "!room:example.org/" && shortcode == "blob" && reply_to.as_deref() == Some("$1")
         ));
     });
 }

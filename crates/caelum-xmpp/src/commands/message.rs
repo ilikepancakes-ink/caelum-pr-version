@@ -126,9 +126,11 @@ impl Session {
                 conversation,
                 pack,
                 shortcode,
+                reply_to,
                 thread,
             } => {
-                self.send_sticker(BareJid::new(&conversation.0)?, &pack, &shortcode, thread)
+                let to = BareJid::new(&conversation.0)?;
+                self.send_sticker(to, &pack, &shortcode, reply_to, thread)
                     .await?
             }
         }

@@ -298,6 +298,7 @@ pub enum MessageCommand {
         /// The pack's id and the sticker's shortcode in it.
         pack: String,
         shortcode: String,
+        reply_to: Option<String>,
         /// As for `SendText`.
         thread: Option<String>,
     },

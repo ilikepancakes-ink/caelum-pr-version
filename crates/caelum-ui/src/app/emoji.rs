@@ -436,8 +436,7 @@ impl CaelumApp {
         let (pack, image) = (pack.id.clone(), image.clone());
         let target = self.open.emoji.take();
         if self.picker.stickers {
-            self.chat
-                .update(cx, |chat, _| chat.send_sticker(pack, image.shortcode));
+            self.send_sticker(pack, image.shortcode, cx);
         } else {
             match target {
                 Some(EmojiTarget::Reaction(id)) => self.react(id, image.key, cx),

@@ -1092,6 +1092,7 @@ impl Session {
         to: BareJid,
         pack: &str,
         shortcode: &str,
+        reply_to: Option<String>,
         thread: Option<String>,
     ) -> Result<()> {
         self.require_sendable(&to)?;
@@ -1115,14 +1116,13 @@ impl Session {
             .push(sharing_element(&sticker.file, &sticker.sources));
 
         let in_thread = thread.map(|root| self.in_thread(&to, &root)).transpose()?;
+        let answers = in_thread.as_ref().and_then(|t| t.answers.clone());
+        stanza.thread = in_thread.map(|t| t.thread);
         let mut reply = None;
-        if let Some(in_thread) = in_thread {
-            stanza.thread = Some(in_thread.thread);
-            if let Some(original) = in_thread.answers {
-                let (element, answered) = self.reply_to(&to, &original)?;
-                stanza.payloads.push(element);
-                reply = Some(answered);
-            }
+        if let Some(original) = reply_to.or(answers) {
+            let (element, answered) = self.reply_to(&to, &original)?;
+            stanza.payloads.push(element);
+            reply = Some(answered);
         }
 
         let group = self.rooms.contains_key(&to);

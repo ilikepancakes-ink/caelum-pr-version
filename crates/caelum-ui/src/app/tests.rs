@@ -4365,7 +4365,7 @@ fn own_sticker_packs_are_added_sent_and_removed(cx: &mut TestAppContext) {
     app.update(&mut cx, |app, cx| app.rename_picture(cx));
     draw(&mut cx);
     chat.update(&mut cx, |chat, _| {
-        chat.send_sticker("p1".into(), "👋".into());
+        chat.send_sticker("p1".into(), "👋".into(), None);
     });
     let media: Vec<BackendCommand> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
     assert!(media.iter().any(|c| matches!(
